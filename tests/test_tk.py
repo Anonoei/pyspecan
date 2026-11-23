@@ -373,6 +373,31 @@ def test_settings_sections_link_and_globals(app):
     app.apply_setting("cal_db", "4")
     assert app.plots.get(psd).cal_db == 4 == app.plots.get(spg).cal_db
 
+def test_leaving_an_edited_field_applies_it(app):
+    psd = ids(app)["PSD"]
+    app.panels.select(psd)
+    insp = app.panels.inspector
+    insp.vars["vbw"].set("7")
+    insp.commit_if_changed("vbw")                  # what <FocusOut> runs
+    assert app.plots.get(psd).vbw == 7
+    app.view.cl_var_cf.set("1000")
+    app.view.cl_ent_cf.event_generate("<FocusOut>")
+    assert app.model.get_cf().raw == 1000
+    app.view.cl_ent_fs.event_generate("<FocusOut>") # left unchanged: nothing applied, nothing reset
+    assert app.model.get_cf().raw == 1000
+
+def test_the_marker_table_deletes_with_the_delete_key(app):
+    psd = ids(app)["PSD"]
+    mid = app.add_marker(psd, "peak")
+    app.command("next")
+    pane = app.panels.panes[psd]
+    wait_for(app, lambda: pane.tree is not None and pane.tree.winfo_ismapped())
+    pane.tree.selection_set("0")
+    pane.tree.focus_force()                          # keys go to the focused widget, as after a click on a row
+    settle(app)
+    pane.tree.event_generate("<Delete>", when="now")
+    assert mid not in app.plots.get(psd).markers.items
+
 def test_save_and_load_layout_buttons(app, tmp_path, monkeypatch):
     from pyspecan.utils import dialog
     app.panels.add("Spectrogram")

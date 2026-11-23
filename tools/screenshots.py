@@ -111,10 +111,11 @@ def shoot_web(scene: Scene, cap: pathlib.Path, out: pathlib.Path):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{port}/")
             page.wait_for_selector(".plot")
+            page.evaluate("select(visibleIds(state)[0])") # the inspector shows the first plot's settings
             for k in range(scene.steps):
-                if k == scene.store_ref:
-                    for b in page.locator("button.plot-action", has_text="store ref").all():
-                        b.click()
+                if k == scene.store_ref: # every plot that has it (the inspector's button is the selected plot's)
+                    page.evaluate("""Object.entries(state.plots).filter(([, p]) => p.actions.includes('store ref'))
+                        .forEach(([id]) => plotOp('act', {id, action: 'store ref'}))""")
                     page.wait_for_timeout(300)
                 page.click("#btn-next")
                 page.wait_for_timeout(200)

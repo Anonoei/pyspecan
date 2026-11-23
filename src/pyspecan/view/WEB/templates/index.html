@@ -11,14 +11,14 @@
     <div class="toolbar">
         <h3>pyspecan</h3>
         <div id="connection-status" class="status disconnected" title="disconnected"></div>
-        <button id="btn-start">Start</button>
-        <button id="btn-stop">Stop</button>
-        <button id="btn-reset">Reset</button>
+        <button id="btn-start" title="play: read and draw block after block">Start</button>
+        <button id="btn-stop" title="pause where it is">Stop</button>
+        <button id="btn-reset" title="stop, go back to the start and clear the plots' history (holds, averages, spectrograms)">Reset</button>
         <span class="file-only" hidden>
             <button id="btn-prev" title="previous block">&lt;</button>
             <button id="btn-next" title="next block">&gt;</button>
-            <input type="range" id="sld-samp" min="0" max="1" value="0">
-            <span id="lbl-time" class="muted"></span>
+            <input type="range" id="sld-samp" min="0" max="1" value="0" title="where in the file: drag to jump">
+            <span id="lbl-time" class="muted" title="where in the file / its length"></span>
         </span>
         <span id="lbl-message" class="warning"></span>
         <span class="right">
@@ -29,14 +29,14 @@
                     <div id="add-menu-info" class="add-menu-info"></div>
                 </div>
             </span>
-            <a id="btn-layout-save" class="button" href="/api/layout" download="pyspecan-layout.json" title="save the plots, their settings, links and markers (relaunch with --layout)">Save layout</a>
-            <button id="btn-layout-load" title="replace the plots by a saved layout">Load layout</button>
+            <a id="btn-layout-save" class="button" href="/api/layout" download="pyspecan-layout.json" title="save the tabs, plots, their settings, links and markers (relaunch with --layout)">Save layout</a>
+            <button id="btn-layout-load" title="replace the tabs and plots by a saved layout">Load layout</button>
             <input type="file" id="in-layout" accept=".json,application/json" hidden>
         </span>
     </div>
 
     <div class="tabbar-row">
-        <button id="btn-controls" class="icon panel-toggle" title="show / hide the source and acquisition panel">☰</button>
+        <button id="btn-controls" class="panel-toggle" title="show / hide the source, acquisition and calibration panel">Source</button>
         <div id="tabbar" class="tabbar" role="tablist" aria-label="view tabs"></div>
         <button id="btn-inspector" class="panel-toggle" title="show / hide the settings of the selected plot">Inspector</button>
     </div>

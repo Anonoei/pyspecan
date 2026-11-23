@@ -250,7 +250,7 @@ function buildAddMenu(s) {
     $("add-menu-list").replaceChildren(...groups.map(([c, names]) => el("div", {className: "add-menu-group"},
         el("div", {className: "add-menu-cat", textContent: c}),
         ...names.map((n) => {
-            const item = el("button", {className: "add-menu-item", textContent: n, title: aboutText(n, info[n]), role: "menuitem"});
+            const item = el("button", {className: "add-menu-item", textContent: n, role: "menuitem"}); // the card says what it does
             item.dataset.name = n;
             item.onmouseenter = item.onfocus = () => showAbout(n, info[n]);
             item.onclick = () => { addPending = true; plotOp("add", {name: n}); toggleAddMenu(false); };
@@ -527,7 +527,8 @@ function buildTabs(s) {
             setTimeout(() => { input.focus(); input.select(); });
             return tab;
         }
-        tab.append(el("span", {className: "tab-name", textContent: t.name}), el("span", {className: "tab-count muted", textContent: n}));
+        tab.append(el("span", {className: "tab-name", textContent: t.name}),
+            el("span", {className: "tab-count muted", textContent: n, title: `${n} plot${n === 1 ? "" : "s"}`}));
         if (s.tabs.length > 1) {
             if (tabConfirm === i) {
                 tab.append(el("button", {className: "tab-confirm danger", textContent: `Remove ${n} plot${n === 1 ? "" : "s"}?`,
@@ -630,7 +631,7 @@ function plotBox(id, p) {
         onclick: () => { maxId = maxId === id ? null : id; layoutSig = ""; syncPlots(state); }});
     const more = el("button", {id: `menu-${id}`, className: "icon", textContent: "⋯", title: "settings, export, move, remove",
         onclick: (ev) => { ev.stopPropagation(); openMenu(more, plotMenu(id)); }});
-    const ptime = el("span", {id: `ptime-${id}`, className: "muted ptime"});
+    const ptime = el("span", {id: `ptime-${id}`, className: "muted ptime", title: "the plot's title for this frame, and the time it took to compute"});
     rt.canvas = el("canvas");
     bindCanvas(id, rt.canvas);
     const header = el("div", {className: "plot-header", title: "drag to move: drop on a side of another plot, or on a tab"},
@@ -797,10 +798,7 @@ function updateMarkers(id, p) {
                 : el("input", {type: f.kind === "check" ? "checkbox" : f.kind === "number" ? "number" : "text",
                                placeholder: f.hint || "", min: f.min ?? "", max: f.max ?? "", step: f.step ?? "any", size: 8});
             setValue(input, m.params[f.key]);
-            const send_ = (v) => plotOp("marker_set", {id, marker: m.id, key: f.key, value: v});
-            if (f.kind === "check") input.onchange = () => send_(input.checked);
-            else if (f.kind === "select") input.onchange = () => send_(input.value);
-            else input.onkeydown = (ev) => { if (ev.key === "Enter") { send_(input.value); input.blur(); } };
+            commitOn(input, f, (v) => plotOp("marker_set", {id, marker: m.id, key: f.key, value: v}));
             return el("label", {className: "mk-field"}, el("span", {className: "muted", textContent: f.label + " "}), input);
         });
         const actions = (m.actions || []).map((a) => el("button", {textContent: ACTION_LABELS[a] || a, title: `${a} peak`,
@@ -853,22 +851,20 @@ function section(key, title, dflt, children, cls = "") {
     return d;
 }
 
+// a value is sent when it changes: Enter, leaving the field, a number's arrows, a pick. The server's answer (the value
+// it took, or the old one with an error) shows once the field is left
+function commitOn(input, f, send_) {
+    input.onchange = () => send_(f.kind === "check" ? input.checked : input.value);
+    if (f.kind !== "check" && f.kind !== "select") input.onkeydown = (ev) => { if (ev.key === "Enter") input.blur(); };
+}
+
 function fieldInput(inputId, f, send_) {
     const input = f.kind === "select"
         ? el("select", {}, ...f.options.map((o) => new Option(o, o)))
         : el("input", {type: f.kind === "check" ? "checkbox" : f.kind === "number" ? "number" : "text",
                        placeholder: f.hint || "", min: f.min ?? "", max: f.max ?? "", step: f.step ?? "any"});
     input.id = inputId;
-    if (f.kind === "check") input.onchange = () => send_(input.checked);
-    else if (f.kind === "select") input.onchange = () => send_(input.value);
-    else {
-        input.onkeydown = (ev) => { if (ev.key === "Enter") { send_(input.value); input.blur(); } };
-        input.onblur = () => { // back to what is really set
-            if (!state) return;
-            applyGlobals(state.globals);
-            for (const [i, p] of Object.entries(state.plots)) updatePlotControls(i, p);
-        };
-    }
+    commitOn(input, f, send_);
     const label = el("label", {htmlFor: input.id, textContent: f.label});
     if (f.help) label.title = f.help;
     return el("div", {className: "control-group"}, label, input);
@@ -1588,11 +1584,8 @@ let seeking = false;
 function bindInputs() {
     document.querySelectorAll("[data-set]").forEach((e) => {
         const key = e.dataset.set;
-        if (e.tagName === "SELECT") e.addEventListener("change", () => set(key, e.value));
-        else {
-            e.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { set(key, e.value); e.blur(); } });
-            e.addEventListener("blur", () => state && applyState(state));
-        }
+        e.addEventListener("change", () => set(key, e.value)); // Enter, leaving the field, a number's arrows
+        if (e.tagName !== "SELECT") e.addEventListener("keydown", (ev) => { if (ev.key === "Enter") e.blur(); });
     });
     $("btn-start").onclick = () => cmd("start");
     $("btn-stop").onclick = () => cmd("stop");

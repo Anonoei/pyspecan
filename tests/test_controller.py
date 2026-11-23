@@ -431,6 +431,8 @@ def test_console_tab_and_layout_commands(capture, capsys):
         cmd_layout = Console.cmd_layout
         _tab_index = Console._tab_index
         _tree_lines = Console._tree_lines
+        cmd_plots = Console.cmd_plots
+        _print_plot = Console._print_plot
         _need = Console._need
         frames: dict = {}
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256, layout_items=["PSD", "FFT", None, "IQ"])
@@ -444,6 +446,11 @@ def test_console_tab_and_layout_commands(capture, capsys):
     assert c.plots.visible() == ["p1"]
     c.cmd_tab(["1"])
     assert c.plots.active == 0 and c.plots.visible() == ["p2", "p3"]
+    capsys.readouterr()
+    c.cmd_plots([])
+    out = capsys.readouterr().out
+    assert "tab 1 Main (shown)" in out and "tab 2 Spare tab (hidden, its plots don't run: `tab 2` shows it)" in out
+    assert out.index("tab 2") < out.index("p1   PSD")    # each plot under its tab
     c.cmd_tab(["rename", "2", "Spectrum"])
     assert c.plots.tabs[1].name == "Spectrum"
     with pytest.raises(ValueError, match="no tab 'x'"):

@@ -79,7 +79,7 @@ body, html {
     padding: 4px 6px;
     border-right: 1px solid var(--border);
     overflow-y: auto;
-    width: 15em;
+    width: 17em;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -112,7 +112,7 @@ body, html {
 .pyspecan .split.h { flex-direction: row; }
 .pyspecan .split.v { flex-direction: column; }
 .pyspecan .split-child { min-width: 0; min-height: 0; }
-.pyspecan .gutter { flex: 0 0 5px; background: transparent; border-radius: 2px; touch-action: none; }
+.pyspecan .gutter { flex: 0 0 5px; background: var(--border-muted); border-radius: 2px; touch-action: none; } /* visible: found to drag */
 .pyspecan .gutter.h { cursor: col-resize; }
 .pyspecan .gutter.v { cursor: row-resize; }
 .pyspecan .gutter:hover, .pyspecan .gutter.active { background: var(--highlight); }
@@ -267,3 +267,5 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .popup-menu .menu-sep { border-top: 1px solid var(--border-muted); margin: 4px 0; }
 .pyspecan .popup-menu .menu-item { display: block; width: 100%; text-align: left; border: none; border-radius: 0; background: none; padding: 2px 12px 2px 20px; }
 .pyspecan .popup-menu .menu-item:hover, .pyspecan .popup-menu .menu-item:focus { background: var(--bg-light); outline: none; }
+.pyspecan .panel-toggle[aria-expanded="true"] { background: var(--border-muted); border-color: var(--highlight); }
+.pyspecan .controls .control-group input:not([type=checkbox]), .pyspecan .controls .control-group select { width: 6.5em; }

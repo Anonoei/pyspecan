@@ -115,7 +115,7 @@ def test_add_menu_groups_and_describes_the_plots(page):
     card = page.inner_text("#add-menu-info")
     assert card.startswith("Persistence") and "Data" in card and "Shows" in card and "Use" in card and "Cost" in card
     assert "heavy, about 16x a PSD" in card
-    assert "Data: " in page.get_attribute(".add-menu-item[data-name='PSD']", "title") # the plain text tooltip too
+    assert page.get_attribute(".add-menu-item[data-name='PSD']", "title") is None # the card says it, no tooltip over it
     page.keyboard.press("Escape")
     assert not page.locator("#add-menu").is_visible()
     title = page.get_attribute(".plot-header .plot-name", "title") # the plot's name in its header says the same
@@ -493,6 +493,18 @@ def test_settings_sections_links_and_globals(page):
     page.wait_for_function("Object.keys(state.links).length === 0")
     assert page.evaluate("Object.values(state.plots).filter((p) => p.name === 'Spectrogram')[0].settings.ref_level") == -33
     page.screenshot(path=os.environ.get("PYSPECAN_SHOT", "/dev/null"), full_page=False) if os.environ.get("PYSPECAN_SHOT") else None
+
+def test_a_value_applies_when_its_field_is_left(page):
+    """Not only on Enter: typing a value and moving on keeps it (it used to snap back)"""
+    stop(page)
+    page.fill("#in-show", "75")
+    page.locator("#in-show").blur()
+    page.wait_for_function("Number(state.show) === 75")
+    select(page, "PSD")
+    vbw = page.locator("#inspector input[id$='-vbw']")
+    vbw.fill("7")
+    vbw.blur()
+    page.wait_for_function("Object.values(state.plots).find((p) => p.name === 'PSD').settings.vbw === 7")
 
 def test_save_and_load_layout(page, tmp_path):
     import json

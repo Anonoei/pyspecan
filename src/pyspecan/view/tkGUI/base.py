@@ -5,10 +5,10 @@ import tkinter.ttk as ttk
 from ...backend.mpl import theme as theme_mpl
 from ...backend.tk import widgets
 from ..base import View as _View
-from .panels import InspectorView, PanelView
+from .panels import InspectorView, PanelView, popup_below
 from .sink import Sink
 
-ADD_LABEL = "+ Add plot…"
+ADD_LABEL = "+ Add plot ▾"
 
 LUT = {
     "fr": ttk.Frame,
@@ -55,10 +55,9 @@ class View(_View):
         self.tb_fr_btn = ttk.Frame(self.fr_tb)
         self.tb_fr_add = ttk.Frame(self.fr_tb)
         # the plot picker: a menu of categories, each a submenu of plot types (the controller fills it)
-        self.tb_mb_add = ttk.Menubutton(self.tb_fr_add, text=ADD_LABEL, width=14)
-        self.tb_menu_add = tk.Menu(self.tb_mb_add, tearoff=0)
-        self.tb_mb_add.config(menu=self.tb_menu_add)
-        self.tb_mb_add.pack(side=tk.LEFT, padx=4, pady=8)
+        self.tb_menu_add = tk.Menu(self.tb_fr_add, tearoff=0)
+        self.tb_btn_add = ttk.Button(self.tb_fr_add, text=ADD_LABEL, command=lambda: popup_below(self.tb_btn_add, self.tb_menu_add))
+        self.tb_btn_add.pack(side=tk.LEFT, padx=4, pady=8)
         self.tb_btn_layout_save = ttk.Button(self.tb_fr_add, text="Save layout")
         self.tb_btn_layout_save.pack(side=tk.LEFT, padx=2)
         self.tb_btn_layout_load = ttk.Button(self.tb_fr_add, text="Load layout")
@@ -184,7 +183,7 @@ class View(_View):
         col += 1
         self.tb_var_draw_time = tk.StringVar(parent)
         self.tb_lbl_draw_time = ttk.Label(parent, textvariable=self.tb_var_draw_time)
-        ttk.Label(parent, text="Draw").grid(row=0,column=col, sticky=tk.E)
+        ttk.Label(parent, text="Draw time").grid(row=0,column=col, sticky=tk.E)
         self.tb_lbl_draw_time.grid(row=1,column=col, sticky=tk.E)
         parent.grid_columnconfigure(col, weight=1)
         return col

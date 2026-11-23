@@ -85,7 +85,7 @@ class PlotPane:
         self.btn_enable = pane.btn_enable
         self.btn_enable.config(command=self.toggle)
         self.lbl_time = pane.lbl_time
-        pane.menu_more.config(postcommand=self._fill_menu)
+        pane.btn_more.config(command=self._open_menu)
         self.show_enabled()
 
         # packed first so the canvas can not take its space
@@ -98,6 +98,11 @@ class PlotPane:
         self.fr_canv.pack(fill=tk.BOTH, expand=True)
         self.lbl_lo = ttk.Label(pane.fr_main, text="V")
         self.lbl_hi = ttk.Label(pane.fr_main, text="^")
+
+    def _open_menu(self):
+        from ...view.tkGUI.panels import popup_below
+        self._fill_menu()
+        popup_below(self.pane.btn_more, self.pane.menu_more)
 
     def _fill_menu(self):
         """The ⋯ menu, filled as it opens (the tabs to move to change)"""
@@ -184,7 +189,8 @@ class PlotPane:
             return
         if self.tree is None:
             self.tree = ttk.Treeview(self.pane.fr_main, show="headings", selectmode="browse")
-            self.tree.bind("<<TreeviewSelect>>", lambda e: None)
+            self.tree.bind("<Delete>", lambda e: self._marker_op(lambda: self.ctrl.del_marker(self.pid, self._selected())))
+            self.tree.bind("<Double-Button-1>", lambda e: self._edit_marker())
         self.tree.config(columns=[str(i) for i in range(len(t.columns))], height=min(len(t.rows), 8))
         for i, name in enumerate(t.columns):
             self.tree.heading(str(i), text=name)

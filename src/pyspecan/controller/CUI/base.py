@@ -72,8 +72,8 @@ class Controller(_Controller):
             (("link",), "link <id> <target>", "link two plots: they share ref level, scale, vbw, window, unit and markers", self.cmd_link),
             (("unlink",), "unlink <id>", "take a plot out of its link", self.cmd_unlink),
             (("cal",), "cal <key> <value>", "set a global (every plot) setting: cal_db, ext_gain", self.cmd_cal),
-            (("save",), "save <file>", "save the plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
-            (("load",), "load <file>", "replace the plots by a saved layout", self.cmd_load),
+            (("save",), "save <file>", "save the tabs, plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
+            (("load",), "load <file>", "replace the tabs and plots by a saved layout", self.cmd_load),
         ):
             for name in names:
                 self.commands[name] = (usage, text, fn)
@@ -129,12 +129,28 @@ class Controller(_Controller):
         if len(args) < n:
             raise ValueError(f"usage: {usage}")
 
+    # the first command of each group of the help, and the group's title
+    HELP_GROUPS = {"help": "General", "status": "Playback", "open": "File", "radios": "Radio", "fs": "Acquisition",
+                   "plots": "Plots", "move": "Layout and tabs", "marker": "Markers, settings, export, links",
+                   "cal": "Calibration", "save": "Layout files"}
+
     def cmd_help(self, args):
-        seen = set()
-        for usage, text, _ in self.commands.values():
-            if usage not in seen:
-                seen.add(usage)
-                print(f"  {usage:<26} {text}")
+        """The commands by group, each with its short names; a long usage puts its text on the next line"""
+        width, col = shutil.get_terminal_size((100, 20)).columns, 28
+        names: dict[str, list[str]] = {}
+        for name, (usage, _, _) in self.commands.items():
+            names.setdefault(usage, []).append(name)
+        for usage, (first, *short) in names.items():
+            text = self.commands[first][1] + (f" (also: {', '.join(short)})" if short else "")
+            if first in self.HELP_GROUPS:
+                print(f"\n {self.HELP_GROUPS[first]}" if first != "help" else f" {self.HELP_GROUPS[first]}")
+            lines = textwrap.wrap(text, max(width - col - 2, 30))
+            if len(usage) > col - 3:
+                print(f"  {usage}")
+                lines = [f"{'':<{col}}{line}" for line in lines]
+            else:
+                lines = [f"  {usage:<{col - 2}}{lines[0]}", *(f"{'':<{col}}{line}" for line in lines[1:])]
+            print("\n".join(lines))
 
     def cmd_quit(self, args):
         self.quit()
@@ -292,16 +308,24 @@ class Controller(_Controller):
     # --- plots --- #
     def cmd_plots(self, args):
         print("  global  " + "  ".join(f"{k}={v}" for k, v in self.plots.globals.items()))
-        for pid, plot in self.plots:
-            link = f" [{plot.link.id}]" if plot.link is not None else ""
-            values = plot.settings()
-            print(f"  {pid:<4} {plot.NAME}{link}{'' if values['enabled'] else ' (paused)'}")
-            groups: dict[str, list[str]] = {}
-            for s in plot.SETTINGS:
-                mark = "*" if plot.link is not None and s.scope == "link" else ""
-                groups.setdefault(s.group, []).append(f"{s.key}{mark}={values[s.key]}")
-            for name, items in groups.items():
-                print(f"       {name:<12} " + "  ".join(items))
+        tabs = self.plots.tabs
+        for i, t in enumerate(tabs):
+            if len(tabs) > 1:
+                shown = i == self.plots.active
+                print(f"  tab {i + 1} {t.name}" + (" (shown)" if shown else f" (hidden, its plots don't run: `tab {i + 1}` shows it)"))
+            for pid in tree.leaves(t.root):
+                self._print_plot(pid, self.plots.get(pid))
+
+    def _print_plot(self, pid, plot):
+        link = f" [{plot.link.id}]" if plot.link is not None else ""
+        values = plot.settings()
+        print(f"  {pid:<4} {plot.NAME}{link}{'' if values['enabled'] else ' (paused)'}")
+        groups: dict[str, list[str]] = {}
+        for s in plot.SETTINGS:
+            mark = "*" if plot.link is not None and s.scope == "link" else ""
+            groups.setdefault(s.group, []).append(f"{s.key}{mark}={values[s.key]}")
+        for name, items in groups.items():
+            print(f"       {name:<12} " + "  ".join(items))
 
     def cmd_link(self, args):
         self._need(args, 2, "link <id> <target>")

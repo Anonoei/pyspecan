@@ -110,7 +110,7 @@ class Inspector:
             var = tk.StringVar(parent, str(values[key]))
             w = ttk.Entry(parent, textvariable=var, width=11)
             w.bind("<Return>", lambda e, k=key: self.commit(k))
-            w.bind("<FocusOut>", lambda e, k=key: self.refresh())
+            w.bind("<FocusOut>", lambda e, k=key: self.commit_if_changed(k)) # leaving the field keeps what was typed
         self.vars[key] = var
         w.grid(row=row, column=1, sticky=tk.E)
 
@@ -171,7 +171,8 @@ class Inspector:
         draw.grid(row=1, column=1, sticky=tk.E)
         draw.bind("<<ComboboxSelected>>", lambda _e: keep.__setitem__("tool", tool.get()))
         self.vars["_tool"] = tool
-        ttk.Label(parent, text="The selected row of the marker table:", style="Time.TLabel").grid(
+        ttk.Label(parent, text="The row selected in the table under the plot\n(Delete removes it, a double click edits it):",
+                  style="Time.TLabel", justify=tk.LEFT).grid(
             row=2, column=0, columnspan=2, sticky=tk.W, pady=(4, 0))
         btns = ttk.Frame(parent)
         btns.grid(row=3, column=0, columnspan=2, sticky=tk.W)
@@ -207,6 +208,10 @@ class Inspector:
         except ValueError as e:
             self.ctrl.show_message(str(e))
         self.ctrl.panels.refresh()
+
+    def commit_if_changed(self, key):
+        if self.pid in self.ctrl.plots.plots and self.vars[key].get() != str(self.ctrl.plots.get(self.pid).settings()[key]):
+            self.commit(key)
 
     def refresh(self):
         """Show the selected plot's current values (a linked or global change reaches it too)"""

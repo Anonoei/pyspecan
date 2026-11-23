@@ -3,6 +3,10 @@ from tkinter import ttk
 
 ADD_TAB = " + " # the last notebook tab: selecting it adds a tab
 
+def popup_below(widget: tk.Misc, menu: tk.Menu):
+    """Open `menu` under `widget`, as a menu button does (a ttk.Menubutton's indicator draws as a box in our themes)"""
+    menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height())
+
 class PanelView:
     """The area plots live in: a notebook of view tabs, the shown one holding its split tree of panes"""
     def __init__(self, master):
@@ -54,10 +58,9 @@ class Panel:
         self.lbl_name.pack(side=tk.LEFT)
         self.lbl_time = ttk.Label(self.fr_head, text="", style="Time.TLabel")
         self.lbl_time.pack(side=tk.LEFT, padx=6)
-        self.mb_more = ttk.Menubutton(self.fr_head, text="⋯", width=2)
-        self.menu_more = tk.Menu(self.mb_more, tearoff=0)
-        self.mb_more.config(menu=self.menu_more)
-        self.mb_more.pack(side=tk.RIGHT)
+        self.btn_more = ttk.Button(self.fr_head, text="⋯", width=2) # settings, export, move, remove
+        self.menu_more = tk.Menu(self.fr_head, tearoff=0)
+        self.btn_more.pack(side=tk.RIGHT)
         self.btn_enable = ttk.Button(self.fr_head, text="⏸", width=2)
         self.btn_enable.pack(side=tk.RIGHT)
 
