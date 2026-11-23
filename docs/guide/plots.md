@@ -101,8 +101,8 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 Every plot can save its latest frame: its traces as CSV (one row a point: axis, trace, x, y, and z in 3D), its marker
 table as CSV, all of it as JSON, or a picture.
 
-- Web: the ⤓ menu in a plot's header (the picture is the canvas as PNG).
-- tkGUI: "Export" in its settings (the figure as PNG).
+- Web and tkGUI: "Export" in a plot's ⋯ menu, or in the inspector (web: the picture is the canvas as PNG; tkGUI:
+  the figure).
 - Console: `export <id> csv|table|json|txt <file>` (txt is the drawing as text).
 - Python: `pyspecan.plots.export.FORMATS[what](frame)`, as [the quickstart](library.md) does.
 

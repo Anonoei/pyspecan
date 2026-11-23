@@ -49,10 +49,12 @@ def wait_for(ctrl, cond, seconds=5.0):
     assert cond()
 
 def layout(ctrl):
-    return [[ctrl.plots.get(p).NAME for p in row] for row in ctrl.plots.layout]
+    """The shown tab on one line: side by side joined by | and stacked by /"""
+    from pyspecan.plots import tree
+    return tree.outline(ctrl.plots.tabs[ctrl.plots.active].root, lambda p: ctrl.plots.get(p).NAME)
 
 def ids(ctrl):
-    return {ctrl.plots.get(p).NAME: p for row in ctrl.plots.layout for p in row}
+    return {p.NAME: pid for pid, p in ctrl.plots}
 
 def add(ctrl, name):
     sub, k = ctrl.add_menu_items[name] # its entry in the "+ Add plot" menu's category submenu
@@ -88,9 +90,9 @@ def test_the_add_menu_groups_the_plots_and_adds_one(app):
         text = app.tooltip.label.cget("text")
         assert text.startswith("Persistence (Spectrum)") and "Data:" in text and "Use:" in text and "heavy" in text
         sub.unpost()
-    assert layout(app) == [["PSD"]]
+    assert layout(app) == "PSD"
     add(app, "Spectrogram")
-    assert layout(app) == [["PSD"], ["Spectrogram"]]
+    assert layout(app) == "PSD / Spectrogram"
     pane = app.panels.panes[ids(app)["PSD"]].pane
     pane.lbl_grip.event_generate("<Enter>") # the plot's grip says what it does too
     settle(app)
@@ -98,21 +100,21 @@ def test_the_add_menu_groups_the_plots_and_adds_one(app):
     pane.lbl_grip.event_generate("<Leave>")
     app.add_from_menu("not a plot")
     settle(app)
-    assert layout(app) == [["PSD"], ["Spectrogram"]]
+    assert layout(app) == "PSD / Spectrogram"
 
 def test_dragging_rearranges(app):
     add(app, "Spectrogram"); add(app, "IQ"); add(app, "FFT")
     i = ids(app)
     drag(app, i["IQ"], i["PSD"], "right")
-    assert layout(app) == [["PSD", "IQ"], ["Spectrogram"], ["FFT"]]
+    assert layout(app) == "(PSD | IQ) / Spectrogram / FFT"
     drag(app, i["FFT"], i["Spectrogram"], "left")
-    assert layout(app) == [["PSD", "IQ"], ["FFT", "Spectrogram"]]
+    assert layout(app) == "(PSD | IQ) / (FFT | Spectrogram)"
     drag(app, i["Spectrogram"], i["PSD"], "above")
-    assert layout(app) == [["Spectrogram"], ["PSD", "IQ"], ["FFT"]]
+    assert layout(app) == "((Spectrogram / PSD) | IQ) / FFT" # IQ is as tall as the two beside it
     drag(app, i["PSD"], i["FFT"], "below")
-    assert layout(app) == [["Spectrogram"], ["IQ"], ["FFT"], ["PSD"]]
+    assert layout(app) == "(Spectrogram | IQ) / FFT / PSD"
     drag(app, i["IQ"], i["IQ"], "left")                 # onto itself: nothing
-    assert layout(app) == [["Spectrogram"], ["IQ"], ["FFT"], ["PSD"]]
+    assert layout(app) == "(Spectrogram | IQ) / FFT / PSD"
     assert app.panels.overlay.winfo_manager() == ""     # the drop indicator is gone
 
 def test_a_drop_outside_any_plot_does_nothing(app):
@@ -123,7 +125,7 @@ def test_a_drop_outside_any_plot_does_nothing(app):
     grip.event_generate("<B1-Motion>", x=3, y=3, rootx=5000, rooty=5000)
     grip.event_generate("<ButtonRelease-1>", x=3, y=3, rootx=5000, rooty=5000)
     settle(app)
-    assert layout(app) == [["PSD"], ["IQ"]]
+    assert layout(app) == "PSD / IQ"
 
 def test_a_move_keeps_what_the_plots_showed(app):
     add(app, "Spectrogram")
@@ -139,15 +141,72 @@ def test_a_move_keeps_what_the_plots_showed(app):
     assert new.plotter is not None and new.plotter.fig.axes   # redrawn without waiting for a new frame
     assert len(app.panels.panes) == 2
 
-def test_settings_state_and_closing(app):
+def _menu_labels(menu):
+    return [menu.entrycget(k, "label") for k in range(menu.index("end") + 1) if menu.type(k) != "separator"]
+
+def test_the_more_menu_settings_tabs_and_closing(app):
     add(app, "IQ")
     i = ids(app)
-    app.panels.toggle_settings(i["IQ"])                  # hide the settings
-    drag(app, i["IQ"], i["PSD"], "left")
-    assert not app.panels.panes[i["IQ"]].pane.fr_sets.winfo_manager()   # still hidden after the move
-    app.panels.panes[i["IQ"]].pane.btn_close.invoke()
+    pane = app.panels.panes[i["IQ"]]
+    pane._fill_menu()                                    # as it opens
+    menu = pane.pane.menu_more
+    assert _menu_labels(menu) == ["Settings…", "Export", "Move to tab", "Remove"]
+    app.view.toggle_pane("inspector", False)
+    menu.invoke(0)                                       # Settings…: selects it, shows the inspector
+    assert app.panels.selected == i["IQ"] and app.view.pane_shown("inspector")
+    assert app.panels.inspector.view.title.cget("text") == f"IQ  {i['IQ']}"
+    app.panels.move_to_tab(i["IQ"], None)                # Move to tab > New tab
     settle(app)
-    assert layout(app) == [["PSD"]] and i["IQ"] not in app.panels.keep
+    assert [t.name for t in app.plots.tabs] == ["Main", "Tab 2"] and app.plots.active == 1 and layout(app) == "IQ"
+    assert [app.view.panel.tabs.tab(k, "text") for k in range(3)] == ["Main (1)", "Tab 2 (1)", " + "]
+    pane = app.panels.panes[i["IQ"]]
+    pane._fill_menu()
+    pane.pane.menu_more.invoke(pane.pane.menu_more.index("end"))  # Remove
+    settle(app)
+    assert layout(app) == "" and i["IQ"] not in app.panels.keep and app.panels.selected is None
+
+def test_tabs_switch_add_and_hold_their_own_plots(app):
+    nb = app.view.panel.tabs
+    nb.select(1)                                         # the "+" tab adds one, and shows it
+    settle(app)
+    assert [t.name for t in app.plots.tabs] == ["Main", "Tab 2"] and app.plots.active == 1
+    add(app, "Scope")
+    assert layout(app) == "Scope" and set(app.panels.panes) == {ids(app)["Scope"]} # hidden tabs keep no widgets
+    nb.select(0)
+    settle(app)
+    assert app.plots.active == 0 and layout(app) == "PSD" and set(app.panels.panes) == {ids(app)["PSD"]}
+    app.panels.rename_tab(1, "Time")
+    app.panels.move_tab(1, 0)
+    assert [nb.tab(k, "text") for k in range(3)] == ["Time (1)", "Main (1)", " + "] and app.plots.active == 1
+
+def test_dropping_a_plot_on_a_tab_moves_it_there(app):
+    add(app, "IQ")
+    app.panels.new_tab("Other")
+    app.panels.show_tab(0)
+    settle(app)
+    i = ids(app)
+    grip = app.panels.panes[i["IQ"]].pane.lbl_grip
+    nb = app.view.panel.tabs
+    x = next(x for x in range(nb.winfo_width()) if nb.index(f"@{x},8") == 1) + 10 # on the label of tab "Other"
+    pos = dict(rootx=nb.winfo_rootx() + x, rooty=nb.winfo_rooty() + 8)
+    grip.event_generate("<ButtonPress-1>", x=3, y=3, rootx=grip.winfo_rootx() + 3, rooty=grip.winfo_rooty() + 3)
+    grip.event_generate("<B1-Motion>", x=3, y=3, **pos)
+    grip.event_generate("<ButtonRelease-1>", x=3, y=3, **pos)
+    settle(app)
+    assert layout(app) == "PSD" and app.plots.tab_of(i["IQ"]) == 1
+
+def test_sashes_follow_and_set_the_split_sizes(app):
+    add(app, "IQ")
+    i = ids(app)
+    drag(app, i["IQ"], i["PSD"], "right")
+    app.plots.resize(0, [], [3, 1])
+    app.panels.rebuild()
+    settle(app, 12)
+    pw, path, _ = app.panels.splits[0]
+    assert path == [] and pw.sashpos(0) == pytest.approx(0.75 * pw.winfo_width(), abs=3)   # placed from the sizes
+    pw.sashpos(0, pw.winfo_width() // 4)
+    pw.event_generate("<ButtonRelease-1>")              # released: the sizes follow
+    assert app.plots.tabs[0].root.sizes == pytest.approx([0.25, 0.75], abs=0.02)
 
 def test_markers_draw_on_psd_and_spectrogram_with_a_table(app):
     add(app, "Spectrogram")
@@ -241,7 +300,8 @@ def test_the_scope_trigger_level_is_dragged_along_y(app):
     _mouse(pane, "motion_notify_event", t, 0.5)
     _mouse(pane, "button_release_event", t, 0.5)
     assert app.plots.get(pid).trig_level == pytest.approx(0.5, abs=0.02)
-    assert float(pane.vars["trig_level"].get()) == pytest.approx(0.5, abs=0.02) # the settings panel follows
+    assert app.panels.selected == pid                                  # a press on a plot selects it
+    assert float(app.panels.inspector.vars["trig_level"].get()) == pytest.approx(0.5, abs=0.02) # the inspector follows
     app.command("next")
     wait_for(app, lambda: pane.drag is None and not pane.dirty)
 
@@ -294,20 +354,21 @@ def _find(widget, cls):
 def test_settings_sections_link_and_globals(app):
     from tkinter import ttk
     psd = ids(app)["PSD"]
-    spg = app.panels.add("Spectrogram")
+    spg = app.panels.add("Spectrogram")                  # selected as it is added
     settle(app)
-    pane = app.panels.panes[spg]
-    sections = [b.cget("text") for b in _find(pane.pane.settings, ttk.Button)]
+    insp = app.panels.inspector
+    assert insp.pid == spg
+    sections = [b.cget("text") for b in _find(insp.view.body, ttk.Button)]
     assert "▾ Level" in sections and "▾ Processing" in sections and "▸ Advanced" not in sections # spectrogram has no advanced
-    picker = next(c for c in _find(pane.pane.settings, ttk.Combobox) if "none" in c.cget("values"))
+    picker = next(c for c in _find(insp.view.body, ttk.Combobox) if "none" in c.cget("values"))
     picker.set(next(v for v in picker.cget("values") if v.startswith(psd)))
     picker.event_generate("<<ComboboxSelected>>")
     settle(app)
     assert app.plots.get(psd).link is app.plots.get(spg).link is not None
-    pane = app.panels.panes[spg] # settings were rebuilt
-    pane.vars["ref_level"].set("-25")
-    pane.commit("ref_level")
-    assert app.plots.get(psd).ref_level == -25 and app.panels.panes[psd].vars["ref_level"].get() == "-25.0"
+    insp.vars["ref_level"].set("-25")                    # the inspector was rebuilt
+    insp.commit("ref_level")
+    app.panels.select(psd)
+    assert app.plots.get(psd).ref_level == -25 and insp.vars["ref_level"].get() == "-25.0"
     app.global_vars["cal_db"].set("4")
     app.apply_setting("cal_db", "4")
     assert app.plots.get(psd).cal_db == 4 == app.plots.get(spg).cal_db
@@ -324,13 +385,13 @@ def test_save_and_load_layout_buttons(app, tmp_path, monkeypatch):
     monkeypatch.setattr(dialog, "get_file", lambda *a, **k: path)
     app.view.tb_btn_layout_load.invoke()
     settle(app)
-    assert layout(app) == [["Scope", "PSD"]] and set(app.panels.panes) == set(app.plots.plots)
+    assert layout(app) == "Scope | PSD" and set(app.panels.panes) == set(app.plots.plots) # a file of pyspecan 0.7
     assert app.plots.get(ids(app)["PSD"]).vbw == 2.0
 
     path.write_text('{"rows": [[{"type": "PSD", "settings": {"vbw": -1}}]]}')
     app.view.tb_btn_layout_load.invoke()
     settle(app)
-    assert layout(app) == [["Scope", "PSD"]] # a bad file changes nothing, the toolbar says why
+    assert layout(app) == "Scope | PSD" # a bad file changes nothing, the toolbar says why
     assert "not loaded" in app.view.tb_lbl_msg.cget("text")
 
 def test_ctrl_c_quits(app):

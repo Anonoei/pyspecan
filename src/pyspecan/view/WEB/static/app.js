@@ -28,7 +28,6 @@ let ws = null;
 let state = null;
 let layoutSig = "";
 const runtime = {};      // plot id -> {frame, canvas, images: {axis index: {w, h, buf, canvas}}}
-const settingsOpen = new Set();
 const sectionOpen = {}; // "plot id:section" -> open, sections start open and "Advanced" folds closed
 
 function fmtHz(v) {
@@ -66,7 +65,20 @@ const cmd = (c) => send({type: "cmd", cmd: c});
 const set = (key, value) => send({type: "set", key, value});
 const plotOp = (op, extra) => send({type: "plot", op, ...extra});
 
-function connect() {
+// The websocket opens only once the server answers a plain request: browsers hold back new websockets to a host whose
+// earlier ones failed (Firefox: network.websocket.delay-failed-reconnects, growing up to a minute), so retrying the
+// websocket itself while the server is down or starting would make the page wait long after the server is up
+let retryMs = 250;
+async function connect() {
+    try {
+        const res = await fetch("/api/status", {cache: "no-store"});
+        if (!res.ok) throw new Error(`status ${res.status}`);
+    } catch (e) {
+        setTimeout(connect, retryMs);
+        retryMs = Math.min(retryMs * 2, 4000);
+        return;
+    }
+    retryMs = 250;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.binaryType = "arraybuffer"; // frames: a json header and the arrays they reference
@@ -77,7 +89,7 @@ function connect() {
     };
     ws.onclose = () => {
         setConnected(false);
-        setTimeout(connect, 1000);
+        setTimeout(connect, retryMs);
     };
     let inbox = Promise.resolve(); // inflating is async: messages are handled one after the other, in order
     ws.onmessage = (ev) => { // a failure is thrown outside the queue (it shows as a page error), the queue goes on
@@ -203,7 +215,7 @@ function applyStatus(s) {
 const EXPORTS = [["csv", "Traces (CSV)"], ["table", "Table (CSV)"], ["json", "Frame (JSON)"], ["png", "Image (PNG)"]];
 function exportMenu(id, p) {
     const sel = el("select", {id: `export-${id}`, className: "export-menu", title: "save this plot's latest frame"},
-        new Option("⤓", ""), ...EXPORTS.map(([v, label]) => new Option(label, v)));
+        new Option("Export…", ""), ...EXPORTS.map(([v, label]) => new Option(label, v)));
     sel.onchange = () => { const what = sel.value; sel.value = ""; if (what) exportPlot(id, p.name, what); };
     return sel;
 }
@@ -241,7 +253,7 @@ function buildAddMenu(s) {
             const item = el("button", {className: "add-menu-item", textContent: n, title: aboutText(n, info[n]), role: "menuitem"});
             item.dataset.name = n;
             item.onmouseenter = item.onfocus = () => showAbout(n, info[n]);
-            item.onclick = () => { plotOp("add", {name: n}); toggleAddMenu(false); };
+            item.onclick = () => { addPending = true; plotOp("add", {name: n}); toggleAddMenu(false); };
             return item;
         }))));
     showAbout(null);
@@ -372,14 +384,42 @@ async function loadRadios() {
     } catch (e) { /* the list is a convenience, typing nothing works too */ }
 }
 
-// --- plots --- //
+// --- plots: the shown tab's split tree, each plot in a box with a compact header --- //
+const MIN_PANE = 140; // [px] a pane is not dragged smaller than this
+let selected = null;  // the plot the inspector shows
+let maxId = null;     // a plot filling its tab (client only)
+let resizing = false; // a gutter is being dragged: sizes from the server wait
+let addPending = false; // a plot was picked from "+ Add plot": the next new one is selected
+let knownPlots = new Set();
+
+const isLeaf = (node) => typeof node === "string";
+const leaves = (node) => (node == null ? [] : isLeaf(node) ? [node] : node.children.flatMap(leaves));
+const shape = (node) => (node == null || isLeaf(node) ? node : [node.split, node.children.map(shape)]); // without sizes
+const visibleIds = (s) => leaves(s.tabs[s.active].root);
+
 function syncPlots(s) {
-    const sig = JSON.stringify([s.layout, Object.entries(s.plots).map(([id, p]) => [id, p.name, p.link, p.linkable])]);
+    for (const id of Object.keys(runtime)) if (!(id in s.plots)) { dropRuntime(id); }
+    const fresh = Object.keys(s.plots).filter((id) => !knownPlots.has(id));
+    knownPlots = new Set(Object.keys(s.plots));
+    if (addPending && fresh.length) { addPending = false; selected = fresh[fresh.length - 1]; }
+    if (selected && !visibleIds(s).includes(selected)) selected = null;
+    if (maxId && !visibleIds(s).includes(maxId)) maxId = null;
+    const sig = JSON.stringify([shape(s.tabs[s.active].root), s.active, maxId,
+        Object.entries(s.plots).map(([id, p]) => [id, p.name, p.link])]);
     if (sig !== layoutSig) {
         layoutSig = sig;
         buildPlots(s);
-    }
-    for (const [id, p] of Object.entries(s.plots)) { updatePlotControls(id, p); updateMarkers(id, p); }
+    } else if (!resizing) applySizes(s);
+    buildTabs(s);
+    for (const [id, p] of Object.entries(s.plots)) { updatePlotControls(id, p); markersChanged(id, p); }
+    buildInspector(s);
+}
+
+function dropRuntime(id) {
+    const rt = runtime[id];
+    if (rt && rt.observer) rt.observer.disconnect();
+    delete runtime[id];
+    if (selected === id) selected = null;
 }
 
 function el(tag, props = {}, ...children) {
@@ -389,17 +429,145 @@ function el(tag, props = {}, ...children) {
 }
 
 function buildPlots(s) {
-    for (const id of Object.keys(runtime)) if (!(id in s.plots)) { delete runtime[id]; settingsOpen.delete(id); }
-    const tail = el("div", {className: "drop-tail", textContent: "drop here for a new row"});
+    const tab = s.tabs[s.active];
+    const tail = el("div", {className: "drop-tail", textContent: "drop here: under everything in this tab"});
     tail.ondragenter = (ev) => { if (dragId) ev.preventDefault(); }; // only a cancelled dragenter makes it the drop target
     tail.ondragover = (ev) => { if (!dragId) return; ev.preventDefault(); clearDrop(); tail.classList.add("drop-end"); };
     tail.ondragleave = () => tail.classList.remove("drop-end");
-    tail.ondrop = (ev) => { ev.preventDefault(); const id = dragId; clearDrop(); plotOp("move", {id, where: "end"}); };
-    $("panels").replaceChildren(...s.layout.map((row) =>
-        el("div", {className: "plot-row"}, ...row.map((id) => buildPlot(id, s.plots[id])))), tail);
+    tail.ondrop = (ev) => { ev.preventDefault(); const id = dragId; clearDrop(); plotOp("move", {id, where: "end", tab: state.active}); };
+    const body = maxId ? plotBox(maxId, s.plots[maxId])
+        : tab.root == null ? el("div", {className: "empty-tab muted", textContent: "This tab is empty: “+ Add plot” puts a plot here, or drag one onto the tab"})
+        : buildNode(tab.root, [], s);
+    body.classList.add("tree-root");
+    $("panels").replaceChildren(body, tail);
 }
 
-// --- drag & drop: a plot is dropped on the half of another plot it should go to --- //
+// a split: its children side by side ("h") or stacked ("v"), each its share of the length, gutters between them
+function buildNode(node, path, s) {
+    if (isLeaf(node)) return plotBox(node, s.plots[node]);
+    const box = el("div", {className: `split ${node.split}`});
+    box.dataset.path = JSON.stringify(path);
+    node.children.forEach((c, i) => {
+        if (i) box.append(gutter(box, node, path, i));
+        const child = buildNode(c, [...path, i], s);
+        child.classList.add("split-child");
+        child.style.flex = `${node.sizes[i]} 1 0px`;
+        box.append(child);
+    });
+    return box;
+}
+
+const splitKids = (box) => [...box.children].filter((c) => !c.classList.contains("gutter"));
+
+// sizes changed, the structure did not: only the shares move
+function applySizes(s) {
+    const walk = (node, path) => {
+        if (node == null || isLeaf(node)) return;
+        const box = $("panels").querySelector(`.split[data-path="${JSON.stringify(path)}"]`);
+        if (box) splitKids(box).forEach((k, i) => { k.style.flexGrow = node.sizes[i]; });
+        node.children.forEach((c, i) => walk(c, [...path, i]));
+    };
+    if (!maxId) walk(s.tabs[s.active].root, []);
+}
+
+function gutter(box, node, path, i) {
+    const g = el("div", {className: `gutter ${node.split}`, title: "drag to resize, double-click to share equally"});
+    g.onpointerdown = (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        g.setPointerCapture(ev.pointerId);
+        g.classList.add("active");
+        resizing = true;
+        const horiz = node.split === "h", pos = (e) => (horiz ? e.clientX : e.clientY);
+        const kids = splitKids(box), a = kids[i - 1], b = kids[i];
+        const len = (k) => { const r = k.getBoundingClientRect(); return horiz ? r.width : r.height; };
+        const sizes = kids.map((k) => +k.style.flexGrow || 1);
+        const lenA = len(a), total = lenA + len(b), share = sizes[i - 1] + sizes[i], start = pos(ev);
+        const lo = Math.min(MIN_PANE, total / 2), hi = total - lo;
+        g.onpointermove = (e) => {
+            const na = Math.min(Math.max(lenA + pos(e) - start, lo), hi);
+            sizes[i - 1] = (share * na) / total;
+            sizes[i] = share - sizes[i - 1];
+            a.style.flexGrow = sizes[i - 1];
+            b.style.flexGrow = sizes[i];
+        };
+        g.onpointerup = g.onpointercancel = () => {
+            g.onpointermove = g.onpointerup = g.onpointercancel = null;
+            g.classList.remove("active");
+            resizing = false;
+            plotOp("resize", {tab: state.active, path, sizes});
+        };
+    };
+    g.ondblclick = () => plotOp("resize", {tab: state.active, path, sizes: node.children.map(() => 1)});
+    return g;
+}
+
+// --- view tabs: only the shown tab's plots run --- //
+let tabsSig = null, tabConfirm = null, tabEditing = null, dragTab = null;
+function buildTabs(s) {
+    const sig = JSON.stringify([s.tabs.map((t) => [t.name, leaves(t.root).length]), s.active, tabConfirm, tabEditing]);
+    if (sig === tabsSig) return;
+    tabsSig = sig;
+    const items = s.tabs.map((t, i) => {
+        const n = leaves(t.root).length;
+        const tab = el("div", {className: `tab${i === s.active ? " active" : ""}`, role: "tab",
+            title: `${t.name}: ${n} plot${n === 1 ? "" : "s"}. Double-click to rename, drag to reorder, drop a plot here to move it`});
+        tab.dataset.tab = i;
+        if (tabEditing === i) {
+            const input = el("input", {className: "tab-rename", value: t.name, maxLength: 40, size: Math.max(t.name.length, 6)});
+            const done = (commit) => {
+                if (tabEditing !== i) return;
+                tabEditing = null;
+                if (commit && input.value.trim() && input.value.trim() !== t.name) plotOp("tab_rename", {tab: i, name: input.value.trim()});
+                buildTabs(state);
+            };
+            input.onkeydown = (ev) => { if (ev.key === "Enter") done(true); else if (ev.key === "Escape") done(false); };
+            input.onblur = () => done(true);
+            tab.append(input);
+            setTimeout(() => { input.focus(); input.select(); });
+            return tab;
+        }
+        tab.append(el("span", {className: "tab-name", textContent: t.name}), el("span", {className: "tab-count muted", textContent: n}));
+        if (s.tabs.length > 1) {
+            if (tabConfirm === i) {
+                tab.append(el("button", {className: "tab-confirm danger", textContent: `Remove ${n} plot${n === 1 ? "" : "s"}?`,
+                    onclick: (ev) => { ev.stopPropagation(); tabConfirm = null; plotOp("tab_del", {tab: i}); }}));
+            } else {
+                tab.append(el("button", {className: "tab-close", textContent: "✕", title: "remove the tab and its plots",
+                    onclick: (ev) => {
+                        ev.stopPropagation();
+                        if (!n) { plotOp("tab_del", {tab: i}); return; }
+                        tabConfirm = i; buildTabs(state);
+                        setTimeout(() => { if (tabConfirm === i) { tabConfirm = null; buildTabs(state); } }, 4000);
+                    }}));
+            }
+        }
+        tab.onclick = () => { if (i !== state.active) plotOp("tab_show", {tab: i}); };
+        tab.ondblclick = () => { tabEditing = i; buildTabs(state); };
+        tab.draggable = true;
+        tab.ondragstart = (ev) => { dragTab = i; ev.dataTransfer.setData("text/plain", `tab ${i}`); ev.dataTransfer.effectAllowed = "move"; };
+        tab.ondragend = () => { dragTab = null; clearDrop(); };
+        tab.ondragenter = (ev) => { if (dragId || (dragTab !== null && dragTab !== i)) ev.preventDefault(); };
+        tab.ondragover = (ev) => {
+            if (!dragId && (dragTab === null || dragTab === i)) return;
+            ev.preventDefault();
+            if (!tab.classList.contains("drop-end")) { clearDrop(); tab.classList.add("drop-end"); }
+        };
+        tab.ondragleave = (ev) => { if (!tab.contains(ev.relatedTarget)) tab.classList.remove("drop-end"); };
+        tab.ondrop = (ev) => {
+            ev.preventDefault();
+            clearDrop();
+            if (dragId) plotOp("move", {id: dragId, where: "tab", tab: i});
+            else if (dragTab !== null && dragTab !== i) plotOp("tab_move", {tab: dragTab, to: i});
+        };
+        return tab;
+    });
+    const add = el("button", {id: "btn-tab-add", className: "tab-add", textContent: "+", title: "a new, empty view tab",
+        onclick: () => plotOp("tab_add", {})});
+    $("tabbar").replaceChildren(...items, add);
+}
+
+// --- drag & drop: a plot is dropped on the half of another plot it should go to, or on a tab --- //
 let dragId = null;
 function zoneAt(box, ev) {
     const r = box.getBoundingClientRect();
@@ -444,47 +612,151 @@ function bindDrag(id, container, header) {
     };
 }
 
-function buildPlot(id, p) {
-    const rt = runtime[id] || (runtime[id] = {frame: null, images: {}});
-    if (!rt.tool) rt.tool = "channel";
-
-    const pause = el("button", {id: `pause-${id}`, onclick: () => plotOp("set", {id, key: "enabled", value: !state.plots[id].settings.enabled})});
-    const gear = el("button", {textContent: "⚙", title: "settings", onclick: () => {
-        settingsOpen.has(id) ? settingsOpen.delete(id) : settingsOpen.add(id);
-        $(`settings-${id}`).hidden = !settingsOpen.has(id);
-    }});
-    const del = el("button", {textContent: "✕", title: "remove plot", onclick: () => plotOp("del", {id})});
-    const exp = exportMenu(id, p);
-    const actions = (p.actions || []).map((a) => el("button", {textContent: a, title: a, className: "plot-action",
-        onclick: () => plotOp("act", {id, action: a})}));
-    const ptime = el("span", {id: `ptime-${id}`, className: "muted"});
-
-    const settings = el("div", {id: `settings-${id}`, className: "plot-settings", hidden: !settingsOpen.has(id)},
-        ...buildSections(id, p));
+// a plot's box, built once and moved around the tree (its canvas and images stay); rebuilt when its type or link changes
+function plotBox(id, p) {
+    const rt = runtime[id] || (runtime[id] = {id, frame: null, images: {}, tool: "channel"});
+    const sig = JSON.stringify([p.name, p.link]);
+    if (rt.container && rt.boxSig === sig) {
+        rt.container.classList.toggle("selected", selected === id);
+        rt.container.style.flex = "";
+        rt.container.classList.remove("split-child", "tree-root");
+        return rt.container;
+    }
+    if (rt.observer) rt.observer.disconnect();
+    rt.boxSig = sig;
+    const pause = el("button", {id: `pause-${id}`, className: "icon",
+        onclick: () => plotOp("set", {id, key: "enabled", value: !state.plots[id].settings.enabled})});
+    const max = el("button", {className: "icon", textContent: "⤢", title: "fill the tab with this plot (again: back)",
+        onclick: () => { maxId = maxId === id ? null : id; layoutSig = ""; syncPlots(state); }});
+    const more = el("button", {id: `menu-${id}`, className: "icon", textContent: "⋯", title: "settings, export, move, remove",
+        onclick: (ev) => { ev.stopPropagation(); openMenu(more, plotMenu(id)); }});
+    const ptime = el("span", {id: `ptime-${id}`, className: "muted ptime"});
     rt.canvas = el("canvas");
     bindCanvas(id, rt.canvas);
-    const header = el("div", {className: "plot-header", title: "drag to move"},
+    const header = el("div", {className: "plot-header", title: "drag to move: drop on a side of another plot, or on a tab"},
         el("span", {className: "grip", textContent: "⠿"}),
         el("b", {textContent: p.name, className: "plot-name", title: aboutText(p.name, ((state && state.plot_info) || {})[p.name])}),
+        el("span", {className: "muted plot-id", textContent: id}),
         ...linkChip(p), ptime,
-        el("span", {className: "right"}, ...(p.marker_kinds ? [toolMenu(id), markerMenu(id, p)] : []), ...linkMenu(id, p), ...actions, exp, pause, gear, del));
+        el("span", {className: "right"}, pause, max, more));
     rt.readout = el("div", {className: "readout", hidden: true});
     rt.table = el("div", {className: "mtable", hidden: true});
-    rt.editor = el("div", {className: "marker-editor", id: `markers-${id}`, hidden: true});
-    const container = el("div", {className: "plot", id: `plot-${id}`}, header,
-        settings, el("div", {className: "canvas-box"}, rt.canvas), rt.readout, el("div", {className: "mk-panel"}, rt.table, rt.editor));
+    rt.readoutKey = rt.tableKey = null;
+    const container = el("div", {className: `plot${selected === id ? " selected" : ""}`, id: `plot-${id}`}, header,
+        el("div", {className: "canvas-box"}, rt.canvas), rt.readout, el("div", {className: "mk-panel"}, rt.table));
+    container.addEventListener("pointerdown", () => select(id), true);
     bindDrag(id, container, header);
-    new ResizeObserver(() => drawPlot(id)).observe(rt.canvas.parentElement);
-    const tool = container.querySelector(`#tool-${id}`);
-    if (tool) tool.value = rt.tool;
+    rt.observer = new ResizeObserver(() => drawPlot(id));
+    rt.observer.observe(rt.canvas.parentElement);
+    rt.container = container;
+    if (rt.frame) { applyReadout(rt, rt.frame.readout || []); applyTable(rt, rt.frame.table); }
     return container;
+}
+
+function select(id, open = false) {
+    if (open) setPanel("inspector", true);
+    if (selected === id) return;
+    selected = id;
+    document.querySelectorAll(".plot.selected").forEach((e) => e.classList.remove("selected"));
+    const box = $(`plot-${id}`);
+    if (box) box.classList.add("selected");
+    if (state) buildInspector(state);
+}
+
+// --- the ⋯ menu of a plot, and the one popup menu of the page --- //
+function plotMenu(id) {
+    const p = state.plots[id];
+    const others = state.tabs.map((t, i) => [t, i]).filter(([, i]) => i !== state.active);
+    return [
+        [null, [["Settings…", () => select(id, true)]]],
+        ...(p.actions && p.actions.length ? [["Actions", p.actions.map((a) => [a, () => plotOp("act", {id, action: a})])]] : []),
+        ["Export", EXPORTS.map(([v, label]) => [label, () => exportPlot(id, p.name, v)])],
+        ["Move to tab", [...others.map(([t, i]) => [t.name, () => plotOp("move", {id, where: "tab", tab: i})]),
+            ["New tab", () => plotOp("tab_add", {move: id})]]],
+        [null, [["Remove", () => plotOp("del", {id}), "danger"]]],
+    ];
+}
+
+function openMenu(anchor, groups) {
+    const menu = $("popup-menu");
+    menu.replaceChildren(...groups.flatMap(([title, items]) => [
+        ...(title ? [el("div", {className: "menu-title", textContent: title})] : [el("div", {className: "menu-sep"})]),
+        ...items.map(([label, fn, cls]) => el("button", {className: `menu-item ${cls || ""}`, textContent: label, role: "menuitem",
+            onclick: () => { closeMenu(); fn(); }}))]).slice(1)); // no separator on top
+    menu.hidden = false;
+    const r = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(r.right - m.width, innerWidth - m.width - 4))}px`;
+    menu.style.top = `${r.bottom + m.height + 4 > innerHeight ? Math.max(4, r.top - m.height - 2) : r.bottom + 2}px`;
+    const first = menu.querySelector(".menu-item");
+    if (first) first.focus({preventScroll: true});
+}
+function closeMenu() { $("popup-menu").hidden = true; }
+
+// --- side panels: the source on the left, the inspector on the right, each folds away --- //
+function store(key, value) {
+    try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (e) { /* no storage: not remembered */ }
+    return null;
+}
+function setPanel(name, open) {
+    const box = $(name === "inspector" ? "inspector" : "controls");
+    box.classList.toggle("collapsed", !open);
+    store(`pyspecan.${name}`, open ? "1" : "0");
+    $(`btn-${name}`).setAttribute("aria-expanded", open);
+}
+const panelOpen = (name) => !$(name === "inspector" ? "inspector" : "controls").classList.contains("collapsed");
+
+// --- the inspector: everything about the selected plot --- //
+let inspectorSig = null;
+function buildInspector(s) {
+    const p = selected && s.plots[selected];
+    const sig = JSON.stringify(p ? [selected, p.name, p.link, p.linkable, p.actions, Object.keys(p.marker_kinds || {}), s.plot_types,
+        p.link ? s.links[p.link] : null] : null);
+    if (sig === inspectorSig) { if (p) updateMarkers(selected, p); return; }
+    inspectorSig = sig;
+    const body = $("inspector-body");
+    if (!p) {
+        body.replaceChildren(el("p", {className: "muted hint", textContent: "Select a plot to see its settings: click it, or “Settings…” in its ⋯ menu."}));
+        return;
+    }
+    const id = selected;
+    const type = el("select", {id: `type-${id}`, title: "change the plot's type, keeping its place, link and markers"},
+        ...s.plot_types.map((n) => new Option(n, n)));
+    type.value = p.name;
+    type.onchange = () => plotOp("type", {id, name: type.value});
+    const parts = [
+        el("div", {className: "insp-head"}, el("b", {textContent: p.name}), el("span", {className: "muted", textContent: ` ${id}`})),
+        el("div", {className: "control-group"}, el("label", {htmlFor: type.id, textContent: "Type"}), type),
+        ...buildSections(id, p),
+    ];
+    if (p.marker_kinds) {
+        const editor = el("div", {className: "marker-editor", id: `markers-${id}`});
+        parts.push(section(`${id}:Markers`, "Markers", true, [
+            el("div", {className: "control-group"}, el("label", {htmlFor: `addmk-${id}`, textContent: "Add"}), markerMenu(id, p)),
+            el("div", {className: "control-group"}, el("label", {htmlFor: `tool-${id}`, textContent: "Drag draws"}), toolMenu(id)),
+            editor]));
+        runtime[id].markerSig = null;
+        runtime[id].editor = editor;
+    }
+    if (p.linkable.length || p.link) {
+        const members = p.link ? (s.links[p.link] || []).filter((m) => m !== id) : [];
+        parts.push(section(`${id}:Link`, "Link", true, [
+            el("div", {className: "control-group"}, el("label", {textContent: "Link"}), ...linkMenu(id, p)),
+            ...(members.length ? [el("div", {className: "muted small", textContent: `shares level, processing and markers with ${members.join(", ")}`})] : [])]));
+    }
+    parts.push(section(`${id}:Export`, "Actions & export", true, [
+        ...(p.actions || []).map((a) => el("button", {textContent: a, title: a, className: "plot-action", onclick: () => plotOp("act", {id, action: a})})),
+        exportMenu(id, p)]));
+    body.replaceChildren(...parts);
+    updatePlotControls(id, p);
+    if (p.marker_kinds) updateMarkers(id, p);
 }
 
 // what dragging on empty space draws, a click draws a point. Existing markers are always draggable
 const TOOLS = ["channel", "acpr", "obw", "point", "off"];
 function toolMenu(id) {
     const sel = el("select", {id: `tool-${id}`, title: "what dragging over the plot draws (existing markers can always be moved and resized)"},
-        ...TOOLS.map((t) => new Option(t === "off" ? "Draw: off" : `Draw: ${t}`, t)));
+        ...TOOLS.map((t) => new Option(t === "off" ? "nothing" : t, t)));
+    sel.value = runtime[id].tool;
     sel.onchange = () => { runtime[id].tool = sel.value; };
     return sel;
 }
@@ -499,14 +771,24 @@ function markerMenu(id, p) {
 
 const ACTION_LABELS = {prev: "▲ prev", next: "▼ next", left: "◀ left", right: "▶ right"}; // a marker's actions, see MarkerKind.ACTIONS
 
-// one row of editable settings per marker, rebuilt only when the markers change
+// a plot's markers changed: a drag released on it is answered
+function markersChanged(id, p) {
+    const rt = runtime[id];
+    if (!rt || !p.markers) return;
+    const sig = JSON.stringify(p.markers);
+    if (rt.markersSeen === sig) return;
+    rt.markersSeen = sig;
+    if (rt.table && rt.frame) applyTable(rt, rt.frame.table); // the ✕ of a marker's rows
+    if (rt.drag && rt.drag.committed) { rt.drag = null; drawPlot(id); }
+}
+
+// one row of editable settings per marker (in the inspector), rebuilt only when the markers change
 function updateMarkers(id, p) {
     const rt = runtime[id];
     if (!rt || !rt.editor || !p.markers) return;
     const sig = JSON.stringify(p.markers);
     if (rt.markerSig === sig) return;
     rt.markerSig = sig;
-    if (rt.drag && rt.drag.committed) { rt.drag = null; drawPlot(id); }
     rt.editor.hidden = !p.markers.length;
     rt.editor.replaceChildren(...p.markers.map((m) => {
         const fields = m.fields.map((f) => {
@@ -523,8 +805,10 @@ function updateMarkers(id, p) {
         });
         const actions = (m.actions || []).map((a) => el("button", {textContent: ACTION_LABELS[a] || a, title: `${a} peak`,
             onclick: () => plotOp("marker_act", {id, marker: m.id, action: a})}));
-        return el("div", {className: "mk-row"}, el("b", {textContent: m.id}), el("span", {className: "muted", textContent: m.kind}), ...fields,
-            ...actions, el("button", {textContent: "✕", title: "remove marker", onclick: () => plotOp("marker_del", {id, marker: m.id})}));
+        return el("div", {className: "mk-row"},
+            el("div", {className: "mk-title"}, el("b", {textContent: m.id}), el("span", {className: "muted", textContent: m.kind}), ...actions,
+                el("button", {textContent: "✕", title: "remove marker", className: "icon", onclick: () => plotOp("marker_del", {id, marker: m.id})})),
+            ...fields);
     }));
 }
 
@@ -601,9 +885,13 @@ function buildField(id, f, p) {
 
 function updatePlotControls(id, p) {
     const pause = $(`pause-${id}`);
-    if (!pause) return;
-    pause.textContent = p.settings.enabled ? "Pause" : "Resume";
-    for (const f of p.fields) setValue($(`f-${id}-${f.key}`), p.settings[f.key]);
+    if (pause) {
+        pause.textContent = p.settings.enabled ? "⏸" : "▶";
+        pause.title = p.settings.enabled ? "pause this plot" : "resume this plot";
+        pause.closest(".plot").classList.toggle("paused", !p.settings.enabled);
+    }
+    if (id !== selected) return;
+    for (const f of p.fields) { const input = $(`f-${id}-${f.key}`); if (input) setValue(input, p.settings[f.key]); }
 }
 
 function applyFrame(data) {
@@ -629,7 +917,9 @@ function applyFrame(data) {
 // the most rows it has had (blank ones fill in), so rows coming and going (signals found and lost) do not resize
 // the canvas above it every frame; a marker removed drops its rows
 function applyTable(rt, table) {
-    const key = JSON.stringify(table);
+    const p = state && state.plots[rt.id];
+    const marks = new Set(((p && p.markers) || []).map((m) => m.id)); // rows of a marker get its ✕
+    const key = JSON.stringify([table, [...marks]]);
     if (rt.tableKey === key) return;
     rt.tableKey = key;
     rt.table.hidden = !table || !table.rows.length;
@@ -642,12 +932,16 @@ function applyTable(rt, table) {
     const most = {};
     for (const g of groups) most[g.id] = Math.max(g.rows.length, (rt.tableRows || {})[g.id] || 0);
     rt.tableRows = most;
-    const blank = () => el("tr", {className: "cont"}, ...table.columns.map(() => el("td", {textContent: " "})));
+    const id = rt.id;
+    const del = (r) => el("td", {className: "mk-del"}, ...(r.id && marks.has(r.id)
+        ? [el("button", {className: "icon", textContent: "✕", title: `remove marker ${r.id}`,
+            onclick: () => plotOp("marker_del", {id, marker: r.id})})] : []));
+    const blank = () => el("tr", {className: "cont"}, el("td"), ...table.columns.map(() => el("td", {textContent: " "})));
     const rows = groups.flatMap((g) => [
-        ...g.rows.map((r) => el("tr", {className: r.id ? "" : "cont"}, ...r.cells.map((c) => el("td", {textContent: c})))),
+        ...g.rows.map((r) => el("tr", {className: r.id ? "" : "cont"}, del(r), ...r.cells.map((c) => el("td", {textContent: c})))),
         ...Array.from({length: most[g.id] - g.rows.length}, blank)]);
     rt.table.replaceChildren(el("table", {},
-        el("thead", {}, el("tr", {}, ...table.columns.map((c) => el("th", {textContent: c})))),
+        el("thead", {}, el("tr", {}, el("th"), ...table.columns.map((c) => el("th", {textContent: c})))),
         el("tbody", {}, ...rows)));
 }
 
@@ -902,7 +1196,7 @@ function extent(axis, key) {
 
 function drawPlot(id) {
     const rt = runtime[id];
-    if (!rt || !rt.canvas) return;
+    if (!rt || !rt.canvas || !rt.canvas.isConnected) return; // a plot not on the page (another tab, one maximized)
     const canvas = rt.canvas, dpr = window.devicePixelRatio || 1;
     const cw = canvas.parentElement.clientWidth, ch = canvas.parentElement.clientHeight;
     if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
@@ -1306,8 +1600,19 @@ function bindInputs() {
     $("btn-prev").onclick = () => cmd("prev");
     $("btn-next").onclick = () => cmd("next");
     $("btn-add-plot").onclick = (ev) => { ev.stopPropagation(); toggleAddMenu(); };
-    document.addEventListener("click", (ev) => { if (!$("add-menu").hidden && !ev.target.closest(".add-menu")) toggleAddMenu(false); });
-    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("add-menu").hidden) toggleAddMenu(false); });
+    document.addEventListener("click", (ev) => {
+        if (!$("add-menu").hidden && !ev.target.closest(".add-menu")) toggleAddMenu(false);
+        if (!$("popup-menu").hidden && !ev.target.closest("#popup-menu")) closeMenu();
+    });
+    document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape") return;
+        if (!$("add-menu").hidden) toggleAddMenu(false);
+        if (!$("popup-menu").hidden) closeMenu();
+    });
+    for (const name of ["controls", "inspector"]) {
+        setPanel(name, store(`pyspecan.${name}`) !== "0");
+        $(`btn-${name}`).onclick = () => setPanel(name, !panelOpen(name));
+    }
     const layoutFile = $("in-layout");
     $("btn-layout-load").onclick = () => layoutFile.click();
     layoutFile.onchange = async () => {

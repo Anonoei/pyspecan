@@ -165,7 +165,7 @@ class Controller(_Controller):
         self.state_changed()
         return None
 
-    QUIET_PLOT_OPS = ("set", "marker_set", "marker_act") # every slider drag, every marker move: logged at debug
+    QUIET_PLOT_OPS = ("set", "marker_set", "marker_act", "resize") # every slider drag, every marker move: logged at debug
     def plot_command(self, op: str, msg: dict):
         if op in self.QUIET_PLOT_OPS:
             self.log.debug("plot %s %s", op, msg)
@@ -173,13 +173,27 @@ class Controller(_Controller):
             self.log.info("plot %s %s", op, {k: v for k, v in msg.items() if k not in ("type", "op", "text")})
         with self.lock:
             if op == "add":
-                self.add_plot(msg["name"], msg.get("row"))
+                self.add_plot(msg["name"], msg.get("tab"))
             elif op == "del":
                 self.del_plot(msg["id"])
             elif op == "type":
                 self.set_plot_type(msg["id"], msg["name"])
             elif op == "move":
-                self.move_plot(msg["id"], msg.get("target"), msg["where"])
+                self.move_plot(msg["id"], msg.get("target"), msg["where"], msg.get("tab"))
+            elif op == "resize":
+                self.resize_split(msg["tab"], msg["path"], msg["sizes"])
+            elif op == "tab_add": # and moves plot "move" into it
+                i = self.add_tab(msg.get("name"))
+                if msg.get("move"):
+                    self.move_plot(msg["move"], None, "tab", i)
+            elif op == "tab_rename":
+                self.rename_tab(msg["tab"], msg["name"])
+            elif op == "tab_del":
+                self.del_tab(msg["tab"])
+            elif op == "tab_move":
+                self.move_tab(msg["tab"], msg["to"])
+            elif op == "tab_show":
+                self.show_tab(msg["tab"])
             elif op == "link":
                 self.link_plot(msg["id"], msg["target"])
             elif op == "unlink":

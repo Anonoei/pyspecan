@@ -1,24 +1,35 @@
-"""Launch layouts: which plots, in which rows, with which settings, links and markers
+"""Launch layouts: which plots, in which tabs and where, with which settings, links and markers
 
-A `LayoutSpec` is what a view starts with, and what it saves. It comes from the command line
+A `LayoutSpec` is what a view starts with, and what it saves. It is a list of tabs (`TabSpec`), each one a split tree
+of plots (`plots.tree`): a `Split` lays its children side by side ("h") or stacked ("v"), each taking its share of
+the split (`sizes`), a leaf is a `PlotSpec`. Only the active tab's plots run. It comes from the command line, where
+`--plot` adds a plot to the current row, `--row` starts a new row and `--tab` a new tab
 
-    --plot "PSD vbw=5 unit=dBm link=a marker=peak" --plot "Spectrogram link=a" --row --plot persistence
+    --plot "PSD vbw=5 unit=dBm link=a marker=peak" --plot "Spectrogram link=a" --row --plot persistence --tab DSP ...
 
 or from a json file (`--layout`), and `PlotSet.apply` / `PlotSet.to_spec` turn it into plots and back:
 
     {"globals": {"cal_db": -10},
-     "rows": [
-       [{"type": "PSD", "link": "a", "settings": {"vbw": 5}, "markers": [{"kind": "peak"}]},
-        {"type": "Spectrogram", "link": "a"}],
-       [{"type": "Persistence", "settings": {"show_max": true}}]]}
+     "tabs": [
+       {"name": "Main", "layout":
+         {"split": "h", "sizes": [0.6, 0.4], "children": [
+           {"type": "PSD", "link": "a", "settings": {"vbw": 5}, "markers": [{"kind": "peak"}]},
+           {"split": "v", "children": [{"type": "Spectrogram", "link": "a"},
+                                       {"type": "Persistence", "settings": {"show_max": true}}]}]}},
+       {"name": "Scope", "layout": {"type": "Scope"}}]}
+
+`sizes` may be left out (equal shares), `"active"` names the tab shown first (its index, 0 when left out). A file of
+pyspecan 0.7 (`{"rows": [[plot, ...], ...]}`) loads as one tab of those rows.
 """
 import json
 import pathlib
 import shlex
 from dataclasses import dataclass, field
 
+from . import tree
 from .base import PLOTS
 from .settings import ANALYSIS_SETTINGS, GLOBAL_SETTINGS, HAVE_RPPS, by_key
+from .tree import Split
 
 
 @dataclass
@@ -29,18 +40,28 @@ class PlotSpec:
     markers: list[dict] = field(default_factory=list) # {"kind": name, **params}
 
 @dataclass
+class TabSpec:
+    name: str
+    root: "Split | PlotSpec | None" = None
+
+@dataclass
 class LayoutSpec:
-    rows: list[list[PlotSpec]] = field(default_factory=list)
+    tabs: list[TabSpec] = field(default_factory=list)
     globals: dict = field(default_factory=dict)
+    active: int = 0
 
     def plots(self):
-        """(row, col, PlotSpec) of every plot"""
-        for r, row in enumerate(self.rows):
-            for c, p in enumerate(row):
-                yield r, c, p
+        """(where, PlotSpec) of every plot, tab by tab in tree order. where: tab 1 (Main), plot 2 (PSD)"""
+        for t, tab in enumerate(self.tabs):
+            for i, p in enumerate(tree.leaves(tab.root)):
+                yield f"tab {t + 1} ({tab.name}), plot {i + 1} ({p.type})", p
+
+def grid(rows: list[list]):
+    """A tree of rows: stacked rows of plots side by side"""
+    return tree.normalize(Split("v", [Split("h", list(r)) for r in rows if r])) if any(rows) else None
 
 def default() -> LayoutSpec:
-    return LayoutSpec([[PlotSpec("PSD")]])
+    return LayoutSpec([TabSpec("Main", PlotSpec("PSD"))])
 
 EXT_HINT = "plots and marker kinds from extensions need their package installed, the DSP ones pyspecan[dsp] (rpps)"
 
@@ -86,44 +107,87 @@ def parse_plot(text: str) -> PlotSpec:
         raise ValueError(f"{text!r}: no plot name")
     return PlotSpec(resolve_type(" ".join(name)), settings, link or None, markers)
 
-def parse_inline(items: list[str | None], globals: dict | None = None) -> LayoutSpec:
-    """The --plot values in order, None where --row started a new row"""
-    rows: list[list[PlotSpec]] = [[]]
+TAB_NAME_MAX = 40
+
+def tab_name(name) -> str:
+    """A tab's name, stripped: not empty, at most TAB_NAME_MAX characters"""
+    name = str(name).strip()
+    if not name:
+        raise ValueError("a tab needs a name")
+    if len(name) > TAB_NAME_MAX:
+        raise ValueError(f"a tab's name is at most {TAB_NAME_MAX} characters")
+    return name
+
+def parse_inline(items: list, globals: dict | None = None) -> LayoutSpec:
+    """The --plot values in order, None where --row started a new row, ("tab", name) where --tab started a new tab.
+    Plots before the first --tab go to a tab called "Main" (a --tab before any plot names it)"""
+    tabs: list[tuple[str, list[list[PlotSpec]]]] = [("Main", [[]])]
     for item in items:
         if item is None:
-            if rows[-1]:
-                rows.append([])
+            if tabs[-1][1][-1]:
+                tabs[-1][1].append([])
+        elif isinstance(item, tuple):
+            name = tab_name(item[1])
+            if len(tabs) == 1 and not any(tabs[0][1]):
+                tabs[0] = (name, [[]])
+            else:
+                tabs.append((name, [[]]))
         else:
-            rows[-1].append(parse_plot(item))
-    return LayoutSpec([r for r in rows if r], dict(globals or {}))
+            tabs[-1][1][-1].append(parse_plot(item))
+    return LayoutSpec([TabSpec(name, grid(rows)) for name, rows in tabs], dict(globals or {}))
 
 # --- json --- #
-_TOP_KEYS = {"rows", "globals"}
+_TOP_KEYS = {"tabs", "globals", "active", "rows"}
+_TAB_KEYS = {"name", "layout"}
 _PLOT_KEYS = {"type", "settings", "link", "markers"}
+
+def _plot_in(where: str):
+    def read(p) -> PlotSpec:
+        if not isinstance(p, dict) or "type" not in p:
+            raise ValueError(f"{where}: a plot is an object with a \"type\" (a split one with \"split\")")
+        if extra := set(p) - _PLOT_KEYS:
+            raise ValueError(f"{where}, {p['type']}: unknown key(s) {', '.join(sorted(extra))}")
+        markers = p.get("markers", [])
+        if not all(isinstance(m, dict) and "kind" in m for m in markers):
+            raise ValueError(f"{where}, {p['type']}: a marker is an object with a \"kind\"")
+        return PlotSpec(resolve_type(p["type"]), dict(p.get("settings", {})), p.get("link") or None,
+                        [dict(m) for m in markers])
+    return read
+
+def _rows_in(rows) -> TabSpec:
+    """A pyspecan 0.7 layout's rows, as one tab"""
+    if not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
+        raise ValueError("\"rows\" is a list of rows, each a list of plots")
+    return TabSpec("Main", grid([[_plot_in(f"row {r + 1}")(p) for p in row] for r, row in enumerate(rows)]))
 
 def from_dict(d: dict) -> LayoutSpec:
     if not isinstance(d, dict):
-        raise ValueError("a layout is a json object with \"rows\"")
+        raise ValueError("a layout is a json object with \"tabs\"")
     if extra := set(d) - _TOP_KEYS:
         raise ValueError(f"unknown layout key(s): {', '.join(sorted(extra))}")
-    rows = []
-    for r, row in enumerate(d.get("rows", [])):
-        if not isinstance(row, list):
-            raise ValueError(f"row {r + 1}: a row is a list of plots")
-        out = []
-        for c, p in enumerate(row):
-            where = f"row {r + 1}, plot {c + 1}"
-            if not isinstance(p, dict) or "type" not in p:
-                raise ValueError(f"{where}: a plot is an object with a \"type\"")
-            if extra := set(p) - _PLOT_KEYS:
+    if "rows" in d:
+        if "tabs" in d:
+            raise ValueError("a layout has \"tabs\" (or the \"rows\" of pyspecan 0.7), not both")
+        tabs = [_rows_in(d["rows"])]
+    else:
+        if not isinstance(d.get("tabs", []), list):
+            raise ValueError("\"tabs\" is a list of tabs")
+        tabs = []
+        for t, tab in enumerate(d.get("tabs", [])):
+            where = f"tab {t + 1}"
+            if not isinstance(tab, dict):
+                raise ValueError(f"{where}: a tab is an object with a \"name\" and a \"layout\"")
+            if extra := set(tab) - _TAB_KEYS:
                 raise ValueError(f"{where}: unknown key(s) {', '.join(sorted(extra))}")
-            markers = p.get("markers", [])
-            if not all(isinstance(m, dict) and "kind" in m for m in markers):
-                raise ValueError(f"{where}: a marker is an object with a \"kind\"")
-            out.append(PlotSpec(resolve_type(p["type"]), dict(p.get("settings", {})), p.get("link") or None,
-                                [dict(m) for m in markers]))
-        rows.append(out)
-    return LayoutSpec(rows, _known_globals(dict(d.get("globals", {}))))
+            try:
+                name = tab_name(tab.get("name", f"Tab {t + 1}"))
+            except ValueError as e:
+                raise ValueError(f"{where}: {e}") from None
+            tabs.append(TabSpec(name, tree.normalize(tree.from_json(tab.get("layout"), _plot_in(where), where))))
+    active = d.get("active", 0)
+    if not isinstance(active, int) or isinstance(active, bool):
+        raise ValueError("\"active\" is the index of the tab shown first")
+    return LayoutSpec(tabs, _known_globals(dict(d.get("globals", {}))), active)
 
 def _known_globals(globals: dict) -> dict:
     """A layout's globals without the analysis settings when rpps is missing: saved where it was installed, they
@@ -133,23 +197,23 @@ def _known_globals(globals: dict) -> dict:
     dsp = {s.key for s in ANALYSIS_SETTINGS}
     return {k: v for k, v in globals.items() if k not in dsp}
 
+def _plot_out(p: PlotSpec) -> dict:
+    item: dict = {"type": p.type}
+    if p.link:
+        item["link"] = p.link
+    if p.settings:
+        item["settings"] = dict(p.settings)
+    if p.markers:
+        item["markers"] = [dict(m) for m in p.markers]
+    return item
+
 def to_dict(spec: LayoutSpec) -> dict:
     d: dict = {}
     if spec.globals:
         d["globals"] = dict(spec.globals)
-    d["rows"] = []
-    for row in spec.rows:
-        out = []
-        for p in row:
-            item: dict = {"type": p.type}
-            if p.link:
-                item["link"] = p.link
-            if p.settings:
-                item["settings"] = dict(p.settings)
-            if p.markers:
-                item["markers"] = [dict(m) for m in p.markers]
-            out.append(item)
-        d["rows"].append(out)
+    if spec.active:
+        d["active"] = spec.active
+    d["tabs"] = [{"name": t.name, "layout": tree.to_json(t.root, _plot_out)} for t in spec.tabs]
     return d
 
 def loads(text: str) -> LayoutSpec:
@@ -169,16 +233,31 @@ def validate(spec: LayoutSpec, plot_types=None):
     """Raise ValueError naming the first thing in `spec` that can not be built.
     `plot_types`: the plot names the view can draw (all when None)"""
     from .markers import MARKER_KINDS
-    if not spec.rows:
+    if not spec.tabs:
+        raise ValueError("the layout has no tabs")
+    if not any(True for _ in spec.plots()):
         raise ValueError("the layout has no plots")
+    if not 0 <= spec.active < len(spec.tabs):
+        raise ValueError(f"\"active\" is a tab index, 0 to {len(spec.tabs) - 1}")
+    for t, tab in enumerate(spec.tabs):
+        tab_name(tab.name)
+        for path, split in tree.splits(tab.root):
+            where = f"tab {t + 1} ({tab.name}), split {path}"
+            if split.dir not in tree.DIRS:
+                raise ValueError(f"{where}: a split is \"h\" or \"v\", not {split.dir!r}")
+            if len(split.children) < 2:
+                raise ValueError(f"{where}: a split has at least two children")
+            try:
+                tree.check_sizes(split.sizes, len(split.children))
+            except ValueError as e:
+                raise ValueError(f"{where}: {e}") from None
     for key, value in spec.globals.items():
         s = by_key(GLOBAL_SETTINGS, key)
         if s is None:
             raise ValueError(f"unknown global setting {key!r}, choose from: {', '.join(g.key for g in GLOBAL_SETTINGS)}")
         s.parse(value)
     domains: dict[str, tuple[str, str]] = {} # link name -> (domain, first member)
-    for r, c, p in spec.plots():
-        where = f"row {r + 1}, plot {c + 1} ({p.type})"
+    for where, p in spec.plots():
         try:
             cls = PLOTS.get(p.type)
             if plot_types is not None and p.type not in plot_types:

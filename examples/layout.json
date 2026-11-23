@@ -1,5 +1,9 @@
 {"globals": {"cal_db": -10},
- "rows": [
-   [{"type": "PSD", "link": "a", "settings": {"vbw": 5}, "markers": [{"kind": "peak"}]},
-    {"type": "Spectrogram", "link": "a"}],
-   [{"type": "Persistence", "settings": {"show_max": true}}]]}
+ "tabs": [
+   {"name": "Spectrum", "layout":
+     {"split": "h", "sizes": [0.6, 0.4], "children": [
+       {"type": "PSD", "link": "a", "settings": {"vbw": 5}, "markers": [{"kind": "peak"}]},
+       {"split": "v", "children": [
+         {"type": "Spectrogram", "link": "a"},
+         {"type": "Persistence", "settings": {"show_max": true}}]}]}},
+   {"name": "Time", "layout": {"type": "Scope", "settings": {"trig_mode": "roll"}}}]}

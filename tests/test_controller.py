@@ -345,7 +345,7 @@ def test_marker_actions_through_the_controller_and_console(capture):
         _need = Console._need
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
     c = Both(GetModel(Sink.FILE)(**kw), **kw)
-    pid = c.plots.layout[0][0]
+    pid = c.plots.visible()[0]
     mid = c.add_marker(pid, "peak")
     with pytest.raises(ValueError, match="no trace yet"):
         c.marker_action(pid, mid, "next")
@@ -363,7 +363,7 @@ def test_plot_actions_through_the_controller_and_console(capture):
         _need = Console._need
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
     c = Both(GetModel(Sink.FILE)(**kw), **kw)
-    pid = c.plots.layout[0][0]
+    pid = c.plots.visible()[0]
     assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref"]
     c.command("next")
     c.cmd_act([pid, "store", "ref"]) # the console's "act p1 store ref"
@@ -388,7 +388,7 @@ def test_export_through_the_controller_and_console(capture, tmp_path):
         _need = Console._need
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
     c = Both(GetModel(Sink.FILE)(**kw), **kw)
-    pid = c.plots.layout[0][0]
+    pid = c.plots.visible()[0]
     with pytest.raises(ValueError, match="drawn nothing yet"):
         c.export(pid, "csv")
     c.command("next")
@@ -404,3 +404,49 @@ def test_export_through_the_controller_and_console(capture, tmp_path):
     c.add_plot("Scope")
     c.command("next")
     assert pid not in c.latest # a removed plot's frame is let go
+
+def test_showing_a_tab_draws_it_while_stopped(capture):
+    c = make(capture)
+    first = c.plots.visible()[0]
+    c.command("next")
+    t = c.add_tab("Time")                       # a new tab is shown, empty
+    assert c.plots.active == t and c.plots.visible() == []
+    scope = c.add_plot("Scope")
+    c.show_tab(0)
+    assert set(c.ticks[-1][0]) == {first}       # only the shown tab's plots
+    c.move_plot(first, None, "tab", t)          # moved into the hidden tab: nothing left to draw here
+    c.show_tab(t)
+    assert set(c.ticks[-1][0]) == {scope, first}
+    c.resize_split(t, [], [2, 1])
+    assert c.plots.tabs[t].root.sizes == pytest.approx([2 / 3, 1 / 3])
+    assert json.loads(c.save_layout())["active"] == t
+    c.del_tab(t)
+    assert [x.name for x in c.plots.tabs] == ["Main"] and not c.plots.plots
+
+def test_console_tab_and_layout_commands(capture, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder): # the console's commands on a recording controller
+        cmd_tab = Console.cmd_tab
+        cmd_move = Console.cmd_move
+        cmd_layout = Console.cmd_layout
+        _tab_index = Console._tab_index
+        _tree_lines = Console._tree_lines
+        _need = Console._need
+        frames: dict = {}
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256, layout_items=["PSD", "FFT", None, "IQ"])
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    c.cmd_layout([])
+    out = capsys.readouterr().out
+    assert "* 1 Main  (3 plots)" in out and "stacked" in out and "side by side  (50%)" in out and "p3 IQ  (50%)" in out
+    c.cmd_tab(["new", "Spare", "tab"])
+    assert [t.name for t in c.plots.tabs] == ["Main", "Spare tab"] and c.plots.active == 1
+    c.cmd_move(["p1", "tab", "Spare tab"])
+    assert c.plots.visible() == ["p1"]
+    c.cmd_tab(["1"])
+    assert c.plots.active == 0 and c.plots.visible() == ["p2", "p3"]
+    c.cmd_tab(["rename", "2", "Spectrum"])
+    assert c.plots.tabs[1].name == "Spectrum"
+    with pytest.raises(ValueError, match="no tab 'x'"):
+        c.cmd_tab(["x"])
+    c.cmd_tab(["del", "Spectrum"])
+    assert [t.name for t in c.plots.tabs] == ["Main"] and "p1" not in c.plots.plots

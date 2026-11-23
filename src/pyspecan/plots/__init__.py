@@ -16,11 +16,12 @@
 - `FreqPlot` (`plots.freq`) is the base of spectrum plots: traces, detector, averaging, units, and `markers`
   (`plots.markers`: `MarkerKind` subclasses registered with `@marker_kind("name")`: point, peak, delta, channel
   power, ACPR, OBW, harmonics, TOI, limit...).
-- `PlotSet` (`plots.plotset`) is a view's live plots: rows, links (plots of a `LINK_DOMAIN` sharing their "link"
+- `PlotSet` (`plots.plotset`) is a view's live plots: tabs, each a split tree of plots (`plots.tree`), links (plots of a `LINK_DOMAIN` sharing their "link"
   scope settings and markers), the global settings (`GLOBAL_SETTINGS`: calibration, the DSP analysis), and
-  `update()`, which renders every enabled plot for the block (honouring each one's "Update every").
-- `LayoutSpec` (`plots.layout`) is what a view starts with and saves: rows of `PlotSpec`s from `--plot` / `--row` or
-  a JSON file (`layout_from_kwargs`).
+  `update()`, which renders every enabled plot of the active tab for the block (honouring each one's "Update every");
+  the plots of the other tabs keep their state and cost nothing.
+- `LayoutSpec` (`plots.layout`) is what a view starts with and saves: tabs of split trees of `PlotSpec`s, from
+  `--plot` / `--row` / `--tab` or a JSON file (`layout_from_kwargs`).
 
 Importing this package registers every plot, in the order pickers list them. To add one, write a `Plot` subclass
 decorated with `@plot("Name")` in this package and import it below; every view picks it up. Views list the plots whose
@@ -66,11 +67,12 @@ from . import layout
 from .base import CATEGORIES, PLOTS, About, Plot, available, plot
 from .frame import IMAGE, LINE, SCATTER, THREE_D, Axis, Frame, Image, Scroller, Trace
 from .freq import FreqPlot
-from .layout import LayoutSpec, PlotSpec
+from .layout import LayoutSpec, PlotSpec, TabSpec
 from .markers import MARKER_KINDS, MarkerKind, marker_kind
-from .plotset import Link, PlotSet
+from .plotset import Link, PlotSet, Tab
 from .settings import GLOBAL_SETTINGS, HAVE_RPPS, Setting
 from .source import Source
+from .tree import Split
 
 if HAVE_RPPS: # the DSP plots and the signals marker, see plots.dsp
     from . import dsp
@@ -116,6 +118,8 @@ def args_plots(parser: argparse.ArgumentParser):
                             f"NAME is one of {', '.join(PLOTS.names())} (case and spaces don't matter)")
     group.add_argument("--row", dest="layout_items", action="append_const", const=None,
                        help="start a new row for the next --plot")
+    group.add_argument("--tab", dest="layout_items", action="append", metavar="NAME", type=lambda name: ("tab", name),
+                       help="start a new view tab for the next --plot (only the shown tab's plots run)")
     group.add_argument("--layout", default=None, metavar="FILE", help="json layout file, as saved from a running view")
 
 def global_kwargs(kwargs: dict) -> dict:
@@ -125,11 +129,11 @@ def global_kwargs(kwargs: dict) -> dict:
 
 def layout_from_kwargs(kwargs: dict) -> LayoutSpec:
     """The validated launch layout: `layout` (a LayoutSpec or json file path) or the `layout_items`
-    of --plot/--row, else one PSD. Global flags (--cal_db) override the layout's globals"""
+    of --plot/--row/--tab, else one PSD. Global flags (--cal_db) override the layout's globals"""
     spec = kwargs.get("layout")
     items = kwargs.get("layout_items")
     if spec is not None and items:
-        raise ValueError("give either --layout or --plot/--row, not both")
+        raise ValueError("give either --layout or --plot/--row/--tab, not both")
     if isinstance(spec, LayoutSpec):
         pass
     elif spec is not None:

@@ -41,8 +41,9 @@ tcpiq        per tick    (swept, rt), shared  the source       not how         t
   registered with `@plot("Name")`. Spectrum plots subclass `FreqPlot` and carry `markers` (`MarkerKind`,
   `@marker_kind("name")`).
 - `Frame` (`plots.frame`): axes, traces, images, surfaces, marks, bands, a table, a readout. Nothing about how.
-- `PlotSet` (`plots.plotset`): a view's plots by id (`p1`...), rows, links, global settings; `update()` renders them.
-  `LayoutSpec` (`plots.layout`) is what `--plot` / `--row` / `--layout` give and "Save layout" writes.
+- `PlotSet` (`plots.plotset`): a view's plots by id (`p1`...), view tabs (each a split tree, `plots.tree`), links, global
+  settings; `update()` renders the shown tab's plots. `LayoutSpec` (`plots.layout`) is what `--plot` / `--row` / `--tab` /
+  `--layout` give and "Save layout" writes.
 - `Controller` (`controller.base`): owns model, source and plot set, `step()` = read, tick, render, `deliver(frames,
   status)` to the view; threaded playback (web, tk) or `tick()` from the view (console). Holds `lock` for any change.
 - `SpecAn` (`pyspecan.specan`) builds model, view and controller from options; `arguments` gives each layer

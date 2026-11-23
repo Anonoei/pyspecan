@@ -230,7 +230,7 @@ def test_settings_from_before_traces_still_load():
     assert PLOTS.get("PSD")(Source(FakeModel()), avg="off").t1_mode == "clear/write"
     spec = layout.parse_inline(["PSD show_max=off avg=power"])
     layout.validate(spec)
-    assert spec.rows[0][0].settings == {"t2_mode": "blank", "avg": "power", "t1_mode": "average"}
+    assert spec.tabs[0].root.settings == {"t2_mode": "blank", "avg": "power", "t1_mode": "average"}
 
 def test_available_filters_by_features():
     assert "IQ 3D" not in available({"line", "scatter", "image"})
@@ -256,30 +256,86 @@ def _plotset(n):
     ids = [plots.add("PSD") for _ in range(n)]
     return plots, ids
 
-def test_move_beside_and_between_rows():
+def _outline(plots, tab=None):
+    from pyspecan.plots import tree
+    return tree.outline(plots.tabs[plots.active if tab is None else tab].root)
+
+def test_move_docks_beside_a_plot():
     plots, (a, b, c) = _plotset(3)
-    assert plots.layout == [[a], [b], [c]]
+    assert _outline(plots) == f"{a} / {b} / {c}"
     plots.move(c, a, "right")
-    assert plots.layout == [[a, c], [b]]
+    assert _outline(plots) == f"({a} | {c}) / {b}"
     plots.move(b, a, "left")
-    assert plots.layout == [[b, a, c]]            # the emptied row is gone
+    assert _outline(plots) == f"{b} | {a} | {c}"   # the emptied split is gone
     plots.move(a, c, "below")
-    assert plots.layout == [[b, c], [a]]
-    plots.move(a, b, "above")
-    assert plots.layout == [[a], [b, c]]
-    plots.move(a, None, "end")
-    assert plots.layout == [[b, c], [a]]
+    assert _outline(plots) == f"{b} | ({c} / {a})" # b is as tall as c and a together
+    plots.move(b, c, "above")
+    assert _outline(plots) == f"{b} / {c} / {a}"
+    plots.move(b, None, "end")
+    assert _outline(plots) == f"{c} / {a} / {b}"
+
+def test_docking_shares_the_targets_space():
+    plots, (a, b) = _plotset(2)
+    plots.resize(0, [], [3, 1])
+    assert plots.tabs[0].root.sizes == pytest.approx([0.75, 0.25])
+    c = plots.add("FFT", target=a, where="below")    # beside a in its split: half of a's share
+    assert _outline(plots) == f"{a} / {c} / {b}" and plots.tabs[0].root.sizes == pytest.approx([0.375, 0.375, 0.25])
+    plots.remove(c)                                  # its neighbours share what it had
+    assert plots.tabs[0].root.sizes == pytest.approx([0.6, 0.4])
+    for bad in (([], [1]), ([], [1, 0]), ([0], [1, 1])):
+        with pytest.raises(ValueError):
+            plots.resize(0, *bad)
+
+def test_tabs_hold_plots_and_only_the_shown_one_renders():
+    plots, (a, b) = _plotset(2)
+    t = plots.add_tab("Other")
+    assert [x.name for x in plots.tabs] == ["Main", "Other"] and plots.active == 0
+    plots.move(b, None, "tab", tab=t)
+    assert plots.visible() == [a] and plots.tab_of(b) == t
+    c = plots.add("FFT", tab=t)
+    assert _outline(plots, t) == f"{b} / {c}"
+    calls = []
+    for pid in (a, b, c):
+        plots.get(pid).update = lambda pid=pid: calls.append(pid)
+    plots.update()
+    assert calls == [a]                              # the hidden tab costs nothing
+    plots.show_tab(t)
+    calls.clear()
+    plots.update()
+    assert calls == [b, c]
+    plots.move(a, c, "right")                        # docking beside a plot of another tab moves it there
+    assert _outline(plots, t) == f"{b} / ({c} | {a})" and plots.tabs[0].root is None
+    assert plots.add_tab() == 2 and plots.tabs[2].name == "Tab 3"
+    plots.rename_tab(2, " Spare ")
+    plots.move_tab(2, 0)
+    assert [x.name for x in plots.tabs] == ["Spare", "Main", "Other"] and plots.active == 2 # still the shown one
+    plots.remove_tab(2)                              # the shown one, with its plots
+    assert [x.name for x in plots.tabs] == ["Spare", "Main"] and plots.active == 1 and list(plots.plots) == []
+    plots.remove_tab(0)
+    with pytest.raises(ValueError, match="last tab"):
+        plots.remove_tab(0)
+    for bad in (lambda: plots.show_tab(5), lambda: plots.rename_tab(0, ""), lambda: plots.move(a, None, "tab"),
+                lambda: plots.add("PSD", tab=3)):
+        with pytest.raises(ValueError):
+            bad()
+
+def test_links_reach_across_tabs():
+    plots, (a, b) = _plotset(2)
+    plots.move(b, None, "tab", tab=plots.add_tab())
+    plots.link(a, b)
+    plots.set(a, "ref_level", -20)
+    assert plots.get(b).ref_level == -20
 
 def test_move_noops_and_errors():
     plots, (a, b) = _plotset(2)
     plots.move(a, a, "left")
-    assert plots.layout == [[a], [b]]
+    assert _outline(plots) == f"{a} / {b}"
     for bad in (("zz", a, "left"), (a, "zz", "left"), (a, b, "diagonal")):
         with pytest.raises(ValueError):
             plots.move(*bad)
-    assert plots.layout == [[a], [b]]
+    assert _outline(plots) == f"{a} / {b}"
     plots.remove(a)
-    assert plots.layout == [[b]]
+    assert _outline(plots) == b
 
 def test_psd_is_the_last_swept_frame():
     model = FakeModel(nfft=64)

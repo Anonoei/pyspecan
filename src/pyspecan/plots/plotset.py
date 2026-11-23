@@ -1,15 +1,23 @@
-"""The set of live plots of a view, and how they are laid out"""
+"""The set of live plots of a view, and how they are laid out: tabs, each a split tree of plot ids (`plots.tree`)"""
 import itertools
 import threading
 import time
 import traceback
+from dataclasses import dataclass
 
+from . import tree
 from .base import PLOTS, Plot, default_globals
-from .layout import LayoutSpec, PlotSpec, validate
+from .layout import LayoutSpec, PlotSpec, TabSpec, tab_name, validate
 from .settings import GLOBAL_SETTINGS, by_key
 from .source import Source
 
-WHERE = ("left", "right", "above", "below", "end")
+WHERE = ("left", "right", "above", "below", "end", "tab")
+
+@dataclass
+class Tab:
+    """A view tab: its name and its split tree of plot ids (None while empty)"""
+    name: str
+    root: "tree.Split | str | None" = None
 
 class Link:
     """Plots sharing their "link" scope settings, one resolved auto ref level and one marker set"""
@@ -31,13 +39,15 @@ def _marker_spec(m: dict) -> dict:
 class PlotSet:
     """Owns plot instances by id. Views mirror it in their own widgets.
 
-    `layout` is rows of plot ids, for views that arrange plots in a grid.
+    `tabs` are the view tabs, each a split tree of plot ids; `active` is the one shown, the only one whose plots
+    `update` renders (the others keep their state and cost nothing).
     """
     def __init__(self, source: Source, globals: dict | None = None):
         self.source = source
         self.globals = default_globals(**(globals or {}))
         self.plots: dict[str, Plot] = {}
-        self.layout: list[list[str]] = []
+        self.tabs: list[Tab] = [Tab("Main")]
+        self.active = 0
         self.links: dict[str, Link] = {}
         self._ids = itertools.count(1)
         self._link_ids = itertools.count(1)
@@ -58,16 +68,19 @@ class PlotSet:
         except KeyError:
             raise ValueError(f"unknown plot {pid!r}") from None
 
-    def add(self, name: str, row: int | None = None, **settings) -> str:
-        """Add a plot in `row` (an existing row index), or in a new row. `settings`: its initial values"""
+    def add(self, name: str, *, tab: int | None = None, target: str | None = None, where: str = "end",
+            **settings) -> str:
+        """Add a plot beside `target` (`where`: "left", "right", "above", "below"), or under everything ("end") in tab
+        `tab` (the active one when None). `settings`: its initial values"""
         PLOTS.get(name)
         with self.lock:
+            if where != "end":
+                self.get(target) # type: ignore[arg-type]
+                tab = self.tab_of(target) # type: ignore[arg-type]
+            t = self._tab(self.active if tab is None else tab)
             pid = f"p{next(self._ids)}"
+            t.root = tree.dock(t.root, pid, target, where) # checks where and target first: nothing added on an error
             self.plots[pid] = self._new(name, **settings)
-            if row is not None and 0 <= row < len(self.layout):
-                self.layout[row].append(pid)
-            else:
-                self.layout.append([pid])
         return pid
 
     def remove(self, pid: str):
@@ -78,32 +91,96 @@ class PlotSet:
             self._detach(pid)
 
     def _detach(self, pid: str):
-        """Take a plot out of the layout, rows that end up empty go away"""
-        self.layout = [row for row in ([i for i in row if i != pid] for row in self.layout) if row]
+        """Take a plot out of its tab's tree, its neighbours take its space"""
+        for t in self.tabs:
+            t.root = tree.remove(t.root, pid)
 
-    def move(self, pid: str, target: str | None, where: str):
+    def tab_of(self, pid: str) -> int:
+        """The index of the tab plot `pid` is in"""
+        self.get(pid)
+        return next(i for i, t in enumerate(self.tabs) if pid in tree.leaves(t.root))
+
+    def move(self, pid: str, target: str | None, where: str, tab: int | None = None):
         """Move a plot next to another one
 
-        where: "left" / "right" put it in the target's row, "above" / "below" in a new row
-        over / under the target's row, "end" (no target needed) in a new row at the bottom.
+        where: "left" / "right" / "above" / "below" docks it on that side of `target` (in target's tab), "end" puts
+        it under everything in its own tab (or in `tab`), "tab" under everything in tab `tab`.
         """
         if where not in WHERE:
             raise ValueError(f"unknown place {where!r}, use {', '.join(WHERE)}")
         with self.lock:
             self.get(pid)
-            if where == "end":
+            if where in ("end", "tab"):
+                if where == "tab" and tab is None:
+                    raise ValueError("move to which tab?")
+                t = self._tab(self.tab_of(pid) if tab is None else tab)
                 self._detach(pid)
-                self.layout.append([pid])
+                t.root = tree.dock(t.root, pid)
                 return
-            self.get(target) # type: ignore
+            self.get(target) # type: ignore[arg-type]
             if pid == target:
                 return
+            t = self.tabs[self.tab_of(target)] # type: ignore[arg-type]
             self._detach(pid)
-            r = next(i for i, row in enumerate(self.layout) if target in row)
-            if where in ("left", "right"):
-                self.layout[r].insert(self.layout[r].index(target) + (where == "right"), pid)
-            else:
-                self.layout.insert(r + (where == "below"), [pid])
+            t.root = tree.dock(t.root, pid, target, where)
+
+    def resize(self, tab: int, path: list[int], sizes: list[float]):
+        """Set the sizes of the split at `path` of tab `tab` (fractions, normalized here)"""
+        with self.lock:
+            node = tree.node_at(self._tab(tab).root, list(path))
+            if not tree.is_split(node):
+                raise ValueError(f"no split at {list(path)}")
+            node.sizes = tree.check_sizes(sizes, len(node.children))
+
+    # --- tabs --- #
+    def _tab(self, i) -> Tab:
+        if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(self.tabs):
+            raise ValueError(f"unknown tab {i!r}, there are {len(self.tabs)}")
+        return self.tabs[i]
+
+    def visible(self) -> list[str]:
+        """The plot ids of the active tab, in tree order"""
+        return tree.leaves(self.tabs[self.active].root)
+
+    def add_tab(self, name: str | None = None) -> int:
+        """Add an empty tab at the end, returns its index"""
+        with self.lock:
+            names = {t.name for t in self.tabs}
+            if name is None:
+                name = next(f"Tab {n}" for n in itertools.count(len(self.tabs) + 1) if f"Tab {n}" not in names)
+            self.tabs.append(Tab(tab_name(name)))
+            return len(self.tabs) - 1
+
+    def rename_tab(self, i: int, name: str):
+        with self.lock:
+            self._tab(i).name = tab_name(name)
+
+    def remove_tab(self, i: int):
+        """Remove a tab and its plots. The last tab stays"""
+        with self.lock:
+            t = self._tab(i)
+            if len(self.tabs) == 1:
+                raise ValueError("the last tab can not be removed")
+            for pid in tree.leaves(t.root):
+                self.remove(pid)
+            del self.tabs[i]
+            if self.active > i or self.active == len(self.tabs):
+                self.active -= 1
+
+    def move_tab(self, i: int, to: int):
+        """Move tab `i` to index `to`, the active tab stays the active one"""
+        with self.lock:
+            shown = self.tabs[self.active]
+            t = self._tab(i)
+            self._tab(to)
+            del self.tabs[i]
+            self.tabs.insert(to, t)
+            self.active = self.tabs.index(shown)
+
+    def show_tab(self, i: int):
+        with self.lock:
+            self._tab(i)
+            self.active = i
 
     def retype(self, pid: str, name: str):
         """Replace a plot by another type, keeping its place, paused state, link (when the new type can share it)
@@ -227,54 +304,57 @@ class PlotSet:
 
     # --- layouts --- #
     def clear(self):
-        """Remove every plot. Ids keep counting up, so a frame of an old plot never lands on a new one"""
+        """Remove every plot and tab but an empty "Main". Ids keep counting up, so a frame of an old plot never
+        lands on a new one"""
         with self.lock:
             self.plots.clear()
-            self.layout = []
+            self.tabs = [Tab("Main")]
+            self.active = 0
             self.links.clear()
 
     def apply(self, spec: LayoutSpec):
-        """Replace every plot by the ones of `spec` (see plots.layout), validate it first. Globals the
+        """Replace every plot and tab by the ones of `spec` (see plots.layout), validate it first. Globals the
         spec leaves out go back to their defaults. Linked plots take the first member's "link" values"""
         validate(spec)
         with self.lock:
             self.clear()
             self.globals.update(default_globals(**spec.globals)) # in place, plots share the dict
-            ids: list[list[str]] = []
-            for r, row in enumerate(spec.rows):
-                ids.append([self.add(p.type, r if r < len(self.layout) else None, **p.settings) for p in row])
+            made: list[tuple[str, PlotSpec]] = []
+            def make(p: PlotSpec) -> str:
+                pid = f"p{next(self._ids)}"
+                self.plots[pid] = self._new(p.type, **p.settings)
+                made.append((pid, p))
+                return pid
+            self.tabs = [Tab(t.name, tree.map_leaves(t.root, make)) for t in spec.tabs]
+            self.active = spec.active
             first: dict[str, str] = {} # link name -> its first plot
-            for r, c, p in spec.plots():
+            for pid, p in made:
                 if p.link:
-                    pid = ids[r][c]
                     if p.link in first:
                         self.link(pid, first[p.link])
                     else:
                         first[p.link] = pid
-            for r, c, p in spec.plots():
+            for pid, p in made:
                 for m in p.markers:
-                    self.plots[ids[r][c]].markers.add(m["kind"], **{k: v for k, v in m.items() if k != "kind"})
+                    self.plots[pid].markers.add(m["kind"], **{k: v for k, v in m.items() if k != "kind"})
 
     def to_spec(self) -> LayoutSpec:
-        """The plots as a LayoutSpec: values that differ from the defaults, links, markers"""
+        """The tabs and plots as a LayoutSpec: values that differ from the defaults, links, markers, sizes"""
         with self.lock:
             names = {lid: f"link{i}" for i, lid in enumerate(self.links, 1)}
             done: set[str] = set() # links whose markers are written
-            rows = []
-            for row in self.layout:
-                out = []
-                for pid in row:
-                    plot = self.plots[pid]
-                    settings = _changed(plot.SETTINGS, plot.own_values())
-                    markers = []
-                    if plot.MARKERS and (plot.link is None or plot.link.id not in done):
-                        markers = [_marker_spec(m) for m in plot.markers.describe()]
-                    if plot.link is not None:
-                        done.add(plot.link.id)
-                    out.append(PlotSpec(plot.NAME, settings, names[plot.link.id] if plot.link is not None else None, markers))
-                rows.append(out)
+            def spec(pid: str) -> PlotSpec:
+                plot = self.plots[pid]
+                settings = _changed(plot.SETTINGS, plot.own_values())
+                markers = []
+                if plot.MARKERS and (plot.link is None or plot.link.id not in done):
+                    markers = [_marker_spec(m) for m in plot.markers.describe()]
+                if plot.link is not None:
+                    done.add(plot.link.id)
+                return PlotSpec(plot.NAME, settings, names[plot.link.id] if plot.link is not None else None, markers)
+            tabs = [TabSpec(t.name, tree.map_leaves(t.root, spec)) for t in self.tabs]
             defaults = default_globals()
-            return LayoutSpec(rows, {k: v for k, v in self.globals.items() if v != defaults[k]})
+            return LayoutSpec(tabs, {k: v for k, v in self.globals.items() if v != defaults[k]}, self.active)
 
     def reset(self):
         with self.lock:
@@ -285,7 +365,8 @@ class PlotSet:
         """json-serializable plots and layout, for views"""
         with self.lock:
             return {
-                "layout": self.layout,
+                "tabs": [{"name": t.name, "root": tree.to_json(t.root, str)} for t in self.tabs],
+                "active": self.active,
                 "links": {lid: list(link.members) for lid, link in self.links.items()},
                 "globals": {"fields": [s.to_dict() for s in GLOBAL_SETTINGS], "settings": dict(self.globals)},
                 "plots": {pid: {
@@ -297,10 +378,11 @@ class PlotSet:
             }
 
     def update(self, log=None) -> dict:
-        """Run every plot on the source's current block, returns {pid: Frame}"""
+        """Run the plots of the active tab on the source's current block, returns {pid: Frame}"""
         frames = {}
         with self.lock:
-            for pid, plot in list(self.plots.items()):
+            for pid in self.visible():
+                plot = self.plots[pid]
                 t0 = time.perf_counter()
                 try:
                     frame = plot.update()

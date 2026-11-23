@@ -70,9 +70,10 @@ class Controller:
         if name not in self.plot_types:
             raise ValueError(f"unknown plot {name!r}")
 
-    def add_plot(self, name: str, row: int | None = None) -> str:
+    def add_plot(self, name: str, tab: int | None = None) -> str:
+        """Add a plot under the others of tab `tab` (the shown one when None)"""
         self._check_type(name)
-        return self.plots.add(name, row)
+        return self.plots.add(name, tab=tab)
 
     def del_plot(self, pid: str):
         self.plots.remove(pid)
@@ -81,8 +82,44 @@ class Controller:
         self._check_type(name)
         self.plots.retype(pid, name)
 
-    def move_plot(self, pid: str, target: str | None, where: str):
-        self.plots.move(pid, target, where)
+    def move_plot(self, pid: str, target: str | None, where: str, tab: int | None = None):
+        """Dock `pid` on a side of `target` ("left", "right", "above", "below"), under everything ("end") or in
+        another tab ("tab", `tab`)"""
+        with self.lock:
+            shown = pid in self.plots.visible()
+            self.plots.move(pid, target, where, tab)
+            if not shown and pid in self.plots.visible(): # moved into the shown tab: draw it
+                self.redraw()
+
+    def resize_split(self, tab: int, path: list[int], sizes: list[float]):
+        """The sizes of the split at `path` (child indexes from the root) of tab `tab`"""
+        self.plots.resize(tab, path, sizes)
+
+    # --- view tabs: only the shown one's plots run --- #
+    def add_tab(self, name: str | None = None, show: bool = True) -> int:
+        with self.lock:
+            i = self.plots.add_tab(name)
+            if show:
+                self.plots.show_tab(i)
+        return i
+
+    def rename_tab(self, i: int, name: str):
+        self.plots.rename_tab(i, name)
+
+    def del_tab(self, i: int):
+        """Remove tab `i` and its plots"""
+        with self.lock:
+            self.plots.remove_tab(i)
+            self.redraw()
+
+    def move_tab(self, i: int, to: int):
+        self.plots.move_tab(i, to)
+
+    def show_tab(self, i: int):
+        """Show tab `i`: its plots run from now on, and draw the current block right away"""
+        with self.lock:
+            self.plots.show_tab(i)
+            self.redraw()
 
     def set_plot(self, pid: str, key: str, value):
         """Change a plot setting, plots linked to it (or every plot, for a global) follow"""
