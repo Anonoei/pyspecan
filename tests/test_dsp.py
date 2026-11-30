@@ -582,7 +582,12 @@ def test_found_signals_keep_their_numbers():
     rng = np.random.default_rng(3)
     t = np.arange(BLOCK) / FS
     noise = lambda: 0.01 * (rng.standard_normal(BLOCK) + 1j * rng.standard_normal(BLOCK))
-    tone = lambda f: 0.3 * np.exp(2j * np.pi * f * t)
+    def tone(f, bw=20e3): # a narrow band of noise: rpps' finder takes lines (tones) for spurs, not signals
+        z = rng.standard_normal(BLOCK) + 1j * rng.standard_normal(BLOCK)
+        Z = np.fft.fft(z)
+        Z[np.abs(np.fft.fftfreq(BLOCK, 1 / FS)) > bw / 2] = 0
+        z = np.fft.ifft(Z)
+        return 0.3 * z / np.sqrt(np.mean(np.abs(z) ** 2)) * np.exp(2j * np.pi * f * t)
     def block(*freqs):
         model.samples = (noise() + sum(tone(f) for f in freqs)).astype(np.complex64)
         src.tick()

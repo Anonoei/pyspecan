@@ -121,7 +121,7 @@ class Hopping(DSPPlot):
 # --- bursts --- #
 def demodulate_bursts(x: np.ndarray, Fs: float, mod: str | None, baud: float | None):
     """(rpps Bursts, the power envelope (t, dB)) of the baseband block. Runs on a Job's thread"""
-    from rpps.analysis.spectrum import burst
+    from rpps.analysis import burst
     r = burst.demodulate(x, Fs, mod=mod, baud=baud)
     p = trigger.power_db(x, max(1, int(Fs * 2e-6)))
     t, y = envelope(np.arange(len(p)) / Fs, p)
@@ -131,7 +131,7 @@ def demodulate_bursts(x: np.ndarray, Fs: float, mod: str | None, baud: float | N
 @plot("Bursts")
 class Bursts(DSPPlot):
     """TDMA bursts of the selection, each acquired and demodulated on its own from the preamble the bursts share
-    (rpps.analysis.spectrum.burst): every burst boxed on the power against time, colored by its slot (red: not
+    (rpps.analysis.burst): every burst boxed on the power against time, colored by its slot (red: not
     acquired), and their data symbols as one constellation. The table lists each burst's start, symbols, carrier
     offset, EVM, frame and slot. The modulation and rate are the Analysis settings', or found"""
     TITLE = "Bursts"
@@ -139,7 +139,7 @@ class Bursts(DSPPlot):
     FEATURES = frozenset({LINE, SCATTER})
     ABOUT = About(
         data="The analysed signal shifted to 0 Hz and filtered, all of the block; the bursts gated, the preamble they "
-             "share found, each burst acquired on it and demodulated (rpps.analysis.spectrum.burst), in the background",
+             "share found, each burst acquired on it and demodulated (rpps.analysis.burst), in the background",
         shows="Power against time with each burst boxed and colored by its slot; the bursts' data symbols; per burst "
               "its start, length, carrier offset, EVM, frame and slot; the frame period and slots",
         use=("Measure a TDMA signal's frame and slots", "Check each burst's carrier offset and EVM (one per transmitter)",

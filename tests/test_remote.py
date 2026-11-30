@@ -321,7 +321,10 @@ def test_a_radio_retuned_by_its_controller_is_followed_by_a_viewer(server):
                 owner.start_rx()
             owner.set_rx_freq(77e6, flush=True)
             ctrl.command("start")
-            assert ctrl.tick()
+            # the retune reaches a viewer as a message, so its first blocks can still carry the old frequency
+            deadline = time.monotonic() + 2.0
+            while ctrl.sink.get_cf().raw != 77e6 and time.monotonic() < deadline:
+                assert ctrl.tick()
             assert ctrl.sink.get_cf().raw == 77e6
         finally:
             owner.detach()

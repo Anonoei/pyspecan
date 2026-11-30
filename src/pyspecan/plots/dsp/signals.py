@@ -2,9 +2,8 @@
 import numpy as np
 
 from ..frame import BLUE, GREEN, Band
-from ..freq import fmt_hz, optional_float
+from ..freq import fmt_hz
 from ..markers import MarkerKind, Result, marker_kind
-from ..settings import Setting
 from .analyzer import analyzer
 
 EDIT = ("dsp_freq", "dsp_bw") # a box's center and width set the analysed signal (the "Analysis" globals)
@@ -17,14 +16,10 @@ class Signals(MarkerKind):
     or two (`Analyzer.signals`). The one the DSP plots analyse is
     green: click another box to analyse it, drag a box's edges to adjust what is analysed"""
     COLOR = BLUE
-    PARAMS = (
-        Setting("min_snr", "Min SNR (dB)", "text", default="", coerce=optional_float, hint="auto",
-                help="detection threshold above the noise floor, blank for the search's own"),
-    )
 
     def evaluate(self, ctx, mid, p):
         an = analyzer(ctx.plot.source)
-        sv = an.signals(float(p["min_snr"]) if p["min_snr"] else None)
+        sv = an.signals()
         if sv is None:
             return Result([["-", "no samples"]])
         sel = an.selection(ctx.plot.dsp_freq, ctx.plot.dsp_bw)

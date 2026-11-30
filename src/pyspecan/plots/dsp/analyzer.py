@@ -92,8 +92,8 @@ class Analyzer:
     def __init__(self, source):
         self.source = source
         self._tick = None
-        self._surveys: dict = {}
-        self._last_surveys: dict = {} # min_snr -> (epoch, the latest survey): its ids carried over
+        self._survey = None
+        self._last_survey: tuple = (None, None) # (epoch, the latest survey): its ids carried over
         self._auto: Selection | None = None
         self._bb_key = None     # channel the baseband history is of
         self._bb_front = None
@@ -110,34 +110,34 @@ class Analyzer:
         tick = (self.source.seq, self.source.epoch)
         if tick != self._tick:
             self._tick = tick
-            self._surveys = {}
+            self._survey = None
             self._locks = {}
         return tick
 
     # --- signals --- #
-    def survey(self, min_snr: float | None = None):
+    def survey(self):
         """rpps Survey of the block (a list of Signal by frequency, each with an id kept from block to block), None
         without samples"""
         self._new_tick()
-        if min_snr not in self._surveys:
+        if self._survey is None:
             samps = np.asarray(self.source.samples)
             if len(samps) < 256:
                 return None
             from rpps.analysis import find_signals
-            sv = find_signals(samps, self.source.fs, cf=self.source.cf, min_snr_db=min_snr, nested=False)
-            epoch, last = self._last_surveys.get(min_snr, (None, None))
+            sv = find_signals(samps, self.source.fs, cf=self.source.cf, nested=False)
+            epoch, last = self._last_survey
             if last is not None and epoch == self.source.epoch: # a reset (another recording, a retune) starts over
                 sv.match(last)
             else:
                 sv.match([])
-            self._last_surveys[min_snr] = (self.source.epoch, sv)
-            self._surveys[min_snr] = sv
-        return self._surveys[min_snr]
+            self._last_survey = (self.source.epoch, sv)
+            self._survey = sv
+        return self._survey
 
-    def signals(self, min_snr: float | None = None) -> list[Shown] | None:
+    def signals(self) -> list[Shown] | None:
         """The survey's signals and those it missed in the last HOLD blocks (rpps remembers them in `Survey.lost`, for
         their ids), by frequency. None without samples"""
-        sv = self.survey(min_snr)
+        sv = self.survey()
         if sv is None:
             return None
         out = [Shown(s.id + 1, s) for s in sv] + [Shown(s.id + 1, s, age) for s, age in sv.lost if age <= HOLD]
