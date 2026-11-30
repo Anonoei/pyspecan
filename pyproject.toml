@@ -26,7 +26,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 keywords = ["anonoei", "sdr", "speca", "specan"]
-dependencies = ["numpy>=2.0", "pysdrlib>=0.6.0"]
+dependencies = ["numpy>=2.0", "pysdrlib>=0.6.1"]
 
 [project.optional-dependencies]
 tk = ["matplotlib"]
