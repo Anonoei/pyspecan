@@ -34,7 +34,7 @@ def page(tmp_path_factory):
         port = s.getsockname()[1]
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
     proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "250k", "-n", "512"],
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # an unread pipe fills and blocks the server
     try:
         for _ in range(100):
             try:
@@ -54,7 +54,7 @@ def page(tmp_path_factory):
             browser.close()
     finally:
         proc.terminate()
-        proc.communicate(timeout=5)
+        proc.wait(timeout=5)
 
 def layout(page):
     """The shown tab as drawn, on one line: side by side joined by " | ", stacked by " / ", nested splits in parentheses"""

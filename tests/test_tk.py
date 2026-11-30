@@ -28,7 +28,10 @@ def app(tmp_path):
     ctrl = GetController(View.tkGUI, Sink.FILE)(model, view, **kw)
     # in the screen's corner and on top: a drop finds its plot with winfo_containing, which on Windows asks the desktop
     # what is at that point (another window, or nothing past the edge of a runner's smaller screen; see drag())
-    view.root.geometry("1200x800+0+0")
+    width, height = 1200, 800
+    if sys.platform == "win32": # all of it on the screen, with room for the title bar and taskbar
+        width, height = min(width, view.root.winfo_screenwidth() - 20), min(height, view.root.winfo_screenheight() - 100)
+    view.root.geometry(f"{width}x{height}+0+0")
     view.root.attributes("-topmost", True)
     errors = []
     view.root.report_callback_exception = lambda *a: errors.append(a)
@@ -71,6 +74,8 @@ def drag(ctrl, pid, target, where):
     if sys.platform == "win32": # on the screen, which can be smaller than the window: Windows finds nothing past its edge
         pos["rootx"] = min(pos["rootx"], frame.winfo_screenwidth() - 10)  # X11 does, xvfb-run's screen is 640x480
         pos["rooty"] = min(pos["rooty"], frame.winfo_screenheight() - 10)
+    fx, fy = (pos["rootx"] - x) / w, (pos["rooty"] - y) / h # still on the intended side of the target
+    assert {"left": fx < .5, "right": fx > .5, "above": fy < .5, "below": fy > .5}[where], (where, pos, (x, y, w, h))
     grip.event_generate("<ButtonPress-1>", x=3, y=3, rootx=grip.winfo_rootx() + 3, rooty=grip.winfo_rooty() + 3)
     grip.event_generate("<B1-Motion>", x=3, y=3, **pos)
     grip.event_generate("<ButtonRelease-1>", x=3, y=3, **pos)
