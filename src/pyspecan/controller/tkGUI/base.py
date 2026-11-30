@@ -51,6 +51,7 @@ class Controller(_Controller):
         self._polling = False
         self._dirty = False
         self._deferred: list = []
+        self._shown: dict[str, str] = {} # what refresh put in each entry: leaving one that was edited applies it
 
         v = self.view
         v.tb_btn_start.config(command=self.sink_ui.start)
@@ -61,6 +62,7 @@ class Controller(_Controller):
             (v.cl_ent_nfft_exp, "nfft_exp"), (v.cl_ent_overlap, "overlap"),
         ):
             entry.bind("<Return>", lambda e, k=key: self.commit(k))
+            entry.bind("<FocusOut>", lambda e, k=key: self.commit(k) if self._var(k).get() != self._shown.get(k) else None)
 
         style = kwargs.get("theme", TkConfig.theme)
         theme_tk.get(style)(self.view.root) # pyright: ignore[reportCallIssue]
@@ -144,6 +146,8 @@ class Controller(_Controller):
                 ent = ttk.Entry(fr, textvariable=var, width=8)
                 ent.grid(row=row, column=1, sticky=tk.E)
                 ent.bind("<Return>", lambda e, k=g.key: self.apply_setting(k, self.global_vars[k].get()))
+                ent.bind("<FocusOut>", lambda e, k=g.key: self.apply_setting(k, self.global_vars[k].get())
+                         if self.global_vars[k].get() != str(self.plots.globals[k]) else None)
                 self.global_vars[g.key] = var
 
     # --- widgets <- state --- #
@@ -174,6 +178,7 @@ class Controller(_Controller):
         v.cl_lbl_sweep_samples.configure(text=str(m.get_sweep_samples()))
         for key, var in self.global_vars.items():
             var.set(str(self.plots.globals[key]))
+        self._shown = {k: self._var(k).get() for k in ("sweep", "show", "fs", "cf", "nfft_exp", "overlap")}
         if hasattr(self, "panels"):
             self.panels.refresh()
         self.sink_ui.draw_cl()
@@ -260,11 +265,13 @@ class Controller(_Controller):
         if name in self.plot_types:
             self.when_idle(lambda: self.panels.add(name))
 
-    def commit(self, key):
+    def _var(self, key) -> tk.StringVar:
         v = self.view
-        var = {"sweep": v.tb_var_sweep, "show": v.tb_var_show, "fs": v.cl_var_fs, "cf": v.cl_var_cf,
-               "nfft_exp": v.cl_var_nfft_exp, "overlap": v.cl_var_overlap}[key]
-        self.apply_setting(key, var.get())
+        return {"sweep": v.tb_var_sweep, "show": v.tb_var_show, "fs": v.cl_var_fs, "cf": v.cl_var_cf,
+                "nfft_exp": v.cl_var_nfft_exp, "overlap": v.cl_var_overlap}[key]
+
+    def commit(self, key):
+        self.apply_setting(key, self._var(key).get())
 
     def quit(self):
         if getattr(self, "_quit", False): # the window closing and Ctrl-C can both ask

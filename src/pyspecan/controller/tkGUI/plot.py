@@ -1,4 +1,4 @@
-"""PlotPane: draws any Frame with matplotlib and builds the plot's settings panel
+"""PlotPane: draws any Frame with matplotlib, under a compact header (the settings are in the inspector)
 
 Plots know nothing about tk or matplotlib, they declare their settings and
 return Frames. This is the only place the tk view draws them, so a new plot
@@ -72,20 +72,21 @@ class PlotPane:
         self.dirty = self.keep.get("frame") is not None # a frame is waiting to be drawn
         self.lim: dict[int, dict] = {}
         self.drawn: dict[int, set] = {}
-        self.vars: dict[str, tk.Variable] = {}
         self.drag: Drag | None = None # a marker being drawn, moved or resized with the mouse
         self.hover: tuple[int, float, float] | None = None # (axis, x, y pixels) of the pointer over an axis
         self.keep.setdefault("tool", TOOLS[0])
-        pane.master.config(text=self.plot.TITLE)
+        pane.lbl_name.config(text=f"{self.plot.NAME}  {pid}")
         tip = getattr(ctrl, "tooltip", None)
         if tip is not None: # what the plot does, on its grip
             from ...plots.base import about_text
-            tip.attach(pane.lbl_grip, lambda: about_text(self.plot.NAME, type(self.plot).about()))
+            for w in (pane.lbl_grip, pane.lbl_name):
+                tip.attach(w, lambda: about_text(self.plot.NAME, type(self.plot).about()))
 
-        self.btn_enable = ttk.Button(pane.master, text="DISABLE", style="Toggle.TButton", command=self.toggle)
-        self.btn_enable.place(relx=1, rely=0, x=-100, y=5, anchor=tk.N, bordermode=tk.OUTSIDE, height=30, width=80)
-        self.lbl_time = ttk.Label(pane.master, text="00.000s", style="Time.TLabel")
-        self.lbl_time.place(relx=1, rely=0, x=-180, y=5, anchor=tk.N, bordermode=tk.OUTSIDE, height=20, width=60)
+        self.btn_enable = pane.btn_enable
+        self.btn_enable.config(command=self.toggle)
+        self.lbl_time = pane.lbl_time
+        pane.btn_more.config(command=self._open_menu)
+        self.show_enabled()
 
         # packed first so the canvas can not take its space
         self.lbl_readout = ttk.Label(pane.fr_main, text="", justify=tk.LEFT, anchor=tk.W)
@@ -97,140 +98,31 @@ class PlotPane:
         self.fr_canv.pack(fill=tk.BOTH, expand=True)
         self.lbl_lo = ttk.Label(pane.fr_main, text="V")
         self.lbl_hi = ttk.Label(pane.fr_main, text="^")
-        self.build_settings()
 
-    # --- settings --- #
-    def build_settings(self):
-        """The link picker, then one collapsible section per settings group (rarely used ones folded under
-        "Advanced"), then the markers"""
-        parent = self.pane.settings
-        for child in parent.winfo_children():
-            child.destroy()
-        self.vars = {}
-        values = self.plot.settings()
-        linked = self.plot.link is not None
-        self._link_picker(parent)
-        row = ttk.Frame(parent) # the plot's actions (store a reference trace), and export
-        row.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
+    def _open_menu(self):
+        from ...view.tkGUI.panels import popup_below
+        self._fill_menu()
+        popup_below(self.pane.btn_more, self.pane.menu_more)
+
+    def _fill_menu(self):
+        """The ⋯ menu, filled as it opens (the tabs to move to change)"""
+        m, panels = self.pane.menu_more, self.ctrl.panels
+        m.delete(0, tk.END)
+        m.add_command(label="Settings…", command=lambda: panels.select(self.pid, show=True))
         for action in self.plot.ACTIONS:
-            ttk.Button(row, text=action, command=lambda a=action: self._plot_action(a)).pack(side=tk.LEFT)
-        exp = ttk.Menubutton(row, text="Export ▾")
-        menu = tk.Menu(exp, tearoff=0)
+            m.add_command(label=action, command=lambda a=action: panels.plot_action(self.pid, a))
+        exp = tk.Menu(m, tearoff=0)
         for what, label in EXPORTS:
-            menu.add_command(label=label, command=lambda w=what: self.export(w))
-        exp.config(menu=menu)
-        exp.pack(side=tk.LEFT)
-        groups: dict[str, list[dict]] = {}
-        for f in self.plot.fields():
-            groups.setdefault(f["group"], []).append(f)
-        for name, fields in groups.items():
-            body = self._section(parent, name)
-            basic = [f for f in fields if not f["advanced"]]
-            adv = [f for f in fields if f["advanced"]]
-            for row, f in enumerate(basic):
-                self._field(body, row, f, values, linked)
-            if adv:
-                more = self._section(body, f"{name} advanced", text="Advanced", row=len(basic), default=False)
-                for row, f in enumerate(adv):
-                    self._field(more, row, f, values, linked)
-        if self.plot.MARKERS:
-            body = self._section(parent, "Markers")
-            self._marker_controls(body, 0)
-
-    def _section(self, parent, key: str, text: str | None = None, row: int | None = None, default=True) -> ttk.Frame:
-        """A titled section whose body the title button shows and hides, open state survives rebuilds"""
-        opened = self.keep.setdefault("sections", {})
-        opened.setdefault(key, default)
-        outer = ttk.Frame(parent)
-        if row is None:
-            outer.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
-        else:
-            outer.grid(row=row, column=0, columnspan=2, sticky=tk.EW)
-        body = ttk.Frame(outer, padding=(8, 0, 0, 2))
-        btn = ttk.Button(outer, style="Toolbutton")
-        def show():
-            btn.config(text=("▾ " if opened[key] else "▸ ") + (text or key))
-            if opened[key]:
-                body.pack(side=tk.TOP, fill=tk.X)
-            else:
-                body.pack_forget()
-        def toggle():
-            opened[key] = not opened[key]
-            show()
-        btn.config(command=toggle)
-        btn.pack(side=tk.TOP, anchor=tk.W)
-        show()
-        return body
-
-    def _field(self, parent, row: int, f: dict, values: dict, linked: bool):
-        key, kind = f["key"], f["kind"]
-        label = f["label"] + (" 🔗" if linked and f["scope"] == "link" else "")
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky=tk.W)
-        if kind == "check":
-            var = tk.BooleanVar(parent, bool(values[key]))
-            w = ttk.Checkbutton(parent, variable=var, command=lambda k=key: self.commit(k))
-        elif kind == "select":
-            var = tk.StringVar(parent, str(values[key]))
-            w = ttk.Combobox(parent, textvariable=var, values=f["options"], state="readonly", width=9)
-            w.bind("<<ComboboxSelected>>", lambda e, k=key: self.commit(k))
-        else:
-            var = tk.StringVar(parent, str(values[key]))
-            w = ttk.Entry(parent, textvariable=var, width=10)
-            w.bind("<Return>", lambda e, k=key: self.commit(k))
-            w.bind("<FocusOut>", lambda e, k=key: self.refresh())
-        self.vars[key] = var
-        w.grid(row=row, column=1)
-
-    def _link_picker(self, parent):
-        """Link this plot to another of its domain, they then share level / processing settings and markers"""
-        plots = self.ctrl.plots
-        targets = plots.linkable(self.pid)
-        if not targets and self.plot.link is None:
-            return
-        fr = ttk.Frame(parent)
-        fr.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(fr, text="Link").grid(row=0, column=0, sticky=tk.W)
-        names = {f"{t} {plots.get(t).NAME}": t for t in targets}
-        link = self.plot.link
-        current = f"{link.id}: " + ", ".join(m for m in link.members if m != self.pid) if link else "none"
-        var = tk.StringVar(fr, current)
-        box = ttk.Combobox(fr, textvariable=var, values=["none", *names], state="readonly", width=12)
-        box.grid(row=0, column=1)
-        def pick(_e):
-            choice = var.get()
-            try:
-                if choice == "none":
-                    self.ctrl.unlink_plot(self.pid)
-                elif choice in names:
-                    self.ctrl.link_plot(self.pid, names[choice])
-            except ValueError as e:
-                self.ctrl.show_message(str(e))
-            self.ctrl.when_idle(self.ctrl.panels.rebuild_settings)
-        box.bind("<<ComboboxSelected>>", pick)
-
-    # --- markers --- #
-    def _marker_controls(self, parent, row):
-        ttk.Label(parent, text="Add marker").grid(row=row, column=0, sticky=tk.W)
-        var = tk.StringVar(parent, "")
-        box = ttk.Combobox(parent, textvariable=var, values=list(self.plot.markers.kinds()), state="readonly", width=9)
-        box.grid(row=row, column=1)
-        def add(_e):
-            self._marker_op(lambda: self.ctrl.add_marker(self.pid, var.get()))
-            var.set("")
-        box.bind("<<ComboboxSelected>>", add)
-        ttk.Button(parent, text="Edit selected", command=self._edit_marker).grid(row=row + 1, column=0)
-        ttk.Button(parent, text="Delete selected", command=lambda: self._marker_op(lambda: self.ctrl.del_marker(self.pid, self._selected()))).grid(row=row + 1, column=1)
-        peaks = ttk.Frame(parent) # the selected marker's actions (a peak marker's next peak)
-        peaks.grid(row=row + 3, column=0, columnspan=2, sticky=tk.W)
-        for action, label in (("prev", "▲ Prev"), ("next", "▼ Next"), ("left", "◀ Left"), ("right", "▶ Right")):
-            ttk.Button(peaks, text=label, width=7,
-                       command=lambda a=action: self._marker_op(lambda: self.ctrl.marker_action(self.pid, self._selected(), a))).pack(side=tk.LEFT)
-        ttk.Label(parent, text="Draw").grid(row=row + 2, column=0, sticky=tk.W)
-        tool = tk.StringVar(parent, self.keep["tool"])
-        draw = ttk.Combobox(parent, textvariable=tool, values=list(TOOLS), state="readonly", width=9)
-        draw.grid(row=row + 2, column=1)
-        draw.bind("<<ComboboxSelected>>", lambda _e: self.keep.__setitem__("tool", tool.get()))
-        self.vars["_tool"] = tool
+            exp.add_command(label=label, command=lambda w=what: self.export(w))
+        m.add_cascade(label="Export", menu=exp)
+        tabs = tk.Menu(m, tearoff=0)
+        for i, t in enumerate(self.ctrl.plots.tabs):
+            if i != self.ctrl.plots.active:
+                tabs.add_command(label=t.name, command=lambda i=i: panels.move_to_tab(self.pid, i))
+        tabs.add_command(label="New tab", command=lambda: panels.move_to_tab(self.pid, None))
+        m.add_cascade(label="Move to tab", menu=tabs)
+        m.add_separator()
+        m.add_command(label="Remove", command=lambda: self.ctrl.when_idle(lambda: panels.remove(self.pid)))
 
     def export(self, what: str, path: str | None = None):
         """Save the latest frame: "csv" its traces, "table" its marker table, "json" all of it, "png" the figure.
@@ -253,12 +145,6 @@ class PlotPane:
                     f.write(text)
             self.ctrl.show_message(f"Saved {path}")
         except (ValueError, OSError) as e:
-            self.ctrl.show_message(str(e))
-
-    def _plot_action(self, action: str):
-        try:
-            self.ctrl.plot_action(self.pid, action)
-        except ValueError as e:
             self.ctrl.show_message(str(e))
 
     def _marker_op(self, fn) -> bool:
@@ -303,7 +189,8 @@ class PlotPane:
             return
         if self.tree is None:
             self.tree = ttk.Treeview(self.pane.fr_main, show="headings", selectmode="browse")
-            self.tree.bind("<<TreeviewSelect>>", lambda e: None)
+            self.tree.bind("<Delete>", lambda e: self._marker_op(lambda: self.ctrl.del_marker(self.pid, self._selected())))
+            self.tree.bind("<Double-Button-1>", lambda e: self._edit_marker())
         self.tree.config(columns=[str(i) for i in range(len(t.columns))], height=min(len(t.rows), 8))
         for i, name in enumerate(t.columns):
             self.tree.heading(str(i), text=name)
@@ -320,24 +207,17 @@ class PlotPane:
         if not self.tree.winfo_ismapped():
             self.tree.pack(side=tk.BOTTOM, fill=tk.X, before=self.fr_canv)
 
-    def commit(self, key):
-        """Apply a widget's value to the plot, the widgets (of every plot, linked ones follow) show what the plots really hold afterwards"""
-        try:
-            self.ctrl.set_plot(self.pid, key, self.vars[key].get())
-        except ValueError as e:
-            self.ctrl.show_message(str(e))
-        self.ctrl.panels.refresh()
-
     def refresh(self):
         self.plot = self.ctrl.plots.get(self.pid)
-        values = self.plot.settings()
-        for key, var in self.vars.items():
-            if key in values:
-                var.set(values[key])
+        self.show_enabled()
+
+    def show_enabled(self):
+        self.btn_enable.config(text="⏸" if self.plot.enabled else "▶")
+        self.pane.lbl_name.config(foreground="" if self.plot.enabled else "gray")
 
     def toggle(self):
         self.ctrl.set_plot(self.pid, "enabled", not self.plot.enabled)
-        self.btn_enable.config(text="DISABLE" if self.plot.enabled else "ENABLE")
+        self.show_enabled()
 
     def reset(self):
         self.scrollers.clear()
@@ -365,8 +245,8 @@ class PlotPane:
         sig = _signature(frame)
         if sig != self.sig:
             self._build(frame, sig)
-        self.pane.master.config(text=frame.title or self.plot.TITLE)
-        self.lbl_time.config(text=f"{frame.ptime:06.3f}s")
+        title = frame.title if frame.title and frame.title != self.plot.NAME else ""
+        self.lbl_time.config(text=f"{title}  {frame.ptime * 1000:.1f} ms".strip())
         self._readout(frame)
         self._table(frame)
         offscale = {a.offscale for a in frame.axes}
@@ -670,6 +550,7 @@ class PlotPane:
             self.canvas_widget.config(cursor=name)
 
     def _on_press(self, event):
+        self.ctrl.panels.select(self.pid)
         if event.button != 1 or self.drag is not None:
             return
         i = self._mouse_axis(event)

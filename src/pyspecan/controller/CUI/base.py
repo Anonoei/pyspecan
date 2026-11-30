@@ -5,8 +5,9 @@ import shutil
 import textwrap
 
 from ...model.model import Model
-from ...plots import PLOTS, Scroller, layout
+from ...plots import PLOTS, Scroller, layout, tree
 from ...plots.frame import IMAGE, LINE, SCATTER, Frame
+from ...plots.freq import fmt_hz
 from ...view.CUI.base import View as CUI
 from ...view.CUI.base import args_view
 from ...view.CUI.draw import draw_frame
@@ -47,7 +48,9 @@ class Controller(_Controller):
             (("claim",), "claim", "take control of a hosted radio that is free", lambda a: self._radio_cmd("claim")),
             (("release",), "release", "give up control of a hosted radio, and keep watching", lambda a: self._radio_cmd("release")),
             (("reconnect",), "reconnect", "connect to the radio again", lambda a: self._radio_cmd("reconnect")),
-            (("fs",), "fs <rate>", "sample rate, e.g. 250k", self.cmd_fs),
+            (("record", "rec"), "record [path|stop]", "record what the radio delivers while playing (default: SigMF in --record_dir)",
+             self.cmd_record),
+            (("fs",), "fs <rate|measured>", "sample rate, e.g. 250k; `measured`: the rate a TCP IQ stream arrives at", self.cmd_fs),
             (("cf",), "cf <freq>", "center frequency", self.cmd_cf),
             (("nfft",), "nfft <n>", "FFT size, a power of two (or its exponent)", self.cmd_nfft),
             (("sweep",), "sweep <ms>", "ms of samples per block", self.cmd_sweep),
@@ -59,7 +62,9 @@ class Controller(_Controller):
             (("add",), "add <type>", "add a plot, e.g. add Spectrogram", self.cmd_add),
             (("del", "rm"), "del <id>", "remove a plot", self.cmd_del),
             (("type",), "type <id> <type>", "change a plot's type", self.cmd_type),
-            (("move", "mv"), "move <id> <where> [target]", "left|right|above|below <target>, or end for a new row at the bottom", self.cmd_move),
+            (("move", "mv"), "move <id> <where> [target]", "dock on a side of another plot: left|right|above|below <target>; end: under everything; tab <n>: into tab n", self.cmd_move),
+            (("layout",), "layout", "the tabs, and how the shown tab's plots share it", self.cmd_layout),
+            (("tab",), "tab [<n>|new|rename|del ...]", "list the tabs, show tab n (only its plots run), new [name], rename <n> <name>, del <n>", self.cmd_tab),
             (("marker", "mk"), "marker <id> add|set|del|act|kinds ...", "markers and measurements: add <kind> [key=value ...], set <marker> <key> <value>, del <marker>, act <marker> next|prev|left|right (peak)", self.cmd_marker),
             (("set",), "set <id> <key> <value>", "change a plot setting, e.g. set p1 vbw 5", self.cmd_set),
             (("export",), "export <id> csv|table|json|txt <file>", "save a plot's latest frame: its traces or table as CSV, all of it as JSON, its drawing as text", self.cmd_export),
@@ -67,8 +72,8 @@ class Controller(_Controller):
             (("link",), "link <id> <target>", "link two plots: they share ref level, scale, vbw, window, unit and markers", self.cmd_link),
             (("unlink",), "unlink <id>", "take a plot out of its link", self.cmd_unlink),
             (("cal",), "cal <key> <value>", "set a global (every plot) setting: cal_db, ext_gain", self.cmd_cal),
-            (("save",), "save <file>", "save the plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
-            (("load",), "load <file>", "replace the plots by a saved layout", self.cmd_load),
+            (("save",), "save <file>", "save the tabs, plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
+            (("load",), "load <file>", "replace the tabs and plots by a saved layout", self.cmd_load),
         ):
             for name in names:
                 self.commands[name] = (usage, text, fn)
@@ -84,7 +89,7 @@ class Controller(_Controller):
     # --- drawing --- #
     def draw(self, clear=False):
         width, height = self.view.size()
-        shown = [(pid, self.frames[pid]) for pid, _ in self.plots if pid in self.frames]
+        shown = [(pid, self.frames[pid]) for pid in self.plots.visible() if pid in self.frames]
         if not shown:
             print("nothing to draw yet, read a block first (next / start)")
             return
@@ -124,12 +129,28 @@ class Controller(_Controller):
         if len(args) < n:
             raise ValueError(f"usage: {usage}")
 
+    # the first command of each group of the help, and the group's title
+    HELP_GROUPS = {"help": "General", "status": "Playback", "open": "File", "radios": "Radio", "fs": "Acquisition",
+                   "plots": "Plots", "move": "Layout and tabs", "marker": "Markers, settings, export, links",
+                   "cal": "Calibration", "save": "Layout files"}
+
     def cmd_help(self, args):
-        seen = set()
-        for usage, text, _ in self.commands.values():
-            if usage not in seen:
-                seen.add(usage)
-                print(f"  {usage:<26} {text}")
+        """The commands by group, each with its short names; a long usage puts its text on the next line"""
+        width, col = shutil.get_terminal_size((100, 20)).columns, 28
+        names: dict[str, list[str]] = {}
+        for name, (usage, _, _) in self.commands.items():
+            names.setdefault(usage, []).append(name)
+        for usage, (first, *short) in names.items():
+            text = self.commands[first][1] + (f" (also: {', '.join(short)})" if short else "")
+            if first in self.HELP_GROUPS:
+                print(f"\n {self.HELP_GROUPS[first]}" if first != "help" else f" {self.HELP_GROUPS[first]}")
+            lines = textwrap.wrap(text, max(width - col - 2, 30))
+            if len(usage) > col - 3:
+                print(f"  {usage}")
+                lines = [f"{'':<{col}}{line}" for line in lines]
+            else:
+                lines = [f"  {usage:<{col - 2}}{lines[0]}", *(f"{'':<{col}}{line}" for line in lines[1:])]
+            print("\n".join(lines))
 
     def cmd_quit(self, args):
         self.quit()
@@ -144,6 +165,19 @@ class Controller(_Controller):
             print(f"  radio {radio['device']} ({radio['control']}{', ' + str(radio['lag']) + ' s behind' if radio['lag'] else ''}{', spectrum mirrored, corrected' if radio.get('inverted') else ''})")
             for a in radio.get("antennas", []):
                 print(f"    antenna {'*' if a['selected'] else ' '} {a['label']}")
+            if radio["dropped"]:
+                print(f"    {radio['dropped']:,} samples lost by the radio")
+            if radio["recording"]:
+                print(f"    recording {radio['recording']['seconds']:g} s to {radio['recording']['path']}")
+            elif radio["record_error"]:
+                print(f"    {radio['record_error']}")
+        stream = st.get("stream")
+        if stream:
+            where = f"listening on {stream['address']}" if stream["listen"] else f"server {stream['address']}"
+            line = f"  stream from {stream['peer'] or '(waiting for a sender)'} ({where})"
+            if stream["measured"]:
+                line += f", arriving at {fmt_hz(stream['measured']).replace('Hz', 'S/s')}" + (" (not the declared rate: `fs measured` uses it)" if stream["mismatch"] else "")
+            print(line)
         if "path" in st:
             print(f"  file {st['path'] or '-'}  format {st['fmt']}  at {st['cur_samp']}/{st['max_samp']}  {st['time_cur']} / {st['time_tot']}")
         if self.message:
@@ -171,6 +205,16 @@ class Controller(_Controller):
             raise ValueError("the sink is a file, there is no radio")
         if not self.sink.antennas():
             raise ValueError("this radio has no selectable antennas")
+
+    def cmd_record(self, args):
+        """record [path|stop]: record the radio's samples while playing, or stop recording"""
+        if args and args[0] == "stop":
+            self.stop_record()
+            print(f"  {self.message}")
+            return
+        path = self.start_record(" ".join(args) or None)
+        self.playing = False # here playing is the `start` loop, which is what reads (and so records)
+        print(f"  recording to {path}: `start` plays and records, `record stop` ends it")
 
     def _radio_cmd(self, cmd):
         self.command(cmd)
@@ -231,8 +275,10 @@ class Controller(_Controller):
         self.setting("fmt", args[0])
 
     def cmd_fs(self, args):
-        self._need(args, 1, "fs <rate>")
+        self._need(args, 1, "fs <rate|measured>")
         self.setting("fs", args[0])
+        if args[0].strip().lower() == "measured":
+            print(f"  fs {self.model.get_fs()}")
 
     def cmd_cf(self, args):
         self._need(args, 1, "cf <freq>")
@@ -262,16 +308,24 @@ class Controller(_Controller):
     # --- plots --- #
     def cmd_plots(self, args):
         print("  global  " + "  ".join(f"{k}={v}" for k, v in self.plots.globals.items()))
-        for pid, plot in self.plots:
-            link = f" [{plot.link.id}]" if plot.link is not None else ""
-            values = plot.settings()
-            print(f"  {pid:<4} {plot.NAME}{link}{'' if values['enabled'] else ' (paused)'}")
-            groups: dict[str, list[str]] = {}
-            for s in plot.SETTINGS:
-                mark = "*" if plot.link is not None and s.scope == "link" else ""
-                groups.setdefault(s.group, []).append(f"{s.key}{mark}={values[s.key]}")
-            for name, items in groups.items():
-                print(f"       {name:<12} " + "  ".join(items))
+        tabs = self.plots.tabs
+        for i, t in enumerate(tabs):
+            if len(tabs) > 1:
+                shown = i == self.plots.active
+                print(f"  tab {i + 1} {t.name}" + (" (shown)" if shown else f" (hidden, its plots don't run: `tab {i + 1}` shows it)"))
+            for pid in tree.leaves(t.root):
+                self._print_plot(pid, self.plots.get(pid))
+
+    def _print_plot(self, pid, plot):
+        link = f" [{plot.link.id}]" if plot.link is not None else ""
+        values = plot.settings()
+        print(f"  {pid:<4} {plot.NAME}{link}{'' if values['enabled'] else ' (paused)'}")
+        groups: dict[str, list[str]] = {}
+        for s in plot.SETTINGS:
+            mark = "*" if plot.link is not None and s.scope == "link" else ""
+            groups.setdefault(s.group, []).append(f"{s.key}{mark}={values[s.key]}")
+        for name, items in groups.items():
+            print(f"       {name:<12} " + "  ".join(items))
 
     def cmd_link(self, args):
         self._need(args, 2, "link <id> <target>")
@@ -334,12 +388,64 @@ class Controller(_Controller):
             del self.scrollers[k]
 
     def cmd_move(self, args):
-        self._need(args, 2, "move <id> <left|right|above|below> <target>  |  move <id> end")
+        self._need(args, 2, "move <id> <left|right|above|below> <target>  |  move <id> end  |  move <id> tab <n>")
         where = args[1]
-        if where != "end":
-            self._need(args, 3, "move <id> <left|right|above|below> <target>")
-        self.move_plot(args[0], args[2] if len(args) > 2 else None, where)
-        print("  " + "  |  ".join(" ".join(row) for row in self.plots.layout))
+        if where == "tab":
+            self._need(args, 3, "move <id> tab <n>")
+            self.move_plot(args[0], None, "tab", self._tab_index(args[2]))
+        else:
+            if where != "end":
+                self._need(args, 3, "move <id> <left|right|above|below> <target>")
+            self.move_plot(args[0], args[2] if len(args) > 2 else None, where)
+        self.cmd_layout([])
+
+    def _tab_index(self, text: str) -> int:
+        """A tab by its number (1 is the first) or its name"""
+        names = [t.name for t in self.plots.tabs]
+        if text in names:
+            return names.index(text)
+        if text.isdigit() and 1 <= int(text) <= len(names):
+            return int(text) - 1
+        raise ValueError(f"no tab {text!r}, there are: " + ", ".join(f"{i} {n}" for i, n in enumerate(names, 1)))
+
+    def _tree_lines(self, node, indent="    ", share="") -> list[str]:
+        if not tree.is_split(node):
+            plot = self.plots.get(node)
+            return [f"{indent}{node} {plot.NAME}{share}"]
+        lines = [f"{indent}{'side by side' if node.dir == 'h' else 'stacked'}{share}"]
+        for c, size in zip(node.children, node.sizes):
+            lines += self._tree_lines(c, indent + "  ", f"  ({size:.0%})")
+        return lines
+
+    def cmd_layout(self, args):
+        for i, t in enumerate(self.plots.tabs):
+            shown = i == self.plots.active
+            count = len(tree.leaves(t.root))
+            print(f"  {'*' if shown else ' '} {i + 1} {t.name}  ({count} plot{'s' if count != 1 else ''})")
+            if shown:
+                print("\n".join(self._tree_lines(t.root)) if t.root is not None else "      empty: add <type>")
+
+    def cmd_tab(self, args):
+        if not args:
+            self.cmd_layout([])
+            return
+        op = args[0].lower()
+        if op == "new":
+            i = self.add_tab(" ".join(args[1:]) or None)
+            print(f"  tab {i + 1} {self.plots.tabs[i].name}, shown")
+        elif op == "rename":
+            self._need(args, 3, "tab rename <n> <name>")
+            self.rename_tab(self._tab_index(args[1]), " ".join(args[2:]))
+        elif op in ("del", "rm"):
+            self._need(args, 2, "tab del <n>")
+            i = self._tab_index(args[1])
+            gone = tree.leaves(self.plots.tabs[i].root)
+            self.del_tab(i)
+            for pid in gone:
+                self.frames.pop(pid, None)
+        else:
+            self.show_tab(self._tab_index(" ".join(args)))
+            self.cmd_layout([])
 
     def cmd_marker(self, args):
         self._need(args, 2, "marker <id> add <kind> [key=value ...] | set <marker> <key> <value> | del <marker> | act <marker> <action> | kinds")

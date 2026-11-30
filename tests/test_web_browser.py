@@ -1,4 +1,5 @@
-"""The web view in a real browser: the add dropdown and drag & drop. Skipped without playwright + a chromium."""
+"""The web view in a real browser: the add dropdown, drag & drop docking, split sizes, view tabs, the ⋯ menu and the
+inspector. Skipped without playwright + a chromium."""
 import os
 import shutil
 import socket
@@ -25,15 +26,15 @@ def _browser(p):
 
 @pytest.fixture(scope="module")
 def page(tmp_path_factory):
-    capture = tmp_path_factory.mktemp("data") / "capture.cf64"
+    capture = tmp_path_factory.mktemp("data") / "capture.cf32"
     t = np.arange(250_000) / 250_000
     (np.exp(2j*np.pi*20_000*t) + 0.1*np.random.default_rng(0).standard_normal(t.size)).astype(np.complex64).tofile(capture)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
-    proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf64", "-fs", "250k", "-n", "512"],
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "250k", "-n", "512"],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # an unread pipe fills and blocks the server
     try:
         for _ in range(100):
             try:
@@ -53,13 +54,40 @@ def page(tmp_path_factory):
             browser.close()
     finally:
         proc.terminate()
-        proc.communicate(timeout=5)
+        proc.wait(timeout=5)
 
 def layout(page):
-    return page.evaluate("[...document.querySelectorAll('.plot-row')].map(r => [...r.querySelectorAll('.plot-header b')].map(b => b.textContent))")
+    """The shown tab as drawn, on one line: side by side joined by " | ", stacked by " / ", nested splits in parentheses"""
+    return page.evaluate("""() => {
+        const out = (e) => e.classList.contains('plot') ? e.querySelector('.plot-name').textContent
+            : [...e.children].filter((c) => !c.classList.contains('gutter'))
+                .map((c) => c.classList.contains('split') ? `(${out(c)})` : out(c)).join(e.classList.contains('h') ? ' | ' : ' / ');
+        const root = document.querySelector('#panels .tree-root');
+        return root && !root.classList.contains('empty-tab') ? out(root) : ''; }""")
+
+def outline(node):
+    """A saved layout's tree, as `layout` gives it"""
+    if "split" not in node:
+        return node["type"]
+    sep = " | " if node["split"] == "h" else " / "
+    return sep.join(f"({outline(c)})" if "split" in c else outline(c) for c in node["children"])
 
 def plot(page, name):
     return page.locator(".plot", has=page.locator(f".plot-header b:text-is('{name}')"))
+
+def select(page, name):
+    """Click a plot's name: the inspector shows it"""
+    plot(page, name).locator(".plot-name").click()
+    page.wait_for_function("(n) => selected && state.plots[selected].name === n && document.querySelector('#inspector .insp-head b').textContent === n", arg=name)
+
+def menu(page, name, item):
+    """Pick `item` of a plot's ⋯ menu"""
+    plot(page, name).locator("[id^=menu-]").click()
+    page.locator(f"#popup-menu .menu-item:text-is('{item}')").click()
+
+def stop(page):
+    if page.locator("#btn-stop").is_enabled():
+        page.click("#btn-stop") # earlier tests may leave it playing, or at the end of the file
 
 AT = {"left": (.1, .5), "right": (.9, .5), "above": (.5, .1), "below": (.5, .9)}
 
@@ -87,7 +115,7 @@ def test_add_menu_groups_and_describes_the_plots(page):
     card = page.inner_text("#add-menu-info")
     assert card.startswith("Persistence") and "Data" in card and "Shows" in card and "Use" in card and "Cost" in card
     assert "heavy, about 16x a PSD" in card
-    assert "Data: " in page.get_attribute(".add-menu-item[data-name='PSD']", "title") # the plain text tooltip too
+    assert page.get_attribute(".add-menu-item[data-name='PSD']", "title") is None # the card says it, no tooltip over it
     page.keyboard.press("Escape")
     assert not page.locator("#add-menu").is_visible()
     title = page.get_attribute(".plot-header .plot-name", "title") # the plot's name in its header says the same
@@ -97,19 +125,86 @@ def test_add_dropdown_then_drag_and_drop(page):
     for name in ("Spectrogram", "IQ", "Persistence"):
         add_plot(page, name)
         page.wait_for_function(f"[...document.querySelectorAll('.plot-header b')].some(b => b.textContent === '{name}')")
-    assert layout(page) == [["PSD"], ["Spectrogram"], ["IQ"], ["Persistence"]]
+    assert layout(page) == "PSD / Spectrogram / IQ / Persistence"
     assert not page.locator("#add-menu").is_visible() # a pick closes the menu
 
     drop(page, "IQ", "PSD", "right")
-    assert layout(page) == [["PSD", "IQ"], ["Spectrogram"], ["Persistence"]]
+    assert layout(page) == "(PSD | IQ) / Spectrogram / Persistence"
     drop(page, "Persistence", "Spectrogram", "left")
-    assert layout(page) == [["PSD", "IQ"], ["Persistence", "Spectrogram"]]
+    assert layout(page) == "(PSD | IQ) / (Persistence | Spectrogram)"
     drop(page, "Spectrogram", "PSD", "above")
-    assert layout(page) == [["Spectrogram"], ["PSD", "IQ"], ["Persistence"]]
+    assert layout(page) == "((Spectrogram / PSD) | IQ) / Persistence"   # IQ is as tall as the two beside it
     drop(page, "Spectrogram", "IQ", "below")
-    assert layout(page) == [["PSD", "IQ"], ["Spectrogram"], ["Persistence"]]
+    assert layout(page) == "(PSD | (IQ / Spectrogram)) / Persistence"
     drop(page, "Spectrogram", "Spectrogram", "left")     # onto itself
-    assert layout(page) == [["PSD", "IQ"], ["Spectrogram"], ["Persistence"]]
+    assert layout(page) == "(PSD | (IQ / Spectrogram)) / Persistence"
+
+def test_gutters_resize_and_the_sizes_stay(page):
+    split = page.locator("#panels .split.h").first          # PSD beside IQ over spectrogram
+    gutter = split.locator(":scope > .gutter").first
+    psd = plot(page, "PSD").bounding_box()
+    g = gutter.bounding_box()
+    page.mouse.move(g["x"] + 2, g["y"] + g["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(g["x"] - psd["width"] / 2, g["y"] + g["height"] / 2, steps=6)
+    page.mouse.up()
+    page.wait_for_function("Math.abs(state.tabs[state.active].root.children[0].sizes[0] - 0.25) < 0.05")
+    assert plot(page, "PSD").bounding_box()["width"] == pytest.approx(psd["width"] / 2, rel=0.1)
+    gutter.dblclick()                                         # back to equal shares
+    page.wait_for_function("Math.abs(state.tabs[state.active].root.children[0].sizes[0] - 0.5) < 0.01")
+    assert plot(page, "PSD").bounding_box()["width"] == pytest.approx(psd["width"], rel=0.05)
+
+def test_view_tabs_switch_rename_and_hold_their_plots(page):
+    stop(page)
+    tabs = lambda: page.eval_on_selector_all("#tabbar .tab .tab-name", "e => e.map((x) => x.textContent)")
+    assert tabs() == ["Main"]
+    page.click("#btn-tab-add")
+    page.wait_for_function("state.tabs.length === 2 && state.active === 1")
+    assert tabs() == ["Main", "Tab 2"] and layout(page) == "" and page.locator(".empty-tab").is_visible()
+    page.locator("#tabbar .tab").nth(1).dblclick()           # rename in place
+    page.locator(".tab-rename").fill("Time")
+    page.locator(".tab-rename").press("Enter")
+    page.wait_for_function("state.tabs[1].name === 'Time'")
+    add_plot(page, "Scope")                                    # into the shown tab
+    page.wait_for_function("state.tabs[1].root !== null")
+    assert layout(page) == "Scope"
+    page.click("#btn-next")
+    page.wait_for_function("Object.keys(runtime).some((id) => state.plots[id].name === 'Scope' && runtime[id].frame)")
+    page.locator("#tabbar .tab").nth(0).click()
+    page.wait_for_function("state.active === 0")
+    assert layout(page) == "(PSD | (IQ / Spectrogram)) / Persistence"
+    sid = page.evaluate("Object.keys(state.plots).find((k) => state.plots[k].name === 'Scope')")
+    frames = page.evaluate("(id) => runtime[id].frame.ptime", sid)
+    page.click("#btn-next")
+    page.wait_for_timeout(400)
+    assert page.evaluate("(id) => runtime[id].frame.ptime", sid) == frames  # a hidden tab's plots don't run
+
+    # a plot dragged onto a tab moves there, the ⋯ menu moves it back
+    plot(page, "IQ").locator(".plot-header .grip").drag_to(page.locator("#tabbar .tab").nth(1))
+    page.wait_for_function("typeof state.tabs[1].root === 'object' && state.tabs[1].root !== null")
+    assert layout(page) == "(PSD | Spectrogram) / Persistence"
+    page.locator("#tabbar .tab").nth(1).click()
+    page.wait_for_function("state.active === 1")
+    assert layout(page) == "Scope / IQ"
+    menu(page, "IQ", "Main")
+    page.wait_for_function("typeof state.tabs[1].root === 'string'")
+
+    # removing a tab with plots asks first
+    page.locator("#tabbar .tab").nth(1).locator(".tab-close").click()
+    confirm = page.locator("#tabbar .tab-confirm")
+    assert confirm.inner_text() == "Remove 1 plot?"
+    confirm.click()
+    page.wait_for_function("state.tabs.length === 1 && state.active === 0")
+    assert not any(p["name"] == "Scope" for p in page.evaluate("Object.values(state.plots)"))
+    assert layout(page) == "(PSD | Spectrogram) / Persistence / IQ"
+    drop(page, "IQ", "Spectrogram", "below")
+    assert layout(page) == "(PSD | (Spectrogram / IQ)) / Persistence"
+
+def test_maximize_fills_the_tab(page):
+    plot(page, "Persistence").locator("button[title^='fill the tab']").click()
+    assert layout(page) == "Persistence" and page.locator(".plot").count() == 1
+    plot(page, "Persistence").locator("button[title^='fill the tab']").click()
+    assert layout(page) == "(PSD | (Spectrogram / IQ)) / Persistence"
 
 def test_new_row_strip_and_indicators(page):
     assert not page.locator(".drop-tail").is_visible()
@@ -129,17 +224,22 @@ def test_new_row_strip_and_indicators(page):
     assert page.locator(".drop-tail.drop-end").count() == 1
     page.mouse.up()
     page.wait_for_timeout(400)
-    assert layout(page) == [["IQ"], ["Spectrogram"], ["Persistence"], ["PSD"]]
+    assert layout(page) == "Spectrogram / IQ / Persistence / PSD"
     assert page.locator("[class*='drop-']:not(.drop-tail)").count() == 0 and not page.locator(".drop-tail").is_visible()
 
-def test_header_buttons_and_removal_still_work(page):
+def test_header_buttons_and_the_more_menu(page):
     header = plot(page, "IQ").locator(".plot-header")
-    header.locator("button", has_text="Pause").click()
+    header.locator("[id^=pause-]").click()
     page.wait_for_timeout(300)
-    assert header.locator("button", has_text="Resume").count() == 1
-    header.locator("button[title='remove plot']").click()
+    assert header.locator("[id^=pause-]").inner_text() == "▶" and plot(page, "IQ").evaluate("e => e.classList.contains('paused')")
+    plot(page, "IQ").locator("[id^=menu-]").click()
+    items = page.eval_on_selector_all("#popup-menu .menu-item", "e => e.map((x) => x.textContent)")
+    assert items[0] == "Settings…" and "Traces (CSV)" in items and "New tab" in items and items[-1] == "Remove"
+    page.keyboard.press("Escape")
+    assert page.locator("#popup-menu").is_hidden()
+    menu(page, "IQ", "Remove")
     page.wait_for_timeout(300)
-    assert layout(page) == [["Spectrogram"], ["Persistence"], ["PSD"]]
+    assert layout(page) == "Spectrogram / Persistence / PSD"
 
 def test_layout_changes_are_not_stuck_behind_a_backlog_of_frames(page):
     """Playing the heavy persistence plot used to delay every other message by seconds"""
@@ -150,40 +250,48 @@ def test_layout_changes_are_not_stuck_behind_a_backlog_of_frames(page):
     drop(page, "PSD", "Spectrogram", "right")
     t = page.evaluate("window.__t")
     assert t["done"] - t["drop"] < 600, t
-    assert layout(page) == [["Spectrogram", "PSD"], ["Persistence"]]
+    assert layout(page) == "(Spectrogram | PSD) / Persistence"
 
 def test_markers_menu_table_editor_and_spectrogram(page):
-    if page.locator("#btn-stop").is_enabled():
-        page.click("#btn-stop") # earlier tests may leave it playing, or at the end of the file
+    stop(page)
     page.click("#btn-reset")
-    psd = plot(page, "PSD")
-    assert psd.locator(".marker-editor").is_hidden() and psd.locator(".mtable").is_hidden()
-    assert plot(page, "IQ").count() == 0 or plot(page, "IQ").locator("[id^=addmk-]").count() == 0 # not every plot has markers
-    psd.locator("[id^=addmk-]").select_option("peak")
-    psd.locator("[id^=addmk-]").select_option("channel")
+    add_plot(page, "IQ")
+    page.wait_for_function("Object.values(state.plots).some((p) => p.name === 'IQ')")
+    select(page, "IQ")
+    assert page.locator("#inspector [id^=addmk-]").count() == 0 # not every plot has markers
+    select(page, "PSD")
+    psd, insp = plot(page, "PSD"), page.locator("#inspector")
+    assert insp.locator(".marker-editor").is_hidden() and psd.locator(".mtable").is_hidden()
+    insp.locator("[id^=addmk-]").select_option("peak")
+    insp.locator("[id^=addmk-]").select_option("channel")
     page.click("#btn-next")
     page.wait_for_function("document.querySelector('.plot .mtable:not([hidden]) td')")
-    psd.locator(".marker-editor .mk-row").nth(1).wait_for() # the second add may still be on its way
-    assert psd.locator(".marker-editor .mk-row").count() == 2
+    insp.locator(".marker-editor .mk-row").nth(1).wait_for() # the second add may still be on its way
+    assert insp.locator(".marker-editor .mk-row").count() == 2
     cells = psd.locator(".mtable td").all_inner_texts()
     assert "peak" in cells and "channel" in cells
     # edit the channel's frequency in its row: the table follows
-    row = psd.locator(".mk-row").nth(1)
+    row = insp.locator(".mk-row").nth(1)
     row.locator("label:has-text('Freq') input").fill("20k")
     row.locator("label:has-text('Freq') input").press("Enter")
     page.click("#btn-next")
     page.wait_for_function("[...document.querySelectorAll('.mtable td')].some((t) => t.textContent.startsWith('20 kHz'))")
     # the same menu on a spectrogram: a vertical line over the image, drawn in the marker's color
-    spg = plot(page, "Spectrogram")
-    spg.locator("[id^=addmk-]").select_option("point")
+    select(page, "Spectrogram")
+    insp.locator("[id^=addmk-]").select_option("point")
     page.click("#btn-next")
     page.wait_for_function("document.querySelectorAll('.mtable:not([hidden])').length >= 2")
     # remove from the editor
-    psd.locator(".mk-row button[title='remove marker']").first.click()
-    page.wait_for_function("document.querySelectorAll('.marker-editor .mk-row').length === 2")
+    select(page, "PSD")
+    insp.locator(".mk-row button[title='remove marker']").first.click()
+    page.wait_for_function("document.querySelectorAll('#inspector .marker-editor .mk-row').length === 1")
     n = psd.locator("canvas").evaluate("""(c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
         let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 0x5c && d[i+1] === 0xb8 && d[i+2] === 0x5c) n++; return n; }""")
     assert n > 10 # GREEN: the channel's marker and band
+    # or with the ✕ of its row in the table under the plot
+    plot(page, "Spectrogram").locator(".mtable button[title^='remove marker']").first.click()
+    page.wait_for_function("Object.values(state.plots).find((p) => p.name === 'Spectrogram').markers.length === 0")
+    assert psd.locator(".mtable button[title^='remove marker']").count() == 1   # the PSD's channel left
 
 def _psd_id(page):
     return page.evaluate("Object.keys(state.plots).find((k) => state.plots[k].name === 'PSD')")
@@ -200,15 +308,15 @@ def _drag(page, a, b):
     page.mouse.move(*a); page.mouse.down(); page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, steps=4); page.mouse.move(*b, steps=4); page.mouse.up()
 
 def test_markers_are_drawn_moved_and_resized_with_the_mouse(page):
-    if page.locator("#btn-stop").is_enabled():
-        page.click("#btn-stop")
+    stop(page)
     page.click("#btn-reset")
     page.click("#btn-next")
     pid = _psd_id(page)
     page.wait_for_function("(id) => runtime[id].frame && runtime[id].geom && runtime[id].geom[0]", arg=pid)
-    while _markers(page, pid):  # start clean, earlier tests leave markers behind
-        plot(page, "PSD").locator(".mk-row button[title='remove marker']").first.click()
-        page.wait_for_timeout(250)
+    for m in _markers(page, pid):  # start clean, earlier tests leave markers behind
+        page.evaluate("([id, mid]) => plotOp('marker_del', {id, marker: mid})", [pid, m["id"]])
+    page.wait_for_function("(id) => state.plots[id].markers.length === 0", arg=pid)
+    select(page, "PSD")            # its draw tool is in the inspector
     assert page.evaluate("(id) => runtime[id].tool", pid) == "channel"
 
     # drag over a signal's left and right bounds: a channel marker appears there (20 kHz tone, 250 kHz span)
@@ -255,8 +363,7 @@ def test_markers_are_drawn_moved_and_resized_with_the_mouse(page):
     assert len(_markers(page, pid)) == 2
 
 def test_hover_shows_frequency_and_level_under_the_cursor(page):
-    if page.locator("#btn-stop").is_enabled():
-        page.click("#btn-stop")
+    stop(page)
     page.click("#btn-reset")
     page.click("#btn-next")
     pid = _psd_id(page)
@@ -279,8 +386,7 @@ def test_hover_shows_frequency_and_level_under_the_cursor(page):
     assert readout_pixels() == base
 
 def test_scope_trigger_level_is_dragged_along_y(page):
-    if page.locator("#btn-stop").is_enabled():
-        page.click("#btn-stop")
+    stop(page)
     add_plot(page, "Scope")
     page.wait_for_function("Object.values(state.plots).some((p) => p.name === 'Scope')")
     sid = page.evaluate("Object.keys(state.plots).find((k) => state.plots[k].name === 'Scope')")
@@ -295,16 +401,18 @@ def test_scope_trigger_level_is_dragged_along_y(page):
     level = page.evaluate("(id) => { const g = runtime[id].geom[0]; return g.ymin + (g.ymax - g.ymin) * 0.7; }", sid)
     _drag(page, at(0.0), at(level))
     page.wait_for_function("([id, v]) => Math.abs(state.plots[id].settings.trig_level - v) < 0.05 * Math.abs(v) + 0.01", arg=[sid, level])
-    plot(page, "Scope").locator("button[title='remove plot']").click()
+    assert page.evaluate("selected") == sid                       # a press on a plot selects it
+    page.wait_for_function("(id) => Math.abs(parseFloat(document.getElementById(`f-${id}-trig_level`).value) - state.plots[id].settings.trig_level) < 1e-6", arg=sid)
+    menu(page, "Scope", "Remove")
     page.wait_for_function("!Object.values(state.plots).some((p) => p.name === 'Scope')")
 
 def test_clicking_a_found_signal_selects_it_for_analysis(page):
     from pyspecan.plots.settings import HAVE_RPPS
     if not HAVE_RPPS:
         pytest.skip("needs rpps (pyspecan[dsp])")
-    if page.locator("#btn-stop").is_enabled():
-        page.click("#btn-stop")
+    stop(page)
     pid = _psd_id(page)
+    select(page, "PSD")
     for m in _markers(page, pid): # start clean
         page.evaluate("([id, mid]) => plotOp('marker_del', {id, marker: mid})", [pid, m["id"]])
     page.wait_for_function("(id) => state.plots[id].markers.length === 0", arg=pid)
@@ -315,7 +423,17 @@ def test_clicking_a_found_signal_selects_it_for_analysis(page):
     xy = page.evaluate("""(id) => { const rt = runtime[id], g = rt.geom[0], r = rt.canvas.getBoundingClientRect();
         const b = rt.frame.axes[0].bands.find((b) => b.owner === '' && b.edit), f = (b.lo + b.hi) / 2, y = (b.ylo + b.yhi) / 2;
         return [r.left + g.x0 + (f - g.xmin) / (g.xmax - g.xmin) * g.w, r.top + g.y0 + (1 - (y - g.ymin) / (g.ymax - g.ymin)) * g.h, f]; }""", pid)
+    # while one box is dragged, only that box moves (the found signals share owner and settings)
+    page.mouse.move(*xy[:2]); page.mouse.down(); page.mouse.move(xy[0] + 30, xy[1], steps=3)
+    moved = page.evaluate("""(id) => { const rt = runtime[id], ax0 = rt.frame.axes[0];
+        const b = ax0.bands.find((b) => b.owner === '' && b.edit), w = b.hi - b.lo; // and another signal beside it
+        const ax = {...ax0, bands: [...ax0.bands, {...b, lo: b.lo + 3 * w, hi: b.hi + 3 * w}]}, d = dragged(rt, ax, 0);
+        return d.bands.map((x, j) => x.lo !== ax.bands[j].lo); }""", pid)
+    assert moved.count(True) == 1 and not moved[-1], moved
+    page.evaluate("(id) => { runtime[id].drag = null; }", pid) # let go without dropping it (the pointer is still down)
+    page.mouse.up()
     page.mouse.click(*xy[:2])
+    assert page.evaluate("(id) => runtime[id].drag", pid) is None # a click leaves no preview to follow the mouse
     page.wait_for_function("state.globals.settings.dsp_freq !== ''")
     assert abs(float(page.evaluate("state.globals.settings.dsp_freq")) - xy[2]) < 1.0 # the box's center: a click picks it
     assert page.evaluate("[...document.querySelectorAll('#globals input')].some((e) => e.value !== '' && Math.abs(parseFloat(e.value) - %f) < 1)" % xy[2])
@@ -324,36 +442,40 @@ def test_clicking_a_found_signal_selects_it_for_analysis(page):
         page.evaluate(f"set('{key}', '')")
 
 def test_settings_sections_links_and_globals(page):
-    """Settings are grouped in collapsible sections, linked plots share level settings and markers, cal is global"""
-    if page.locator("#btn-stop").is_enabled():
-        page.click("#btn-stop")
+    """The inspector groups the selected plot's settings in collapsible sections, linked plots share level settings and
+    markers, cal is global"""
+    stop(page)
     if plot(page, "Spectrogram").count() == 0:
         add_plot(page, "Spectrogram")
         page.wait_for_function("[...document.querySelectorAll('.plot-header b')].some(b => b.textContent === 'Spectrogram')")
-    psd, spg = plot(page, "PSD"), plot(page, "Spectrogram")
-    psd.locator("button[title=settings]").click()
-    sections = psd.locator(".plot-settings > details.section > summary").all_inner_texts()
-    assert sections[:3] == ["Level", "Processing", "Trace"], sections
-    adv = psd.locator("details.section.advanced").first
+    insp = page.locator("#inspector")
+    page.click("#btn-inspector")                          # folds away, and back
+    assert insp.is_hidden()
+    menu(page, "PSD", "Settings…")                        # opens it on the plot
+    assert insp.is_visible() and page.evaluate("state.plots[selected].name") == "PSD"
+    sections = insp.locator("#inspector-body > details.section > summary").all_inner_texts()
+    assert sections[:3] == ["Level", "Processing", "Trace"] and sections[-3:] == ["Markers", "Link", "Actions & export"], sections
+    adv = insp.locator("details.section.advanced").first
     assert not adv.evaluate("d => d.open") and adv.locator("select").first.is_hidden() # advanced starts folded
     adv.locator("summary").click()
     assert adv.evaluate("d => d.open")
 
-    # link the spectrogram to the PSD from its header
+    # link the spectrogram to the PSD from its inspector
     pid = _psd_id(page)
-    spg.locator(".plot-header select[title^='link']").select_option(pid)
+    select(page, "Spectrogram")
+    insp.locator("select.link-menu").select_option(pid)
     page.wait_for_function("Object.keys(state.links).length === 1")
-    assert psd.locator(".link-chip").inner_text().strip().startswith("🔗") and spg.locator(".link-chip").count() == 1
-    psd = plot(page, "PSD")
-    assert psd.locator("details.section.advanced").first.evaluate("d => d.open")
-    assert psd.locator(".control-group.linked").count() == 5
-    ref = psd.locator("input[id$='-ref_level']")
+    assert plot(page, "PSD").locator(".link-chip").inner_text().strip().startswith("🔗") and plot(page, "Spectrogram").locator(".link-chip").count() == 1
+    select(page, "PSD")
+    assert insp.locator("details.section.advanced").first.evaluate("d => d.open")   # stays open for this plot
+    assert insp.locator(".control-group.linked").count() == 5
+    ref = insp.locator("input[id$='-ref_level']")
     ref.fill("-33")
     ref.press("Enter")
     page.wait_for_function("Object.values(state.plots).filter((p) => p.link).every((p) => p.settings.ref_level === -33)")
     # a marker added on one linked plot shows on both
     before = len(_markers(page, pid))
-    psd.locator("[id^=addmk-]").select_option("peak")
+    insp.locator("[id^=addmk-]").select_option("peak")
     page.wait_for_function("(n) => Object.values(state.plots).filter((p) => p.link).every((p) => p.markers.length === n)", arg=before + 1)
     assert page.evaluate("new Set(Object.values(state.plots).filter((p) => p.link).map((p) => JSON.stringify(p.markers))).size") == 1
 
@@ -361,13 +483,28 @@ def test_settings_sections_links_and_globals(page):
     page.fill("#g-cal_db", "-7")
     page.press("#g-cal_db", "Enter")
     page.wait_for_function("state.globals.settings.cal_db === -7")
+    page.click("#btn-controls")                           # the side panel folds away too
+    assert page.locator("#controls").is_hidden()
+    page.click("#btn-controls")
 
     # unlink: values stay, the plots go their own way
-    spg = plot(page, "Spectrogram")
-    spg.locator(".plot-header select[title^='link']").select_option("-")
+    select(page, "Spectrogram")
+    insp.locator("select.link-menu").select_option("-")
     page.wait_for_function("Object.keys(state.links).length === 0")
     assert page.evaluate("Object.values(state.plots).filter((p) => p.name === 'Spectrogram')[0].settings.ref_level") == -33
     page.screenshot(path=os.environ.get("PYSPECAN_SHOT", "/dev/null"), full_page=False) if os.environ.get("PYSPECAN_SHOT") else None
+
+def test_a_value_applies_when_its_field_is_left(page):
+    """Not only on Enter: typing a value and moving on keeps it (it used to snap back)"""
+    stop(page)
+    page.fill("#in-show", "75")
+    page.locator("#in-show").blur()
+    page.wait_for_function("Number(state.show) === 75")
+    select(page, "PSD")
+    vbw = page.locator("#inspector input[id$='-vbw']")
+    vbw.fill("7")
+    vbw.blur()
+    page.wait_for_function("Object.values(state.plots).find((p) => p.name === 'PSD').settings.vbw === 7")
 
 def test_save_and_load_layout(page, tmp_path):
     import json
@@ -376,31 +513,82 @@ def test_save_and_load_layout(page, tmp_path):
     saved = json.loads(open(dl.value.path()).read())
     assert dl.value.suggested_filename == "pyspecan-layout.json"
     assert saved["globals"]["cal_db"] == -7 # set by the previous test
-    assert [[p["type"] for p in row] for row in saved["rows"]] == layout(page)
+    assert [t["name"] for t in saved["tabs"]] == ["Main"] and outline(saved["tabs"][0]["layout"]) == layout(page)
 
-    path = tmp_path / "l.json"
+    path = tmp_path / "l.json"                            # a file of pyspecan 0.7 still loads
     path.write_text(json.dumps({"rows": [[{"type": "PSD", "link": "a", "settings": {"vbw": 4}, "markers": [{"kind": "peak"}]},
                                           {"type": "Spectrogram", "link": "a"}], [{"type": "Scope"}]]}))
     page.set_input_files("#in-layout", str(path))
     page.wait_for_function("Object.keys(state.plots).length === 3 && Object.keys(state.links).length === 1")
-    assert layout(page) == [["PSD", "Spectrogram"], ["Scope"]]
+    assert layout(page) == "(PSD | Spectrogram) / Scope"
     assert page.evaluate("state.globals.settings.cal_db") == 0 # left out of the file: back to the default
 
     path.write_text(json.dumps({"rows": [[{"type": "Laser"}]]}))
     page.set_input_files("#in-layout", str(path))
     page.wait_for_function("document.querySelector('#lbl-message').textContent.includes('Laser')")
-    assert layout(page) == [["PSD", "Spectrogram"], ["Scope"]] # a bad file changes nothing
+    assert layout(page) == "(PSD | Spectrogram) / Scope" # a bad file changes nothing
+
+def test_source_controls_wait_for_the_state(page):
+    """Before the server says what the source is (a file, a radio, a stream), none of their controls show"""
+    ctx = page.context.browser.new_context()
+    pg = ctx.new_page()
+    pg.route("**/static/app.js", lambda route: route.abort())
+    pg.goto(page.url)
+    assert pg.locator(".radio-only").is_hidden() and pg.locator("#btn-open").is_hidden() and pg.locator("#sld-samp").is_hidden()
+    ctx.close()
+
+def test_a_restarted_server_is_found_again_without_failed_websockets(page, tmp_path):
+    """While the server is down the page asks over plain http, and opens the websocket once it answers: browsers hold
+    back websockets to a host whose earlier ones failed (Firefox for up to a minute), which made the page wait long
+    after the server was back"""
+    capture = tmp_path / "capture.cf32"
+    np.zeros(100_000, np.complex64).tofile(capture)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    def serve():
+        proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "1M"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                httpx.get(f"http://127.0.0.1:{port}/api/status")
+                return proc
+            except Exception:
+                time.sleep(0.1)
+        return proc
+    proc = serve()
+    ctx = page.context.browser.new_context()
+    try:
+        pg = ctx.new_page()
+        sockets = []
+        pg.on("websocket", lambda ws: sockets.append(ws))
+        pg.goto(f"http://127.0.0.1:{port}/")
+        pg.wait_for_function("document.getElementById('connection-status').classList.contains('connected')")
+        proc.terminate()
+        proc.wait(timeout=5)
+        pg.wait_for_function("document.getElementById('connection-status').classList.contains('disconnected')")
+        pg.wait_for_timeout(2500)                        # down for a while: the page keeps asking
+        assert len(sockets) == 1                         # over http only, no websocket that would fail
+        proc = serve()
+        t0 = time.monotonic()
+        pg.wait_for_function("document.getElementById('connection-status').classList.contains('connected')", timeout=10_000)
+        assert time.monotonic() - t0 < 5 and len(sockets) == 2
+    finally:
+        ctx.close()
+        proc.terminate()
+        proc.wait(timeout=5)
 
 def test_closing_pages_mid_stream_logs_no_errors(page, tmp_path):
     """Pages, and a whole browser context, going away while frames stream: the server drops them quietly.
     Uses the module's browser, playwright's sync API runs once per thread"""
-    capture = tmp_path / "capture.cf64"
+    capture = tmp_path / "capture.cf32"
     (np.exp(2j*np.pi*0.1*np.arange(2_000_000))).astype(np.complex64).tofile(capture)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
-    proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf64", "-fs", "1M"],
+    proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "1M"],
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         for _ in range(100):

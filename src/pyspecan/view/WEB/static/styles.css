@@ -76,12 +76,18 @@ body, html {
     flex-direction: row;
 }
 .pyspecan div.body div.controls {
-    padding: 0 8px;
+    padding: 4px 6px;
     border-right: 1px solid var(--border);
     overflow-y: auto;
-    width: 15em;
+    width: 17em;
     flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
+.pyspecan div.body > .collapsed { display: none !important; }
+.pyspecan .controls details.section .section-body { display: block; }
+.pyspecan .controls #globals { display: flex; flex-direction: column; gap: 6px; }
 .control-group {
     display: flex;
     justify-content: space-between;
@@ -93,21 +99,39 @@ body, html {
 .pyspecan div.body div.panels {
     flex: 1;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding: 4px;
+    overflow: hidden;
 }
-.pyspecan .plot-row { flex: 1; min-height: 0; display: flex; gap: 4px; }
+/* the shown tab: a tree of splits, each child its share (flex-grow) of the length, gutters between them */
+.pyspecan .tree-root { flex: 1; min-height: 0; min-width: 0; }
+.pyspecan .split { display: flex; min-width: 0; min-height: 0; }
+.pyspecan .split.h { flex-direction: row; }
+.pyspecan .split.v { flex-direction: column; }
+.pyspecan .split-child { min-width: 0; min-height: 0; }
+.pyspecan .gutter { flex: 0 0 5px; background: var(--border-muted); border-radius: 2px; touch-action: none; } /* visible: found to drag */
+.pyspecan .gutter.h { cursor: col-resize; }
+.pyspecan .gutter.v { cursor: row-resize; }
+.pyspecan .gutter:hover, .pyspecan .gutter.active { background: var(--highlight); }
+.pyspecan .empty-tab { flex: 1; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--border-muted); }
 .pyspecan .plot {
     position: relative;
-    flex: 1;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     border: 1px solid var(--border-muted);
 }
-.pyspecan .plot-header { display: flex; align-items: center; gap: 6px; padding: 3px 4px; background: var(--bg-light); }
+.pyspecan .plot.tree-root { flex: 1; }
+.pyspecan .plot.selected { border-color: var(--info); }
+.pyspecan .plot.paused .plot-name { color: var(--text-muted); font-style: italic; }
+.pyspecan .plot-header { display: flex; align-items: center; gap: 6px; padding: 1px 4px; background: var(--bg-light); font-size: 0.85rem; white-space: nowrap; overflow: hidden; }
+.pyspecan .plot-header .ptime { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pyspecan .plot-header .plot-id { font-size: 0.75rem; }
+.pyspecan button.icon { padding: 0 5px; line-height: 1.3; min-width: 1.7em; }
 .pyspecan .plot-header { cursor: grab; user-select: none; }
 .pyspecan .plot-header .grip { color: var(--text-muted); }
 .pyspecan .plot-header button { cursor: pointer; }
@@ -136,24 +160,20 @@ body, html {
 }
 .dragging-any .pyspecan .drop-tail { display: block; }
 .pyspecan .drop-tail.drop-end { border-color: var(--info); color: var(--text); background: color-mix(in srgb, var(--info) 28%, transparent); }
-.pyspecan .plot-header .right { margin-left: auto; display: flex; gap: 4px; }
-.pyspecan .plot-settings { padding: 4px 8px; border-bottom: 1px solid var(--border-muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.pyspecan .plot-settings .control-group { margin: 0; }
-.pyspecan .plot-settings { align-items: flex-start; }
+.pyspecan .plot-header .right { margin-left: auto; display: flex; gap: 3px; flex-shrink: 0; }
 .pyspecan details.section { border: 1px solid var(--border-muted); border-radius: 4px; padding: 2px 6px; }
 .pyspecan details.section > summary { cursor: pointer; font-weight: 600; font-size: 0.85rem; user-select: none; }
-.pyspecan details.section .section-body { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 0; }
-.pyspecan details.section.advanced { border-style: dashed; flex-basis: 100%; }
+.pyspecan details.section .section-body { padding: 4px 0; }
+.pyspecan details.section.advanced { border-style: dashed; margin-bottom: 4px; }
 .pyspecan details.section.advanced > summary { font-weight: normal; color: var(--text-muted); }
-.pyspecan #globals details.section { margin-top: 8px; }
-.pyspecan #globals .section-body { display: block; }
 .pyspecan .control-group.linked label::after { content: " 🔗"; font-size: 0.75em; }
-.pyspecan .plot-header select.link-menu { width: 7.5em; }
+.pyspecan select.link-menu { width: 9em; }
 .pyspecan .link-chip { font-size: 0.75rem; padding: 0 6px; border-radius: 8px; background: var(--border-muted); }
 .pyspecan .canvas-box { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .pyspecan canvas { position: absolute; top: 0; left: 0; }
 .pyspecan .path { font-size: 0.8rem; word-break: break-all; margin-bottom: 6px; }
 .pyspecan .danger, .danger { color: var(--danger); }
+#btn-record.recording { color: var(--danger); border-color: var(--danger); }
 
 dialog {
     background: hsl(0 0% 9%);
@@ -176,10 +196,15 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .mtable th { text-align: left; font-weight: normal; color: var(--text-muted); padding: 1px 8px; }
 .pyspecan .mtable td { padding: 1px 8px; white-space: nowrap; }
 .pyspecan .mtable tr.cont td { color: var(--text-muted); }
-.pyspecan .marker-editor { border-top: 1px solid var(--border-muted); padding: 2px 8px; display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
-.pyspecan .mk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
-.pyspecan .mk-row input[type=text], .pyspecan .mk-row input[type=number] { width: 7em; padding: 1px 4px; }
-.pyspecan .canvas-box { min-height: 140px; }
+.pyspecan .mtable td.mk-del { padding: 0 0 0 4px; width: 1.5em; }
+.pyspecan .mtable td.mk-del button { padding: 0 4px; font-size: 0.75rem; line-height: 1.2; min-width: 0; }
+.pyspecan .marker-editor { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
+.pyspecan .mk-row { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-top: 1px solid var(--border-muted); }
+.pyspecan .mk-title { display: flex; align-items: center; gap: 6px; }
+.pyspecan .mk-title .icon { margin-left: auto; }
+.pyspecan .mk-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pyspecan .mk-row input[type=text], .pyspecan .mk-row input[type=number], .pyspecan .mk-row select { width: 7em; padding: 1px 4px; }
+.pyspecan .canvas-box { min-height: 40px; }
 .pyspecan .mk-panel { max-height: 40%; overflow: auto; flex: 0 1 auto; }
 .pyspecan .mk-panel > :not([hidden]) { border-top: 1px solid var(--border-muted); }
 
@@ -205,3 +230,42 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .about-label { font-weight: 600; font-size: 0.8rem; color: var(--info); margin-top: 4px; }
 .pyspecan .plot-header .plot-name { cursor: help; }
 .pyspecan .plot-header select.export-menu { width: 2.4em; }
+
+/* view tabs, under the toolbar */
+.pyspecan .tabbar-row { display: flex; align-items: stretch; gap: 6px; padding: 3px 6px 0; border-bottom: 1px solid var(--border); }
+.pyspecan .tabbar-row .panel-toggle { margin-bottom: 3px; }
+.pyspecan .tabbar { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; align-items: flex-end; }
+.pyspecan .tab {
+    display: flex; align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; user-select: none; white-space: nowrap;
+    border: 1px solid var(--border-muted); border-bottom: none; border-radius: 4px 4px 0 0; background: var(--bg-dark);
+}
+.pyspecan .tab.active { background: var(--bg-light); border-color: var(--border); }
+.pyspecan .tab:not(.active) .tab-name { color: var(--text-muted); }
+.pyspecan .tab-count { font-size: 0.75rem; }
+.pyspecan .tab .tab-close { border: none; background: none; padding: 0 2px; font-size: 0.8rem; color: var(--text-muted); }
+.pyspecan .tab .tab-close:hover { color: var(--danger); }
+.pyspecan .tab .tab-confirm { padding: 0 4px; font-size: 0.8rem; border-color: var(--danger); }
+.pyspecan .tab input.tab-rename { padding: 0 4px; }
+.pyspecan .tab.drop-end { background: color-mix(in srgb, var(--info) 28%, transparent); border-color: var(--info); }
+.pyspecan .tab-add { padding: 0 8px; margin-bottom: 3px; }
+
+/* the inspector: the selected plot's settings, markers, link, export */
+.pyspecan .inspector { width: 19em; flex-shrink: 0; border-left: 1px solid var(--border); overflow-y: auto; padding: 4px 6px; }
+.pyspecan .inspector-body { display: flex; flex-direction: column; gap: 6px; }
+.pyspecan .inspector .insp-head { font-size: 1rem; padding: 2px 0; }
+.pyspecan .inspector .hint { margin: 1em 0.5em; line-height: 1.4; }
+.pyspecan .inspector .small { font-size: 0.8rem; }
+.pyspecan .inspector .section-body > button { margin: 0 4px 4px 0; }
+.pyspecan .inspector select.export-menu { width: auto; }
+
+/* the one popup menu: a plot's ⋯ */
+.pyspecan .popup-menu {
+    position: fixed; z-index: 30; min-width: 12em; max-height: 80vh; overflow-y: auto; padding: 4px 0;
+    background: var(--bg-dark); border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 6px 24px rgb(0 0 0 / 60%);
+}
+.pyspecan .popup-menu .menu-title { padding: 4px 12px 1px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.pyspecan .popup-menu .menu-sep { border-top: 1px solid var(--border-muted); margin: 4px 0; }
+.pyspecan .popup-menu .menu-item { display: block; width: 100%; text-align: left; border: none; border-radius: 0; background: none; padding: 2px 12px 2px 20px; }
+.pyspecan .popup-menu .menu-item:hover, .pyspecan .popup-menu .menu-item:focus { background: var(--bg-light); outline: none; }
+.pyspecan .panel-toggle[aria-expanded="true"] { background: var(--border-muted); border-color: var(--highlight); }
+.pyspecan .controls .control-group input:not([type=checkbox]), .pyspecan .controls .control-group select { width: 6.5em; }
