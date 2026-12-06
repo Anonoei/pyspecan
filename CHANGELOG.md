@@ -3,26 +3,6 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## Unreleased
-
-### Added
-
-- Levels in dBmV and dBuV (across 50 ohm), next to dBm.
-- The level calibration of a radio (pysdrlib's level table or calibration, less its chain's gain) scales the calibrated
-  units on its own: the new global **Cal source** (`auto`, `manual`, `--cal_source`) says whether it or the manual Cal
-  wins. The readout shows where levels come from and their accuracy, and warns over the station's `max_input_dbm`.
-- A limit marker can follow a line through `freq:level` points (`1M:-40, 2M:-50`, a step by repeating a frequency); the
-  line is drawn, the margin is the least distance to it, and every change of verdict is logged. `export <id> limits
-  <file>` (and `?what=limits` on the web API) saves the log as CSV.
-
-### Fixed
-
-- A plot that fails on one block no longer leaves its error in the status until you act: it clears when the next block
-  renders cleanly (the traceback still goes to stderr and the log).
-- A NaN or zero-power bin no longer turns the whole spectrogram image to noise.
-- The last, shorter block of a file is documented and tested; web messages wait for the controller lock on their own
-  worker thread instead of the shared pool; `Stream.win` is the plain window again.
-
 ## 0.8.0 (2026-12-06)
 
 ### Upgrading
@@ -48,6 +28,13 @@ PyPI.
 
 ### Added
 
+- Levels in dBmV and dBuV (across 50 ohm), next to dBm.
+- The level calibration of a radio (pysdrlib's level table or calibration, less its chain's gain) scales the calibrated
+  units on its own: the new global **Cal source** (`auto`, `manual`, `--cal_source`) says whether it or the manual Cal
+  wins. The readout shows where levels come from and their accuracy, and warns over the station's `max_input_dbm`.
+- A limit marker can follow a line through `freq:level` points (`1M:-40, 2M:-50`, a step by repeating a frequency); the
+  line is drawn, the margin is the least distance to it, and every change of verdict is logged. `export <id> limits
+  <file>` (and `?what=limits` on the web API) saves the log as CSV.
 - Radio options matching pysdrlib's: `--remote SERVER`, `--label`, `--init KEY=VALUE` and `--arg KEY=VALUE`; `-d`
   takes a pysdrlib target (`radiohost`, `radiohost/hackrf-0`, `radiohost:5556/hackrf@SERIAL`, `tcp://host:port`).
 - Running as a service (`docs/guide/server.md`): `--autoplay`, systemd `Type=notify` (READY and STOPPING), a clean stop
@@ -81,6 +68,11 @@ PyPI.
   starts when playback resumes.
 - Decode's declared cost (7 PSDs) was far above its measured median (0.5 to 0.8).
 - A duplicate `finish_cl()` and a dead `stop` branch are gone.
+- A plot that fails on one block no longer leaves its error in the status until you act: it clears when the next block
+  renders cleanly (the traceback still goes to stderr and the log).
+- A NaN or zero-power bin no longer turns the whole spectrogram image to noise.
+- The last, shorter block of a file is documented and tested; web messages wait for the controller lock on their own
+  worker thread instead of the shared pool; `Stream.win` is the plain window again.
 
 ## 0.7.1
 
