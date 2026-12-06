@@ -266,11 +266,11 @@ def test_marker_set_many_is_all_or_nothing():
     psd = PLOTS.get("PSD")(Source(FakeModel()))
     mid = psd.markers.add("channel", freq="100", bw="50")
     psd.markers.set_many(mid, {"freq": "200.5", "bw": "10"})
-    assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": ""}
+    assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": "", "filter": "", "rolloff": 0.22}
     for bad in ({"freq": "300", "bw": "abc"}, {"freq": "300", "nope": "1"}):
         with pytest.raises(ValueError):
             psd.markers.set_many(mid, bad)
-        assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": ""}
+        assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": "", "filter": "", "rolloff": 0.22}
 
 def test_frames_say_which_markers_the_mouse_can_edit():
     import json
@@ -366,7 +366,7 @@ def test_plot_actions_through_the_controller_and_console(capture):
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
     c = Both(GetModel(Sink.FILE)(**kw), **kw)
     pid = c.plots.visible()[0]
-    assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref"]
+    assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref", "store noise", "clear noise"]
     c.command("next")
     c.cmd_act([pid, "store", "ref"]) # the console's "act p1 store ref"
     assert c.plots.get(pid).ref is not None

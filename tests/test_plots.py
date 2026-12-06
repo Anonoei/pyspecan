@@ -7,6 +7,7 @@ from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Scroller, Source, available
 from pyspecan.plots.frame import Frame, Image, fmt_time
 from pyspecan.plots.freq import to_psd
+from pyspecan.plots.markers.band import _Band as BandPresets
 from pyspecan.plots.settings import HAVE_RPPS
 from pyspecan.plots.source import Stream
 from pyspecan.utils.vbw import vbw, vbw_rows
@@ -441,7 +442,7 @@ def test_marker_set_add_edit_remove():
     assert [m["id"] for m in psd.markers.describe()] == ["M2"]
     assert psd.markers.add("point") == "M3" # ids are not reused
     d = psd.markers.describe()[0]
-    assert d["kind"] == "channel" and {f["key"] for f in d["fields"]} == {"freq", "bw", "preset"}
+    assert d["kind"] == "channel" and {f["key"] for f in d["fields"]} == {"freq", "bw", "preset", "filter", "rolloff"}
     assert not PLOTS.get("FFT")(Source(FakeModel())).MARKERS
 
 def test_delta_fixed_and_per_hz():
@@ -1396,7 +1397,7 @@ def test_reference_trace_and_trace_math():
     model = FakeModel(nfft=1024)
     src = Source(model)
     p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, points=0, math="live - ref")
-    assert p.ACTIONS == ("store ref", "clear ref")
+    assert p.ACTIONS == ("store ref", "clear ref", "store noise", "clear noise")
     with pytest.raises(ValueError, match="nothing to store"):
         p.act("store ref")
     feed(src, model, _two_tones(4096))
@@ -2146,3 +2147,72 @@ def test_persistence_reads_the_probability_of_intercept():
     assert next(v for k, v in q.update().readout if k.startswith("POI at")) == "50%"
     short = PLOTS.get("Persistence")(src, poi_time="500u")
     assert "reads low" in next(v for k, v in short.update().readout if k.startswith("POI at"))
+
+
+def _noise_tone(amp=0.1, f=100e3, floor=1e-3, n=262_144, seed=2):
+    rng = np.random.default_rng(seed)
+    t = np.arange(n) / 1e6
+    x = amp * np.exp(2j * np.pi * f * t) + floor * (rng.standard_normal(n) + 1j * rng.standard_normal(n)) / np.sqrt(2)
+    return x.astype(np.complex64)
+
+def _cells(plot):
+    return {r.cells[0]: r.cells for r in plot.update().table.rows}
+
+def test_wcdma_preset_reads_acpr_through_a_root_raised_cosine_filter():
+    model = FakeModel(fs=20e6, nfft=4096)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, smooth=False)
+    mid = p.markers.add("acpr", freq="0", preset="WCDMA")
+    q = PLOTS.get("PSD")(src, unit="dBFS", vbw=0)
+    q.markers.add("acpr", freq="0", preset="WCDMA", filter="rect")
+    assert p.markers.items[mid]["params"]["preset"] == "WCDMA" and BandPresets.alpha({"preset": "WCDMA", "filter": ""}) == 0.22
+    assert BandPresets.alpha({"preset": "LTE 5 MHz", "filter": ""}) is None
+    assert BandPresets.alpha({"preset": "WCDMA", "filter": "rect"}) is None and BandPresets.alpha({"filter": "rrc", "rolloff": 0.35}) == 0.35
+    n = 1 << 21
+    rng = np.random.default_rng(1)
+    model.samples = (0.01 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)
+    src.tick()
+    for plot in (p, q):
+        rows = [r.cells for r in plot.update().table.rows]
+        assert abs(float(rows[1][-1].split()[0])) < 1.5 and "dBc" in rows[1][-1] # flat noise: about 0 dBc either way
+
+def test_noise_marker_and_counter_marker():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBm/Hz", cal_db=0.0, vbw=0)
+    p.markers.add("noise", freq="300k", bw="100k")
+    p.markers.add("counter")
+    model.samples = _noise_tone(f=123_456.0)
+    src.tick()
+    rows = _cells(p)
+    assert rows["M1"][-1].endswith("dBm/Hz")
+    assert float(rows["M1"][-1].split()[0]) == pytest.approx(10 * np.log10(1e-6 / 1e6), abs=1.0) # variance 1e-6 over 1 MHz
+    assert float(rows["M2"][2].split()[0].replace(",", "")) == pytest.approx(123_456.0, abs=40) # a bin is 977 Hz wide
+
+def test_noise_correction_takes_the_stored_noise_out_of_power_measurements():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, window="rect")
+    p.markers.add("channel", freq="0", bw="800k")
+    model.samples = _noise_tone(amp=0.0, floor=0.03)
+    src.tick()
+    raw = float(_cells(p)["M1"][-1].split()[0]) # the analyzer's noise alone reads its own power
+    p.act("store noise")
+    p.set("noise_corr", True)
+    assert dict(p.update().readout)["Noise correction"] == "on"
+    model.samples = _noise_tone(amp=0.1, floor=0.03, seed=5) # now a tone 10 dB (power) over the noise in the band
+    src.tick()
+    with_tone = float(_cells(p)["M1"][-1].split()[0])
+    p.set("noise_corr", False)
+    uncorrected = float(_cells(p)["M1"][-1].split()[0])
+    tone_dbfs = 10 * np.log10(0.1 ** 2)
+    assert abs(with_tone - tone_dbfs) < 0.6 and uncorrected > with_tone + 0.0 # the correction takes the noise's power out
+    assert raw > with_tone - 20 # sanity: the noise alone is far under the tone
+    r = dict(p.update().readout)
+    assert "Noise correction" not in r
+    p.set("noise_corr", True)
+    assert float(dict(p.update().readout)["Over the noise"].split()[0]) > 3
+    p.act("clear noise")
+    assert p.noise is None and "no noise stored" in dict(p.update().readout)["Noise correction"]
+    with pytest.raises(ValueError):
+        PLOTS.get("PSD")(src).act("store noise")

@@ -390,3 +390,21 @@ def test_noise_figure_second_stage_correction_recovers_the_device():
     assert r.gain_db[0] == pytest.approx(20.0, abs=1e-6)
     assert r.nf_db[0] == pytest.approx(3.0, abs=1e-6)
     assert r.system_db[0] == pytest.approx(10 * np.log10(f_sys))
+
+
+def test_raised_cosine_power_through_a_root_raised_cosine_filter():
+    from pyspecan.measure import channel
+    f = np.linspace(-10e6, 10e6, 4001)
+    flat = np.ones_like(f) # white noise: 1 W/Hz
+    # the noise bandwidth of the filter is its rate, whatever the roll-off
+    for alpha in (0.22, 0.5, 1.0):
+        assert channel.filtered_power(flat, f, 0.0, 3.84e6, alpha) == pytest.approx(3.84e6, rel=2e-3)
+    w = channel.raised_cosine(f, 0.0, 3.84e6, 0.22)
+    assert w[np.argmin(np.abs(f))] == 1.0 and w[np.argmin(np.abs(f - 2.5e6))] == 0.0 and 0 < w[np.argmin(np.abs(f - 1.92e6))] < 1
+    with pytest.raises(ValueError):
+        channel.raised_cosine(f, 0.0, 1e6, 0.0)
+    # a carrier's skirt in the adjacent channel is weighed down by the filter: less than the rectangle holds
+    dens = np.where(np.abs(f) < 1.9e6, 1.0, 1e-3) * np.where(np.abs(f - 5e6) < 2.5e6, 1.0, 1.0)
+    rect = channel.acpr(dens, f, 0.0, 3.84e6, [5e6])
+    rrc = channel.acpr(dens, f, 0.0, 3.84e6, [5e6], alpha=0.22)
+    assert rrc[1][0] == pytest.approx(rect[1][0], abs=1.5)

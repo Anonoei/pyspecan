@@ -40,6 +40,9 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **Noise correction** on the PSD (store noise, `noise_corr`): the power measurements subtract the analyzer's own noise.
+  Channel power and ACPR through a root raised cosine filter (`filter` rrc, WCDMA's preset), presets for NR, Wi-Fi 40 to 160 MHz,
+  Bluetooth, ZigBee and GSM, a **noise** density marker and a **counter** marker (peak frequency to a fraction of a bin).
 - **Report**: the plots' latest frames as one HTML page (drawings, readouts, tables, limit logs): the web Report button,
   `report <file>`, SCPI `MMEMory:STORe:REPort`, `Controller.report()`.
 - **Frequency mask trigger** (`trig_mode` mask, `mask`, `mask_side` on the PSD): only the frames that break a frequency mask are

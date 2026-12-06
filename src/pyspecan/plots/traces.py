@@ -5,6 +5,7 @@ import numpy as np
 
 from ..measure import Averager, detector, quasipeak
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace
+from .freq import FreqPlot
 from .parse import fmt_hz
 from .settings import Setting
 
@@ -285,3 +286,59 @@ class RefMixin:
                                    markers=[Marker(0.0, 0.0, "", REF_COLOR, kind="hline")]))
             if len(d):
                 frame.readout.append(("live - ref", f"mean {d.mean():+.2f}, max {d.max():+.2f}, min {d.min():+.2f} dB"))
+
+
+class NoiseMixin:
+    """Noise correction: "store noise" keeps the marker trace as the analyzer's own noise (terminate the input, average
+    trace 1 for a while), and with `noise_corr` on, the measurements that integrate power (channel power, ACPR, OBW, the
+    noise density) subtract it bin by bin in linear power first, so a signal near the floor does not read high. The drawn
+    traces stay as measured. Where the signal is under the noise it is held 20 dB under what was measured, and the
+    readout says how far above the noise the strongest bin is: close to 0 dB means the correction cannot be trusted"""
+    ACTIONS = ("store noise", "clear noise")
+    noise = None # (frequencies, linear density, unit) once stored
+    SETTINGS = (
+        Setting("noise_corr", "Noise correction", "check", default=False, group="Reference",
+                help="subtract the stored noise from the power measurements (store noise with the input terminated)"),
+    )
+
+    def act(self, action):
+        if action == "store noise":
+            if self.last is None: # type: ignore
+                raise ValueError("nothing to store yet: step or play first")
+            lin = FreqPlot.density_lin(self, np.asarray(self.last)) # type: ignore
+            self.noise = (self.bin_freqs(len(lin)), np.array(lin, copy=True), self.unit) # type: ignore
+        elif action == "clear noise":
+            self.noise = None
+        else:
+            super().act(action) # type: ignore
+
+    def noise_on(self, n: int) -> np.ndarray | None:
+        """The stored noise density on the current n bins, None without it, with a change of unit (its calibration) or
+        correction off"""
+        noise = getattr(self, "noise", None)
+        if noise is None or not self.noise_corr: # type: ignore
+            return None
+        if noise[2] != self.unit: # type: ignore
+            self.noise = None
+            return None
+        return np.interp(self.bin_freqs(n), noise[0], noise[1]) # type: ignore
+
+    def density_lin(self, y_db):
+        lin = super().density_lin(y_db) # type: ignore
+        noise = self.noise_on(np.asarray(y_db).shape[-1])
+        if noise is None:
+            return lin
+        return np.maximum(lin - noise, lin * 0.01)
+
+    def noise_readout(self) -> list[tuple[str, str]]:
+        if not self.noise_corr: # type: ignore
+            return []
+        if getattr(self, "noise", None) is None:
+            return [("Noise correction", "on, but no noise stored: terminate the input, then store noise")]
+        out = [("Noise correction", "on")]
+        noise = self.noise_on(len(self.last)) if self.last is not None else None # type: ignore
+        if noise is not None:
+            lin = FreqPlot.density_lin(self, np.asarray(self.last)) # type: ignore
+            margin = float(10 * np.log10(np.max(lin / np.maximum(noise, 1e-300))))
+            out.append(("Over the noise", f"{margin:.1f} dB at most" + (" (the correction is not reliable)" if margin < 3 else "")))
+        return out

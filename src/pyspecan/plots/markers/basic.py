@@ -4,7 +4,7 @@ import numpy as np
 
 from ...measure import peaks
 from ..frame import BLUE, GREEN, Marker
-from ..parse import fmt_hz, hz, optional_float
+from ..parse import fmt_hz, freq_text, hz, optional_float
 from ..settings import Setting
 from .core import SETTING_FREQ, SETTING_NOISE, MarkerKind, Result, marker_kind
 
@@ -21,6 +21,31 @@ class Point(MarkerKind):
         f, lvl = ctx.at(want)
         return Result([[fmt_hz(f), ctx.level_text(lvl, p["noise"])]], [Marker(f, lvl, mid, self.COLOR, owner=mid, edit="freq")], at=(f, lvl),
                       values=[ctx.level_value(lvl, p["noise"])])
+
+@marker_kind("counter")
+class Counter(MarkerKind):
+    """A frequency counter: the strongest peak (in `span` around `freq`, whole span when blank) with its frequency to a
+    fraction of a bin (the parabola through the peak and its neighbours), shown to 0.1 Hz. The resolution is how well the
+    peak is placed, not how well the radio's clock is known: the reading is as accurate as that is"""
+    COLOR = GREEN
+    PARAMS = (
+        SETTING_FREQ.with_(hint="whole span", help="center of the range searched"),
+        Setting("span", "Span", "text", default="", coerce=freq_text, hint="whole span", help="width of the range searched"),
+    )
+
+    def evaluate(self, ctx, mid, p):
+        lo, hi = ctx.edges
+        if p["freq"] or p["span"]:
+            c, half = hz(p["freq"], ctx.cf), hz(p["span"], hi - lo) / 2
+            lo, hi = max(lo, c - half), min(hi, c + half)
+        sel = np.flatnonzero((ctx.freqs >= lo) & (ctx.freqs <= hi))
+        if not len(sel):
+            return Result([["-", "outside span"]])
+        i = int(sel[np.argmax(ctx.trace[sel])])
+        frac, lvl = peaks.interp(ctx.trace, i)
+        f = float(ctx.freqs[0] + frac * ctx.df)
+        return Result([[f"{f:,.1f} Hz", ctx.level_text(lvl, False)]], [Marker(f, lvl, mid, self.COLOR)], at=(f, lvl),
+                      values=[("freq", f, "Hz"), ctx.level_value(lvl)])
 
 @marker_kind("peak")
 class Peak(MarkerKind):

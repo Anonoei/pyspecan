@@ -138,7 +138,9 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | peak | lands on the highest peak and stays there; ▲ prev / ▼ next step up / down the peaks by level, ◀ left / ▶ right to the nearest peak in frequency (console: `marker <id> act <marker> next`); `track` follows the peak instead; a threshold line to drag |
 | delta | the difference to another marker |
 | peaks | a peak table |
-| channel power, ACPR | the power in a band, and in its adjacent channels; `preset` fills in an LTE (1.4 to 20 MHz), Wi-Fi 20 MHz or FM channel's bandwidth and spacing |
+| channel power, ACPR | the power in a band, and in its adjacent channels; `preset` fills in a standard's bandwidth and spacing (LTE 1.4 to 20 MHz, NR 5 to 100 MHz, Wi-Fi 20 to 160 MHz, Bluetooth, ZigBee, GSM, WCDMA, FM); `filter` rrc reads the power through a root raised cosine filter of the bandwidth's rate and `rolloff` (WCDMA's preset does, at 0.22) |
+| noise | the noise density at a frequency, averaged over a band of 20 bins by default, in dBm/Hz |
+| counter | the strongest peak's frequency to a fraction of a bin (to 0.1 Hz), as accurate as the radio's clock is |
 | OBW | occupied bandwidth, and the -x dB bandwidth |
 | harmonics | dBc of each harmonic, and THD |
 | TOI | third order intercept from two tones |
@@ -157,6 +159,14 @@ a very narrow RBW at a high rate means long blocks (and slow ticks), and the plo
 while a block grows to hold a frame. **VBW** is a number of bins (`vbw=5`, as before) or a bandwidth (`vbw=3k`), which
 each plot turns into bins of its own FFT, so linked plots with different RBWs smooth by the same bandwidth. Plots linked
 with different RBWs each find their own `auto` reference level: a power reads higher through a wider RBW.
+
+## Noise correction
+
+A signal near the analyzer's own noise reads high. Terminate the input, let trace 1 average, press **store noise**, remove
+the terminator and turn **Noise correction** on: channel power, ACPR, OBW and the noise density subtract the stored noise
+bin by bin in linear power. The drawn traces stay as measured. The readout says how far over the noise the strongest bin
+is (under 3 dB the correction cannot be trusted), and a bin under the noise is held 20 dB below what was measured. The noise
+is dropped when the level unit changes, and it is not part of a saved state.
 
 ## Detectors and CISPR weighting
 

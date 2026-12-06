@@ -8,7 +8,7 @@ from .parse import fmt_hz, limit_points, limit_text, ref_level
 from .reduce import envelope
 from .settings import Setting, parse_time, time_text
 from .source import SWEPT
-from .traces import RefMixin, TraceMixin
+from .traces import NoiseMixin, RefMixin, TraceMixin
 
 FREE_RUN, GATED, MASK = "free run", "gated", "mask"
 
@@ -127,7 +127,7 @@ class GateMixin:
 
 
 @plot("PSD")
-class PSD(GateMixin, RefMixin, TraceMixin, FreqPlot):
+class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
     """Power spectral density as an analyzer's traces: each of them clear/write, average, max / min hold, view or
     blank (see TraceMixin), every one sees every frame of the block (the persistence plot is the realtime view).
     Markers and measurements read the marker trace at full resolution, only the drawn traces go through the detector.
@@ -152,7 +152,8 @@ class PSD(GateMixin, RefMixin, TraceMixin, FreqPlot):
         ),
         cost=1.0,
     )
-    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + GateMixin.SETTINGS
+    ACTIONS = RefMixin.ACTIONS + NoiseMixin.ACTIONS
+    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + NoiseMixin.SETTINGS + GateMixin.SETTINGS
 
     def reset(self):
         super().reset()
@@ -193,7 +194,7 @@ class PSD(GateMixin, RefMixin, TraceMixin, FreqPlot):
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
             traces=self.shrink(self.trace_list()),
-        )], title=self.TITLE + (self.gate_title() if self.gated else ""), readout=self.rbw_readout(n) + self.avg_readout() + self.weight_readout())
+        )], title=self.TITLE + (self.gate_title() if self.gated else ""), readout=self.rbw_readout(n) + self.avg_readout() + self.weight_readout() + self.noise_readout())
         if self.last_shown is not None:
             self.ref_frame(frame, self.last_shown)
         self.apply_markers(frame)
