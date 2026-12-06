@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from ... import logger
+from ...utils.notify import notify
 from ..base import View as _View
 
 
@@ -23,11 +24,18 @@ def _quiet_resets(loop: asyncio.AbstractEventLoop, context: dict):
         return
     loop.default_exception_handler(context)
 
-@asynccontextmanager
-async def _lifespan(_app):
-    if sys.platform == "win32":
-        asyncio.get_running_loop().set_exception_handler(_quiet_resets)
-    yield
+def _lifespan(view):
+    @asynccontextmanager
+    async def lifespan(_app):
+        if sys.platform == "win32":
+            asyncio.get_running_loop().set_exception_handler(_quiet_resets)
+        ready = asyncio.create_task(view.announce_ready())
+        yield
+        ready.cancel()
+        notify("STOPPING=1") # systemd (Type=notify): it is going down on purpose
+        # let go of the radio here: uvicorn ends the process with the signal that stopped it (SIGTERM) as soon as this returns
+        await asyncio.to_thread(view.quit)
+    return lifespan
 
 
 class WebConfig:
@@ -40,10 +48,12 @@ class View(_View):
         self.host = kwargs.get("host", WebConfig.host)
         self.port = int(kwargs.get("port", WebConfig.port))
         self.on_quit = None
+        self._quit = False
+        self.server: uvicorn.Server | None = None
         self.log = logger.new("web")
 
         path = Path(__file__).parent
-        self.app = FastAPI(title="pyspecan", lifespan=_lifespan)
+        self.app = FastAPI(title="pyspecan", lifespan=_lifespan(self))
         self.app.mount("/static", StaticFiles(directory=path / "static"), name="static")
         self.templates = Jinja2Templates(directory=path / "templates")
 
@@ -78,12 +88,26 @@ class View(_View):
             "log_level": "debug" if level <= logging.DEBUG else "warning",
             "access_log": level <= logging.DEBUG,
         }
+        config = uvicorn.Config(self.app, host=self.host, port=self.port, **({"log_level": "warning"} | options),
+                                ws_per_message_deflate=False) # frames come deflated already, once for all clients (see WEB.wire)
+        self.server = uvicorn.Server(config) # SIGINT and SIGTERM end it cleanly: a service is stopped with the latter
         try:
-            uvicorn.run(self.app, host=self.host, port=self.port, **({"log_level": "warning"} | options),
-                        ws_per_message_deflate=False) # frames come deflated already, once for all clients (see WEB.wire)
+            self.server.run()
         finally:
             self.quit()
 
+    async def announce_ready(self):
+        """Once the server accepts connections, say so to systemd (`Type=notify`), and what it serves"""
+        while self.server is None or not self.server.started:
+            await asyncio.sleep(0.05)
+        self.log.info("ready")
+        notify("READY=1")
+        notify(f"STATUS=serving {self.urls()[0]}")
+
     def quit(self):
-        if self.on_quit is not None:
-            self.on_quit()
+        """Stop playback and close the sink, once however many times it is asked"""
+        if self._quit or self.on_quit is None:
+            return
+        self._quit = True
+        self.log.info("stopping")
+        self.on_quit()

@@ -27,6 +27,8 @@ def define_args(view: View = View.tkGUI) -> argparse.ArgumentParser:
     log = args.get_group(parser, "logging")
     log.add_argument("--log_level", default=None, choices=LEVELS,
                      help="what to log to stderr (default: info, warning with the cui view)")
+    log.add_argument("--log_time", action=argparse.BooleanOptionalAction, default=True,
+                     help="the time in each line of the log (--no-log_time under systemd, whose journal adds its own)")
     log.add_argument("--log_file", default=None, help="also log everything (from trace on) to this file")
     mon = args.get_group(parser, "developer toggles")
     mon.add_argument("--mon_mem", action="store_true")

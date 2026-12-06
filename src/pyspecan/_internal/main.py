@@ -18,8 +18,8 @@ def _main(ns: argparse.Namespace):
     kwargs = vars(ns)
     for key in ("mon_mem", "profile"):
         kwargs.pop(key)
-    level, path = kwargs.pop("log_level"), kwargs.pop("log_file")
-    logger.setup(level or ("warning" if kwargs["view"] == View.CUI.name else "info"), path)
+    level, path, stamps = kwargs.pop("log_level"), kwargs.pop("log_file"), kwargs.pop("log_time")
+    logger.setup(level or ("warning" if kwargs["view"] == View.CUI.name else "info"), path, stamps)
     if kwargs.pop("list"):
         return _list_radios(kwargs.get("device"), kwargs.get("servers"))
     view, sink = kwargs.pop("view"), kwargs.pop("sink")

@@ -30,6 +30,8 @@ def args_controller(parser):
     """Options every view's controller takes"""
     ctrl = args.get_group(parser, "Playback")
     ctrl.add_argument("--show", default=ControllerConfig.show, type=float, help="[ms] time between frames")
+    ctrl.add_argument("--autoplay", action="store_true", help="start playing at launch, without waiting for a play command (the web view still pauses while no browser is connected)")
+    ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
 
@@ -43,6 +45,9 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
     playback thread), and `get_status()` takes no lock (a view polls it, and must not wait for a tick) and asks the
     sink for nothing that calls the device."""
     FEATURES: set[str] = {LINE, SCATTER, IMAGE}
+
+    CONSOLE_STATUS = False # a line on the terminal while playing (console.py): views that do not draw the terminal themselves
+    console = None         # the line, while it is shown
 
     _plot_info: tuple | None = None # (plot types, their plot_info), built when asked for
     _radio: dict | None = None      # the radio's state as get_state last asked the sink
@@ -59,10 +64,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
         self.lock = threading.RLock() # guards model + plots
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
-        self.playing = False
+        self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""
         self.time_show = float(kwargs.get("show", ControllerConfig.show))
+        self.no_status = bool(kwargs.get("no_status", False))
         self.record_dir = pathlib.Path(kwargs.get("record_dir") or ".").expanduser()
         self.thread: threading.Thread | None = None
 

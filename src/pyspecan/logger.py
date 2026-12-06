@@ -9,6 +9,7 @@ from pysdrlib.logger import LOG_LEVEL_TRACE, TraceLogger
 LEVELS = ("trace", "debug", "info", "warning", "error")
 
 formatter = logging.Formatter("%(asctime)s %(levelname)-7s <%(name)s> %(message)s", datefmt="%H:%M:%S")
+plain = logging.Formatter("%(levelname)-7s <%(name)s> %(message)s") # no time: a service's journal adds its own
 
 def new(name: str) -> TraceLogger:
     """The logger `pyspecan.<name>`, a TraceLogger (has `trace`, as pysdrlib's loggers do)"""
@@ -22,7 +23,7 @@ def level_of(name: str) -> int:
 
 _handlers: list[logging.Handler] = []
 
-def setup(level: str = "info", path: str | None = None):
+def setup(level: str = "info", path: str | None = None, timestamps: bool = True):
     """Write pyspecan's (and uvicorn's) log to stderr from `level` on, and everything to `path` when given.
     Calling it again replaces what an earlier call set up"""
     targets = [logging.getLogger("pyspecan")] + [logging.getLogger("uvicorn")] # uvicorn.error, .access propagate to it
@@ -35,7 +36,7 @@ def setup(level: str = "info", path: str | None = None):
 
     console = logging.StreamHandler(sys.stderr)
     console.setLevel(level_of(level))
-    console.setFormatter(formatter)
+    console.setFormatter(formatter if timestamps else plain)
     _handlers.append(console)
     if path:
         file = RotatingFileHandler(path, maxBytes=1024*1024, backupCount=3)

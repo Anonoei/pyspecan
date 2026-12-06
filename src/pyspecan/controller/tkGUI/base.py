@@ -38,6 +38,7 @@ def args_ctrl(parser):
 class Controller(_Controller):
     """tkGUI Controller"""
     FEATURES = {LINE, SCATTER, IMAGE, THREE_D}
+    CONSOLE_STATUS = True
 
     def __init__(self, model: Model, view: GUI, sink, **kwargs):
         super().__init__(model, view, **kwargs)

@@ -469,3 +469,29 @@ def test_a_rate_equal_to_the_default_still_counts_as_given(capture):
     sink = GetModel(Sink.FILE)(Fs="1", **kw).sink
     sink.set_cf(5)
     assert sink.asked == {"Fs": True, "cf": True} # setting one later is asking for it
+
+
+def test_the_terminal_line_says_what_is_playing(capture):
+    import io
+    c = make(capture)
+    out = io.StringIO()
+    c.start_console(show=True, stream=out) # (a terminal draws it in place, a file gets a line now and then)
+    c.console._status.every = 0
+    c.playing = True
+    for _ in range(3):
+        c.step()
+    c.stop_console()
+    text = out.getvalue()
+    assert c.console is None
+    assert "playing" in text and "10 kHz @ 0 Hz" in text and "000:00:" in text, text # the state, the tuning, the position
+    c.start_console(show=False, stream=out)
+    before = out.getvalue()
+    c.step()
+    c.stop_console()
+    assert out.getvalue() == before # show=False draws nothing
+
+def test_the_terminal_line_is_for_the_event_driven_views_and_can_be_turned_off(capture):
+    from pyspecan.controller.CUI.base import Controller as CUI
+    from pyspecan.controller.WEB.base import Controller as WEB
+    assert WEB.CONSOLE_STATUS and not CUI.CONSOLE_STATUS and not Controller.CONSOLE_STATUS
+    assert make(capture, no_status=True).no_status and not make(capture).no_status

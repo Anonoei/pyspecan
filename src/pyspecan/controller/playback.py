@@ -1,7 +1,13 @@
 """Reading blocks and showing them: one step or tick at a time, and the thread that plays"""
+import datetime as dt
 import sys
 import threading
 import time
+
+from pysdrlib import units
+
+from ..utils.time import strfmt_td
+from .console import ConsoleLine
 
 
 class PlaybackMixin:
@@ -21,6 +27,8 @@ class PlaybackMixin:
             self.state_changed()
         self.source.tick(sink.contiguous)
         self.deliver(self.render(), self.get_status())
+        if self.console is not None:
+            self.console.frame()
         return True
 
     def tick(self) -> bool:
@@ -59,6 +67,8 @@ class PlaybackMixin:
     def _stream(self):
         while self.running:
             if not self.playing or not self.can_stream():
+                if self.console is not None:
+                    self.console.update()
                 time.sleep(0.05)
                 continue
             self.tick()
@@ -67,7 +77,34 @@ class PlaybackMixin:
         """Views with nobody to show frames to (no browser connected) pause playback"""
         return True
 
+    def console_parts(self) -> list[str]:
+        """What the line on the terminal says besides the state, the tuning and the frame rate"""
+        sink = self.sink
+        parts = []
+        live = sink.live_status() # a radio: how far behind it is, what it lost, what is recorded
+        if live is not None:
+            parts.append(f"lag {live['lag']:.2f} s")
+            if live["dropped"] or live["skipped"]:
+                parts.append(f"lost {units.format(live['dropped'], '')}, skipped {units.format(live['skipped'], '')}")
+            if live["recording"]:
+                parts.append(f"recording {live['recording']['seconds']:.0f} s")
+        elif sink.SEEKABLE:
+            parts.append(f"{strfmt_td(dt.timedelta(seconds=sink.cur_time()))} / {strfmt_td(dt.timedelta(seconds=sink.tot_time()))}")
+        return parts
+
+    def start_console(self, show=None, stream=None):
+        """Show the line on the terminal while playing (`show` None: only when stderr is a terminal)"""
+        if self.console is None:
+            self.console = ConsoleLine(self, show, stream).__enter__()
+
+    def stop_console(self):
+        console, self.console = self.console, None
+        if console is not None:
+            console.__exit__(None, None, None)
+
     def start_stream(self):
+        if self.CONSOLE_STATUS and not self.no_status:
+            self.start_console()
         self.thread = threading.Thread(target=self._stream, name="stream", daemon=True)
         self.thread.start()
 
@@ -76,6 +113,7 @@ class PlaybackMixin:
     def quit(self):
         self.running = False
         self.playing = False
+        self.stop_console()
         t = self.thread
         if t is not None and t is not threading.current_thread() and t.is_alive():
             t.join(timeout=self.QUIT_WAIT) # closing the radio under a read in progress would fail that read

@@ -76,8 +76,14 @@ class Controller(_Controller):
                 self.ws.disconnect(client_id)
 
     # --- core hooks --- #
+    CONSOLE_STATUS = True
+
     def can_stream(self) -> bool:
         return self.ws.watching()
+
+    def console_parts(self) -> list[str]:
+        n = len(self.ws.clients)
+        return [*super().console_parts(), f"{n} client{'s' if n != 1 else ''}"]
 
     def deliver(self, frames: dict[str, Frame], status: dict):
         """Runs serialized (under the controller lock), so the encoder's previous frame is the one published last"""

@@ -12,6 +12,7 @@ nav = [
   { "Home" = "index.md" },
   { "Guides" = [
     "guide/sources.md",
+    "guide/server.md",
     "guide/layouts.md",
     "guide/plots.md",
     "guide/dsp.md",

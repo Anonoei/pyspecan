@@ -14,6 +14,9 @@ python3 -m pyspecan -v web -f <file> -F cf32 -fs 250k          # web, file, then
 python3 -m pyspecan -v cui -f <file> -F cf32 -fs 250k          # console, file: type `help`
 ```
 
+To leave the web view running on a machine nobody sits at (a systemd service, who may connect, other uses), see
+[Running as a server](server.md).
+
 How many samples a tick reads is set by `-st` / `--sweep_time` (a time: milliseconds, or with a unit, `50`, `0.1s`), within `--min_fft` / `--max_fft`
 realtime frames and `--block_max` samples; `-n` is the FFT size and `--show` the ms between frames. See
 [`pyspecan.model`](../api/model.md).
@@ -68,3 +71,7 @@ The views show where the stream comes from (the address listened on, or the serv
 arrive at, flagged when it is more than 10% off `-fs`; the log says when a sender connects, drops or takes over. The stream says
 nothing about its rate, so `-fs` stays what it is: "Use measured rate" (console: `fs measured`) takes the measured
 one, right only for a sender paced in real time (one replaying a file arrives at network speed).
+
+While the web or tk view plays, a line on the terminal (pysdrlib's `Status`, redrawn in place, only when stderr is a terminal) says
+what it is doing: `playing  1 MHz @ 100 MHz  18 fps  lag 0.02 s  2 clients`. `--no-status` turns it off; the console view does
+not have it, it draws the terminal itself.
