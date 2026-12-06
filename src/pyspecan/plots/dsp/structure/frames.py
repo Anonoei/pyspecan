@@ -10,6 +10,30 @@ from ..common import DSPPlot, Job
 CONFIRM = 2 # frame searches in a row that must find a period before it is drawn
 DROP = 3    # searches in a row that do not find the period drawn before it is dropped
 
+class Confirmer:
+    """Which period to draw: one search's chance period does not flash a raster up, nor one miss take it away"""
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.shown = None  # the result drawn: a confirmed period
+        self.streak = []   # periods (None: none found) of the latest searches
+
+    def feed(self, res):
+        """Take a new search's result: draw its period once CONFIRM searches in a row found it, drop the one drawn
+        once DROP in a row did not"""
+        P = res[0].period if res is not None and res[0] is not None else None
+        self.streak = (self.streak + [P])[-max(CONFIRM, DROP):]
+        same = lambda a, b: a is not None and b is not None and abs(a - b) <= max(1, 2e-3 * b)
+        last = self.streak[-CONFIRM:]
+        if len(last) == CONFIRM and all(same(q, P) for q in last):
+            self.shown = res
+        elif self.shown is not None:
+            if same(P, self.shown[0].period):
+                self.shown = res # still there: the newest frames
+            elif len(self.streak) >= DROP and not any(same(q, self.shown[0].period) for q in self.streak[-DROP:]):
+                self.shown = None
+
 # --- frames --- #
 def find_frames(y: np.ndarray, mod: str, points: np.ndarray):
     """Of locked symbols y: (rpps Frame or None, the decided frames (rows x period, symbol indices, each row starting at
@@ -63,6 +87,7 @@ class FrameRaster(DSPPlot):
         super().reset()
         self.job = Job.renew(self.__dict__.get("job"), "frame raster")
         self._baud = 0.0
+        self.confirmer = Confirmer()
         self.restart(None)
 
     def restart(self, key):
@@ -72,8 +97,7 @@ class FrameRaster(DSPPlot):
         self.start_over()
         self.job.clear()
         self._runs = self.job.runs # the searches seen
-        self._shown = None         # the result drawn: a confirmed period
-        self._streak = []          # periods (None: none found) of the latest searches
+        self.confirmer.clear()
 
     def start_over(self):
         """Drop the kept symbols (a gap, a slip): the next block starts a new chain of follows"""
@@ -101,25 +125,10 @@ class FrameRaster(DSPPlot):
             self.start_over()
         self._pos += len(x)
 
-    def confirm(self, res):
-        """Take a new search's result: draw its period once CONFIRM searches in a row found it, drop the one drawn
-        once DROP in a row did not"""
-        P = res[0].period if res is not None and res[0] is not None else None
-        self._streak = (self._streak + [P])[-max(CONFIRM, DROP):]
-        same = lambda a, b: a is not None and b is not None and abs(a - b) <= max(1, 2e-3 * b)
-        last = self._streak[-CONFIRM:]
-        if len(last) == CONFIRM and all(same(q, P) for q in last):
-            self._shown = res
-        elif self._shown is not None:
-            if same(P, self._shown[0].period):
-                self._shown = res # still there: the newest frames
-            elif len(self._streak) >= DROP and not any(same(q, self._shown[0].period) for q in self._streak[-DROP:]):
-                self._shown = None
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(ylabel="Frame"), Axis(ylabel="Coherence")]
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(ylabel="Frame"), Axis(ylabel="Coherence")], sel, why)
+    def compute(self, sel, lk):
         src = self.source
         key = (sel.key, lk.mod, lk.Fs) # type: ignore
         if key != self._key or abs(lk.baud - self._baud) > 1e-3 * lk.baud:
@@ -138,12 +147,12 @@ class FrameRaster(DSPPlot):
         res, _, _, runs = self.job.snapshot() # one moment: a run finishing between two reads would be counted unseen
         if runs != self._runs:
             self._runs = runs
-            self.confirm(res)
+            self.confirmer.feed(res)
         if res is not None:
             readout.append(("Symbols", str(res[4])))
-        if self._shown is not None:
-            res = self._shown
-        if res is None or res[0] is None or self._shown is None:
+        if self.confirmer.shown is not None:
+            res = self.confirmer.shown
+        if res is None or res[0] is None or self.confirmer.shown is None:
             if res is not None and res[0] is not None:
                 readout.append(("Frames", f"period {res[0].period} found, checking it repeats"))
             elif res is not None:

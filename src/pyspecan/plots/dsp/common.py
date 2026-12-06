@@ -20,8 +20,9 @@ SETTING_DECAY = Setting("decay", "Decay", "number", default=0.6, min=0.0, max=1.
 
 
 class DSPPlot(Plot):
-    """A plot of the selected signal's symbols: finds the selection and its lock, says why when there is none"""
-    SETTINGS: tuple = ()
+    """A plot of the selected signal's symbols: finds the selection and its lock, says why when there is none.
+
+    A subclass gives `empty_axes()` (the axes shown without a lock) and `compute(sel, lk)` (the frame of a lock)"""
 
     def reset(self):
         self.sel_key = None # the selection / lock the accumulated state belongs to
@@ -45,6 +46,20 @@ class DSPPlot(Plot):
             self.sel_key = key
             self.changed_lock()
         return sel, lk, ""
+
+    def empty_axes(self) -> list[Axis]:
+        """The axes drawn while there is no lock"""
+        return [Axis()]
+
+    def compute(self, sel: Selection, lk: Lock) -> Frame:
+        """The frame of the selection's lock"""
+        raise NotImplementedError
+
+    def render(self):
+        sel, lk, why = self.analyse()
+        if lk is None:
+            return self.empty(self.empty_axes(), sel, why)
+        return self.compute(sel, lk) # type: ignore
 
     def changed_lock(self):
         """The selection or what was locked changed: drop accumulated state"""

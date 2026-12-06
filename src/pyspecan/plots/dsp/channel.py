@@ -54,10 +54,10 @@ class NetworkAnalyzer(ResponseMixin, DSPPlot):
         super().reset()
         self.changed_lock()
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(ylabel="Magnitude (dB)"), Axis(ylabel="Phase (deg)"), Axis(ylabel="Group delay")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(ylabel="Magnitude (dB)"), Axis(ylabel="Phase (deg)"), Axis(ylabel="Group delay")]
+
+    def compute(self, sel, lk):
         f, band = self.accumulate(lk)
         edge = (1 + lk.beta) * lk.baud / 2
         if band.sum() < 4:
@@ -128,10 +128,10 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
         super().reset()
         self.changed_lock()
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(xfmt="time", ylabel="dB")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(xfmt="time", ylabel="dB")]
+
+    def compute(self, sel, lk):
         win, width, floor = self.TAPERS[self.taper] # type: ignore
         f, band = self.accumulate(lk)
         nfft = len(f)

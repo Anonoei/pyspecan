@@ -5,7 +5,6 @@ import pysdrlib
 from pysdrlib import err as _err
 from pysdrlib import targets as _targets
 
-from ...obj import Frequency
 from .radios import (
     PROBE_TIMEOUT,
     SERVERS_ENV,
@@ -196,8 +195,7 @@ class SinkLive(Sink):
                     self.dev.set_rx_freq(self._cf.raw)
                 if self.asked["Fs"]:
                     self.dev.set_rx_sample_rate(self._Fs.raw)
-            self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
-            self._cf = Frequency.get(self.dev.get_rx_freq())
+            self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
             self.gain_frac = self.dev.get_rx_gain()
             self._read_inverted()
             if self.controlling and not self.dev.state["rx"]:
@@ -210,8 +208,7 @@ class SinkLive(Sink):
         Fs = None if not self.asked["Fs"] else self._Fs.raw
         self.dev.set_rx_freq(cf)
         self.dev.set_rx_sample_rate(Fs)
-        self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
-        self._cf = Frequency.get(self.dev.get_rx_freq())
+        self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
         self._read_inverted()
         self.set_rx(None)
         self.dev.start_rx()
@@ -280,7 +277,7 @@ class SinkLive(Sink):
             self.block_time = None if meta.wall_time is None else meta.wall_time + shown / fs
             if self.dc_block:
                 x = x - x.mean() # the receiver's own DC offset is the spike at the center, a signal there is only its average
-            self._samples = x
+            self.deliver(x)
             return True
         return True
 
@@ -348,7 +345,7 @@ class SinkLive(Sink):
 
     def _follow(self, freq, rate):
         """A radio controlled elsewhere changed: show what it is now"""
-        self._cf, self._Fs = Frequency.get(freq), Frequency.get(rate)
+        self.adopt(fs=rate, cf=freq)
         self._read_inverted()
         self.retuned = True
 
@@ -373,7 +370,7 @@ class SinkLive(Sink):
         self._need_control()
         self.log.debug("set_rx_antenna(%s)", port)
         self.dev.set_rx_antenna(port)
-        self._cf = Frequency.get(self.dev.get_rx_freq())
+        self.adopt(cf=self.dev.get_rx_freq())
         self._read_inverted()
     def _call_dev(self, name):
         try:
@@ -401,8 +398,7 @@ class SinkLive(Sink):
         self.dev.refresh()
 
     def _sync(self):
-        self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
-        self._cf = Frequency.get(self.dev.get_rx_freq())
+        self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
         self.gain_frac = self.dev.get_rx_gain()
         self._read_inverted()
         self.retuned = True

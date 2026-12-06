@@ -34,7 +34,14 @@ def args_controller(parser):
     return ctrl
 
 class Controller(StateMixin, CommandMixin, PlaybackMixin):
-    """Parent controller class"""
+    """Parent controller class
+
+    The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_gain`, `add_plot`...)
+    and reads `get_state()` / `get_status()`; it does not write to the model, the sink or the plots. Every change
+    takes `lock`, which a tick holds while it reads and renders, so it lands between two blocks. `model`, `source`
+    and `plots` are read only; `playing` and `message` are set only by the controller (under the lock, or on its
+    playback thread), and `get_status()` takes no lock (a view polls it, and must not wait for a tick) and asks the
+    sink for nothing that calls the device."""
     FEATURES: set[str] = {LINE, SCATTER, IMAGE}
 
     _plot_info: tuple | None = None # (plot types, their plot_info), built when asked for
@@ -42,10 +49,10 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
     def __init__(self, model: Model, view, **kwargs):
         self.log = logger.new(type(self).__module__.removeprefix("pyspecan.").removesuffix(".base")) # controller.WEB
-        self.model = model
+        self._model = model
         self.view = view
-        self.source = Source(model)
-        self.plots = PlotSet(self.source)
+        self._source = Source(model)
+        self._plots = PlotSet(self._source)
         spec = layout_from_kwargs(kwargs)
         layout.validate(spec, self.plot_types)
         self.plots.apply(spec)
@@ -58,6 +65,19 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         self.time_show = float(kwargs.get("show", ControllerConfig.show))
         self.record_dir = pathlib.Path(kwargs.get("record_dir") or ".").expanduser()
         self.thread: threading.Thread | None = None
+
+    # what the controller owns is read only: a view changes it through the controller's methods, under `lock`
+    @property
+    def model(self) -> Model:
+        return self._model
+
+    @property
+    def source(self) -> Source:
+        return self._source
+
+    @property
+    def plots(self) -> PlotSet:
+        return self._plots
 
     # --- plots --- #
     @property

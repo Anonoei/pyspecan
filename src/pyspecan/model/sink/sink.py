@@ -41,7 +41,22 @@ class Sink:
 
     @property
     def samples(self):
-        return self._samples
+        """The last block read, read-only: what plots and views get is the sink's own array"""
+        view = self._samples.view()
+        view.flags.writeable = False
+        return view
+
+    def adopt(self, fs=None, cf=None):
+        """Take the rate / center the source reports as the sink's (what it gave back, not what was asked: `asked` is
+        left as it is). For the sinks' own use"""
+        if fs is not None:
+            self._Fs = self._valid_fs(Frequency.get(fs))
+        if cf is not None:
+            self._cf = Frequency.get(cf)
+
+    def deliver(self, samples):
+        """The block read, for the sink's own use"""
+        self._samples = samples
 
     def show(self, ind=0):
         raise NotImplementedError()

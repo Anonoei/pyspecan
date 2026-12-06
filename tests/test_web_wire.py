@@ -141,16 +141,17 @@ def test_lean_only_to_clients_that_got_the_previous_frame_and_none_to_hidden_one
         assert ws.watching()
         async def frame(n, lean=None, busy=()):
             for i in busy:
-                ws.in_flight[i] = 2 # still drawing: skips this one
+                ws.clients[i].in_flight = 2 # still drawing: skips this one
             await ws.broadcast(f"F{n}".encode(), frame=True, seq=n, lean=lean)
             for i in (ia, ib, ic):
-                ws.in_flight[i] = 0 # drawn
+                ws.clients[i].in_flight = 0 # drawn
         await frame(1)
         await frame(2, b"L2", busy=[ib])
         await frame(3, b"L3")
         ws.set_visible(ic, True)
         await frame(4, b"L4")
         await ws.broadcast('{"type":"state"}')
+        await ws.drain()
         ws.set_visible(ia, False); ws.set_visible(ib, False); ws.set_visible(ic, False)
         assert not ws.watching() # playback pauses
     asyncio.run(run())
@@ -212,12 +213,37 @@ def test_a_manager_takes_frames_only_while_some_client_can_draw_them():
         ia, ib = await ws.connect(a), await ws.connect(b)
         assert ws.ready() and not ws.lean_useful() # nobody got a frame yet
         ws.published = 4
-        ws.last_seq[ia] = 4
+        ws.clients[ia].last_seq = 4
         assert ws.lean_useful()
-        ws.in_flight[ia] = 2
+        ws.clients[ia].in_flight = 2
         ws.set_visible(ib, False)
-        ws.in_flight[ia] = 2
+        ws.clients[ia].in_flight = 2
         assert not ws.ready() and not ws.lean_useful() # a busy one and a hidden one: nothing to encode for
-        ws.last_ack[ia] -= 10 # and one that stopped acknowledging is sent to again
+        ws.clients[ia].last_ack -= 10 # and one that stopped acknowledging is sent to again
         assert ws.ready()
+    asyncio.run(run())
+
+
+def test_a_slow_client_does_not_hold_up_the_others():
+    import logging
+    class Slow(Client):
+        def __init__(self):
+            super().__init__()
+            self.gate = asyncio.Event()
+        async def send_text(self, t):
+            await self.gate.wait()
+            self.got.append(t)
+    class Parent:
+        log = logging.getLogger("test")
+    ws = WebSocketManager(Parent())
+    slow, fast = Slow(), Client()
+    async def run():
+        await ws.connect(slow)
+        await ws.connect(fast)
+        await asyncio.wait_for(ws.broadcast("one"), 1) # returns at once: it only queues
+        await asyncio.sleep(0.05)
+        assert fast.got == ["one"] and slow.got == []
+        slow.gate.set()
+        await ws.drain()
+        assert slow.got == ["one"]
     asyncio.run(run())

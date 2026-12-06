@@ -3,6 +3,8 @@ import itertools
 import threading
 import time
 import traceback
+from collections.abc import Mapping
+from types import MappingProxyType
 
 from . import tree
 from .base import PLOTS, Plot, default_globals
@@ -29,30 +31,49 @@ class PlotSet(TabsMixin, LinksMixin):
 
     `tabs` are the view tabs, each a split tree of plot ids; `active` is the one shown, the only one whose plots
     `update` renders (the others keep their state and cost nothing).
+
+    `plots`, `tabs` and `globals` are read only views. Nothing here is thread safe: the controller calls every
+    method, and the markers of its plots, under its `lock`.
     """
     def __init__(self, source: Source, globals: dict | None = None):
         self.source = source
-        self.globals = default_globals(**(globals or {}))
-        self.plots: dict[str, Plot] = {}
-        self.tabs: list[Tab] = [Tab("Main")]
+        self._globals = default_globals(**(globals or {}))
+        self._plots: dict[str, Plot] = {}
+        self._tabs: list[Tab] = [Tab("Main")]
         self.active = 0
         self.links: dict[str, Link] = {}
         self._ids = itertools.count(1)
         self._link_ids = itertools.count(1)
         self.lock = threading.RLock()
 
+    # read-only views: the set changes through its methods (add, remove, set_global, apply...), under `lock`
+    @property
+    def plots(self) -> Mapping[str, Plot]:
+        """The plots by id"""
+        return MappingProxyType(self._plots)
+
+    @property
+    def tabs(self) -> tuple[Tab, ...]:
+        """The view tabs"""
+        return tuple(self._tabs)
+
+    @property
+    def globals(self) -> Mapping[str, object]:
+        """The global settings' values"""
+        return MappingProxyType(self._globals)
+
     def _new(self, name: str, **settings) -> Plot:
-        return PLOTS.get(name)(self.source, globals=self.globals, **settings)
+        return PLOTS.get(name)(self.source, globals=self._globals, **settings)
 
     def __iter__(self):
-        return iter(list(self.plots.items()))
+        return iter(list(self._plots.items()))
 
     def __len__(self):
-        return len(self.plots)
+        return len(self._plots)
 
     def get(self, pid: str) -> Plot:
         try:
-            return self.plots[pid]
+            return self._plots[pid]
         except KeyError:
             raise ValueError(f"unknown plot {pid!r}") from None
 
@@ -68,25 +89,25 @@ class PlotSet(TabsMixin, LinksMixin):
             t = self._tab(self.active if tab is None else tab)
             pid = f"p{next(self._ids)}"
             t.root = tree.dock(t.root, pid, target, where) # checks where and target first: nothing added on an error
-            self.plots[pid] = self._new(name, **settings)
+            self._plots[pid] = self._new(name, **settings)
         return pid
 
     def remove(self, pid: str):
         with self.lock:
             self.get(pid)
             self.unlink(pid)
-            del self.plots[pid]
+            del self._plots[pid]
             self._detach(pid)
 
     def _detach(self, pid: str):
         """Take a plot out of its tab's tree, its neighbours take its space"""
-        for t in self.tabs:
+        for t in self._tabs:
             t.root = tree.remove(t.root, pid)
 
     def tab_of(self, pid: str) -> int:
         """The index of the tab plot `pid` is in"""
         self.get(pid)
-        return next(i for i, t in enumerate(self.tabs) if pid in tree.leaves(t.root))
+        return next(i for i, t in enumerate(self._tabs) if pid in tree.leaves(t.root))
 
     def move(self, pid: str, target: str | None, where: str, tab: int | None = None):
         """Move a plot next to another one
@@ -108,7 +129,7 @@ class PlotSet(TabsMixin, LinksMixin):
             self.get(target) # type: ignore[arg-type]
             if pid == target:
                 return
-            t = self.tabs[self.tab_of(target)] # type: ignore[arg-type]
+            t = self._tabs[self.tab_of(target)] # type: ignore[arg-type]
             self._detach(pid)
             t.root = tree.dock(t.root, pid, target, where)
 
@@ -137,9 +158,9 @@ class PlotSet(TabsMixin, LinksMixin):
             link = old.link
             peer = next((m for m in link.members if m != pid), None) if link else None
             self.unlink(pid) # leaves `old` its own copy of the link's markers
-            new = self.plots[pid] = self._new(name)
+            new = self._plots[pid] = self._new(name)
             new.enabled = old.enabled
-            if peer is not None and cls.LINK_DOMAIN is not None and cls.LINK_DOMAIN == self.plots[peer].LINK_DOMAIN:
+            if peer is not None and cls.LINK_DOMAIN is not None and cls.LINK_DOMAIN == self._plots[peer].LINK_DOMAIN:
                 self.link(pid, peer) # the link's markers come back with it, carrying ours too would duplicate them
             elif cls.MARKERS and old.own_markers is not None:
                 new.own_markers = old.own_markers
@@ -165,9 +186,9 @@ class PlotSet(TabsMixin, LinksMixin):
         """The plots that see the value of setting `s` of plot `pid`"""
         plot = self.get(pid)
         if s.scope == "global":
-            return list(self.plots.values())
+            return list(self._plots.values())
         if s.scope == "link" and plot.link is not None:
-            return [self.plots[m] for m in plot.link.members]
+            return [self._plots[m] for m in plot.link.members]
         return [plot]
 
     def set_global(self, key: str, value):
@@ -175,8 +196,8 @@ class PlotSet(TabsMixin, LinksMixin):
         if s is None:
             raise ValueError(f"unknown global setting {key!r}")
         with self.lock:
-            self.globals[key] = s.parse(value)
-            for plot in self.plots.values():
+            self._globals[key] = s.parse(value)
+            for plot in self._plots.values():
                 plot.apply(s)
 
     # --- links --- #
@@ -189,8 +210,8 @@ class PlotSet(TabsMixin, LinksMixin):
         """Remove every plot and tab but an empty "Main". Ids keep counting up, so a frame of an old plot never
         lands on a new one"""
         with self.lock:
-            self.plots.clear()
-            self.tabs = [Tab("Main")]
+            self._plots.clear()
+            self._tabs = [Tab("Main")]
             self.active = 0
             self.links.clear()
 
@@ -200,14 +221,14 @@ class PlotSet(TabsMixin, LinksMixin):
         validate(spec)
         with self.lock:
             self.clear()
-            self.globals.update(default_globals(**spec.globals)) # in place, plots share the dict
+            self._globals.update(default_globals(**spec.globals)) # in place, plots share the dict
             made: list[tuple[str, PlotSpec]] = []
             def make(p: PlotSpec) -> str:
                 pid = f"p{next(self._ids)}"
-                self.plots[pid] = self._new(p.type, **p.settings)
+                self._plots[pid] = self._new(p.type, **p.settings)
                 made.append((pid, p))
                 return pid
-            self.tabs = [Tab(t.name, tree.map_leaves(t.root, make)) for t in spec.tabs]
+            self._tabs = [Tab(t.name, tree.map_leaves(t.root, make)) for t in spec.tabs]
             self.active = spec.active
             first: dict[str, str] = {} # link name -> its first plot
             for pid, p in made:
@@ -218,7 +239,7 @@ class PlotSet(TabsMixin, LinksMixin):
                         first[p.link] = pid
             for pid, p in made:
                 for m in p.markers:
-                    self.plots[pid].markers.add(m["kind"], **{k: v for k, v in m.items() if k != "kind"})
+                    self._plots[pid].markers.add(m["kind"], **{k: v for k, v in m.items() if k != "kind"})
 
     def to_spec(self) -> LayoutSpec:
         """The tabs and plots as a LayoutSpec: values that differ from the defaults, links, markers, sizes"""
@@ -226,7 +247,7 @@ class PlotSet(TabsMixin, LinksMixin):
             names = {lid: f"link{i}" for i, lid in enumerate(self.links, 1)}
             done: set[str] = set() # links whose markers are written
             def spec(pid: str) -> PlotSpec:
-                plot = self.plots[pid]
+                plot = self._plots[pid]
                 settings = _changed(plot.SETTINGS, plot.own_values())
                 markers = []
                 if plot.MARKERS and (plot.link is None or plot.link.id not in done):
@@ -234,29 +255,29 @@ class PlotSet(TabsMixin, LinksMixin):
                 if plot.link is not None:
                     done.add(plot.link.id)
                 return PlotSpec(plot.NAME, settings, names[plot.link.id] if plot.link is not None else None, markers)
-            tabs = [TabSpec(t.name, tree.map_leaves(t.root, spec)) for t in self.tabs]
+            tabs = [TabSpec(t.name, tree.map_leaves(t.root, spec)) for t in self._tabs]
             defaults = default_globals()
-            return LayoutSpec(tabs, {k: v for k, v in self.globals.items() if v != defaults[k]}, self.active)
+            return LayoutSpec(tabs, {k: v for k, v in self._globals.items() if v != defaults[k]}, self.active)
 
     def reset(self):
         with self.lock:
-            for plot in self.plots.values():
+            for plot in self._plots.values():
                 plot.reset()
 
     def describe(self) -> dict:
         """json-serializable plots and layout, for views"""
         with self.lock:
             return {
-                "tabs": [{"name": t.name, "root": tree.to_json(t.root, str)} for t in self.tabs],
+                "tabs": [{"name": t.name, "root": tree.to_json(t.root, str)} for t in self._tabs],
                 "active": self.active,
                 "links": {lid: list(link.members) for lid, link in self.links.items()},
-                "globals": {"fields": [s.to_dict() for s in GLOBAL_SETTINGS], "settings": dict(self.globals)},
+                "globals": {"fields": [s.to_dict() for s in GLOBAL_SETTINGS], "settings": dict(self._globals)},
                 "plots": {pid: {
                     "name": plot.NAME, "title": plot.TITLE,
                     "fields": plot.fields(), "settings": plot.settings(), "actions": list(plot.ACTIONS),
                     "link": plot.link.id if plot.link is not None else None, "linkable": self.linkable(pid),
                     **({"markers": plot.markers.describe(), "marker_kinds": plot.markers.kinds()} if plot.MARKERS else {}),
-                } for pid, plot in self.plots.items()},
+                } for pid, plot in self._plots.items()},
             }
 
     def update(self, on_error=None) -> dict:
@@ -265,7 +286,7 @@ class PlotSet(TabsMixin, LinksMixin):
         frames = {}
         with self.lock:
             for pid in self.visible():
-                plot = self.plots[pid]
+                plot = self._plots[pid]
                 t0 = time.perf_counter()
                 try:
                     frame = plot.update()

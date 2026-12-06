@@ -36,10 +36,10 @@ class ErrorVector(DSPPlot):
         Setting("count", "Symbols", "int", default=500, min=16, max=20000, step=100, group="Display", help="latest symbols shown"),
     )
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(ylabel="EVM (%)"), Axis(ylabel="Mag err (%)"), Axis(ylabel="Phase err (deg)")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(ylabel="EVM (%)"), Axis(ylabel="Mag err (%)"), Axis(ylabel="Phase err (deg)")]
+
+    def compute(self, sel, lk):
         e = lk.rpps.errors() # type: ignore
         evm, mag, ph = e.evm_pct, e.mag_pct, e.phase_deg
         n = min(self.count, len(evm))
@@ -83,10 +83,10 @@ class ErrorVectorSpectrum(DSPPlot):
     def changed_lock(self):
         self.se = self.ss = None
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(xfmt="freq", ylabel="dB")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(xfmt="freq", ylabel="dB")]
+
+    def compute(self, sel, lk):
         nfft = int(2 ** np.ceil(np.log2(max(64, 16 * lk.sps))))
         xr, r = pair(lk)
         g = np.vdot(r, xr) / max(np.vdot(r, r).real, units.FLOOR) # the received waveform's gain and phase on the ideal

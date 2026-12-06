@@ -8,6 +8,7 @@ import sys
 import numpy as np
 import pytest
 
+from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Source
 from pyspecan.plots.settings import HAVE_RPPS
 
@@ -16,21 +17,6 @@ need_rpps = pytest.mark.skipif(not HAVE_RPPS, reason="needs rpps (pyspecan[dsp])
 
 FS = 1e6
 BLOCK = 12500
-
-class Model:
-    """The parts of Model plots read"""
-    def __init__(self, fs=FS, nfft=1024):
-        self.fs, self.nfft, self.overlap = fs, nfft, 0.5
-        self.samples = np.zeros(0, dtype=np.complex64)
-    def get_fs(self):
-        from pyspecan.obj import Frequency
-        return Frequency.get(self.fs)
-    def get_cf(self):
-        from pyspecan.obj import Frequency
-        return Frequency.get(0)
-    def get_nfft(self): return self.nfft
-    def get_overlap(self): return self.overlap
-    def get_block(self): return self.samples
 
 def modulated(points, n, baud, f0, beta=0.35, seed=0, channel=None):
     """n samples of random symbols from `points` through a root raised cosine, at f0 [Hz]"""
@@ -69,7 +55,7 @@ def capture(sig_points=QPSK, n=BLOCK * 8, baud=50e3, f0=150e3, channel=None, ton
 def setup(*names, **globals_):
     """A source and a PlotSet-like group of plots sharing their globals"""
     from pyspecan.plots.base import default_globals
-    model = Model()
+    model = FakeModel(fs=FS, nfft=1024)
     src = Source(model)
     g = default_globals(**globals_)
     return model, src, [PLOTS.get(n)(src, globals=g) for n in names]
@@ -138,7 +124,7 @@ def test_signals_marker_boxes_every_signal_and_marks_the_analysed_one():
 @need_rpps
 def test_a_click_on_a_box_selects_it_for_every_plot():
     from pyspecan.plots.drag import commit, hit_test
-    model = Model()
+    model = FakeModel(fs=FS, nfft=1024)
     src = Source(model)
     plots = PlotSet(src)
     psd_id = plots.add("PSD")
@@ -201,12 +187,27 @@ def test_a_lock_is_followed_and_found_again_when_the_modulation_changes(monkeypa
     psk8 = capture(np.exp(2j * np.pi * np.arange(8) / 8), baud=40e3, tone=False, seed=4)
     (f,) = run(model, src, [con], qpsk)
     assert dict(f.readout)["Mod"] == "qpsk"
-    first = an_mod.analyzer(src)._found
-    assert len(first) == 1
+    assert an_mod.analyzer(src).following == 1
     (f,) = run(model, src, [con], qpsk[4 * BLOCK:], blocks=2)
     assert dict(f.readout)["Mod"] == "qpsk" # followed, not searched again
     mods = [dict(run(model, src, [con], psk8[i * BLOCK:], blocks=1)[0].readout).get("Mod") for i in range(4)]
     assert mods[-1] == "8psk", mods # the lock went stale and the search found the new one
+
+@need_rpps
+def test_followed_locks_are_bounded_and_dropped_on_reset(monkeypatch):
+    from pyspecan.plots.dsp import analyzer as an_mod
+    model, src, (con,) = setup("Constellation")
+    run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3))
+    an = an_mod.analyzer(src)
+    assert an is an_mod.analyzer(src) and src.analyzer is an
+    assert an.following
+    src.reset()
+    an.selection() # the first ask after a reset
+    assert not an.following # nothing carries over a reset
+    monkeypatch.setattr(an_mod, "KEEP_LOCKS", 1)
+    run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3))
+    run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3), blocks=1)
+    assert an.following <= 1
 
 @need_rpps
 def test_given_modulation_and_rate_are_used():
@@ -428,7 +429,7 @@ def test_decode_says_why_it_cannot(tmp_path):
 def one(name, analysis: dict | None = None, **settings):
     """A source and one plot with its own settings (and the Analysis globals)"""
     from pyspecan.plots.base import default_globals
-    model = Model()
+    model = FakeModel(fs=FS, nfft=1024)
     src = Source(model)
     return model, src, [PLOTS.get(name)(src, globals=default_globals(**(analysis or {})), **settings)]
 
@@ -567,20 +568,19 @@ def test_frame_raster_draws_a_period_only_once_it_repeats():
     """One search's chance period does not flash a raster up, nor one miss take a confirmed one away"""
     from types import SimpleNamespace as NS
 
-    from pyspecan.plots.dsp.structure.frames import DROP, FrameRaster
-    fr = FrameRaster.__new__(FrameRaster) # confirm() only needs its own state
-    fr._shown, fr._streak = None, []
+    from pyspecan.plots.dsp.structure.frames import DROP, Confirmer
+    fr = Confirmer()
     res = lambda P: (NS(period=P) if P else None, None, None, [], 1000)
     for P in (257, 242, None, 6902):
-        fr.confirm(res(P))
-        assert fr._shown is None, P # each period seen once
-    fr.confirm(res(6903)) # within a symbol: the same period
-    assert fr._shown[0].period == 6903
-    fr.confirm(res(None)); fr.confirm(res(4000))
-    assert fr._shown is not None # missed fewer than DROP times: kept
+        fr.feed(res(P))
+        assert fr.shown is None, P # each period seen once
+    fr.feed(res(6903)) # within a symbol: the same period
+    assert fr.shown[0].period == 6903
+    fr.feed(res(None)); fr.feed(res(4000))
+    assert fr.shown is not None # missed fewer than DROP times: kept
     for _ in range(DROP):
-        fr.confirm(res(None))
-    assert fr._shown is None
+        fr.feed(res(None))
+    assert fr.shown is None
 
 @need_rpps
 def test_found_signals_keep_their_numbers():

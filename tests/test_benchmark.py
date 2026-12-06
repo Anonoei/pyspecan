@@ -18,3 +18,18 @@ def test_benchmark_writes_costs_in_psds(tmp_path):
     assert set(d["plots"]) == {"PSD", "Scope", "Spectrogram"} # the reference always runs
     assert all(r["median"] > 0 and r["first"] > 0 for r in d["plots"].values())
     assert "peak" in d["markers"] and "extra" in d["markers"]["peak"]
+
+def test_benchmark_times_the_dsp_plots_with_their_search_and_background_run(tmp_path):
+    import pytest
+
+    from pyspecan.plots.settings import HAVE_RPPS
+    if not HAVE_RPPS:
+        pytest.skip("needs rpps (pyspecan[dsp])")
+    out = tmp_path / "dsp.json"
+    proc = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "benchmark.py"), "--plots", "constellation,signal profile",
+                           "--blocks", "3", "--warmup", "2", "--sweep", "10", "--json", str(out)],
+                          capture_output=True, text=True, timeout=600, check=False)
+    assert proc.returncode == 0, proc.stderr
+    d = json.loads(out.read_text())
+    assert {"Constellation", "Signal Profile"} <= set(d["plots"])
+    assert all("error" not in r for r in d["plots"].values()), d["plots"]

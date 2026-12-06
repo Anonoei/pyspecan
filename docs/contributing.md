@@ -54,8 +54,13 @@ Branch from `dev`, merge back into it; `main` is released.
 
 - **A plot**: a `Plot` subclass with `@plot("Name")` in `src/pyspecan/plots/`, imported in `plots/__init__.py`;
   `ABOUT` with its cost from `python tools/benchmark.py --plots <name>`. See [Extending](guide/extending.md).
-- **A marker kind**: a `MarkerKind` subclass with `@marker_kind("name")` in `plots/markers.py`.
-- **A DSP plot**: in `plots/dsp/`, on `common.DSPPlot` and the shared `Analyzer`; rpps imported inside the call.
+- **A marker kind**: a `MarkerKind` subclass with `@marker_kind("name")` in a module of `plots/markers/` (core: the registry and `Context`, a plain
+  record of what a kind may read; the order the modules are imported is the picker's order).
+- **A DSP plot**: in `plots/dsp/`, on `common.DSPPlot` and the shared `Analyzer`; rpps imported inside the call. Give
+  `empty_axes()` (drawn with no lock, the "why" readout is added) and `compute(sel, lk)`; `DSPPlot.render` does the rest.
+- **A setting**: a `Setting` in the plot's `SETTINGS`; its key must not be a name the class uses (`@plot` refuses it).
+- **A web or console command**: one handler and one row in `COMMANDS` / `SETTINGS` (`controller/commands.py`) or
+  `plot_ops()` (`controller/WEB/base.py`); a view that mutates state calls the controller, never the sink or plots.
 - **Measurement math**: `pyspecan.measure`, numpy only, tested in `tests/test_measure.py`.
 - **A command line option**: in the layer it belongs to (`pyspecan.arguments`: model, ui or plots), which is the only
   one that receives it.

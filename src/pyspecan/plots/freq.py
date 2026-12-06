@@ -121,16 +121,21 @@ class FreqPlot(Plot):
             raise ValueError("no trace yet: step or play first")
         self.markers.act(mid, action, self.marker_context())
 
-    def apply_markers(self, frame: Frame, image: bool = False):
-        """Add the markers' marks, bands and table to the frame's first axis. On an image axis (no
-        levels) a marker is a vertical line. What they measured stays in `marker_values` ({"M1 level": (value, unit)})"""
+    def apply_markers(self, frame: Frame):
+        """Add the markers' marks, bands and table to the frame's first axis, fitted to what the axis shows: on an image
+        (no levels) a marker is a vertical line; in 3d the boxes have no level to reach (y is age) and a surface draws no
+        points (the table has them). What they measured stays in `marker_values` ({"M1 level": (value, unit)})"""
         if self.last is None:
             return
         marks, bands, table, self.marker_values = self.markers.evaluate(self.marker_context())
         ax = frame.axes[0]
-        if image:
+        if ax.image is not None:
             marks = [replace(m, y=0.0, kind="vline") if m.kind == "point" else m for m in marks
                      if m.kind != "hline" or ax.ymin is not None] # a level needs a level axis
+        if ax.projection == "3d":
+            bands = [replace(b, ylo=None, yhi=None) for b in bands]
+            if ax.surface is not None:
+                marks = []
         ax.markers += marks
         ax.bands += bands
         frame.table = table

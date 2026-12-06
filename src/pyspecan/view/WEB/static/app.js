@@ -165,7 +165,7 @@ function decodeBinary(buf) {
 
 // the parts of the state that never change come once, with the first state of a connection; later ones leave them out,
 // and a plot's settings fields with them (they are its type's, in plot_fields)
-const STATIC_STATE = ["plot_types", "plot_info", "categories", "colormaps", "plot_fields"];
+const STATIC_STATE = ["plot_types", "plot_info", "categories", "colormaps", "plot_fields", "drag_tools"];
 let staticState = {};
 function withStatic(s) {
     if (s.plot_fields) staticState = Object.fromEntries(STATIC_STATE.map((k) => [k, s[k]]));
@@ -752,11 +752,11 @@ function buildInspector(s) {
     if (p.marker_kinds) updateMarkers(id, p);
 }
 
-// what dragging on empty space draws, a click draws a point. Existing markers are always draggable
-const TOOLS = ["channel", "acpr", "obw", "point", "off"];
+// what dragging on empty space draws, a click draws a point. Existing markers are always draggable. The list is the
+// server's (state.drag_tools, plots/drag.py)
 function toolMenu(id) {
     const sel = el("select", {id: `tool-${id}`, title: "what dragging over the plot draws (existing markers can always be moved and resized)"},
-        ...TOOLS.map((t) => new Option(t === "off" ? "nothing" : t, t)));
+        ...state.drag_tools.map((t) => new Option(t === "off" ? "nothing" : t, t)));
     sel.value = runtime[id].tool;
     sel.onchange = () => { runtime[id].tool = sel.value; };
     return sel;

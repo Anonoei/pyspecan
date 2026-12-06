@@ -121,11 +121,10 @@ def test_tick_paces_and_stops_at_the_end(capture):
 def test_plot_types_follow_the_views_features(capture):
     c = make(capture)
     c.FEATURES = {"line"}
-    from pyspecan.plots.settings import HAVE_RPPS
-    dsp = ["Analog Demod", "Error Vector", "Error Vector Spectrum", "Network Analyzer", "Impulse Response",
-           "Waveform ID", "Signal Profile", "Decode"] if HAVE_RPPS else [] # on rpps
-    assert c.plot_types == ["PSD", "FFT", "IQ", "PMF", "Scope", "Frequency vs Time", "CCDF", "Power vs Time", "Occupancy",
-                            "Marker Trend", "Autocorrelation", "Phase Noise", *dsp] # no Sweep: a file is no radio
+    from pyspecan.plots import PLOTS
+    # the registry's own order (the picker's), minus what a line-only view cannot draw and what needs a radio
+    assert c.plot_types == [n for n, cls in PLOTS.items() if cls.FEATURES <= {"line"} and not cls.NEEDS_RADIO]
+    assert c.plot_types[:3] == ["PSD", "FFT", "IQ"] and "Sweep" not in c.plot_types and "Spectrogram" not in c.plot_types
     with pytest.raises(ValueError):
         c.add_plot("Spectrogram")
 
@@ -262,8 +261,7 @@ def test_marker_edits_redraw_the_current_block_while_stopped(capture):
         c.set_marker_params(pid, "M1", {"freq": "1k", "nope": 1}) # nothing applied
 
 def test_marker_set_many_is_all_or_nothing():
-    from tests.test_plots import FakeModel
-
+    from conftest import FakeModel
     from pyspecan.plots import PLOTS, Source
     psd = PLOTS.get("PSD")(Source(FakeModel()))
     mid = psd.markers.add("channel", freq="100", bw="50")
@@ -277,8 +275,9 @@ def test_marker_set_many_is_all_or_nothing():
 def test_frames_say_which_markers_the_mouse_can_edit():
     import json
 
-    from tests.test_plots import FakeModel, _two_tones, feed
+    from tests.test_plots import _two_tones, feed
 
+    from conftest import FakeModel
     from pyspecan.plots import PLOTS, Source
     model = FakeModel(nfft=256)
     src = Source(model)
@@ -330,7 +329,7 @@ def test_a_client_gone_mid_send_is_dropped_quietly():
     ws = WebSocketManager(Parent())
     async def run():
         cid = await ws.connect(Gone())
-        assert await ws.send(cid, {"type": "state"}) is False and cid not in ws.connections
+        assert await ws.send(cid, {"type": "state"}) is False and cid not in ws.clients
         assert await ws.send(cid, {"type": "error"}) is False # already dropped: no KeyError
     asyncio.run(run())
 

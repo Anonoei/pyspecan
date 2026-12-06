@@ -6,7 +6,6 @@ from pysdrlib import File as _File
 from pysdrlib import Formats as _Formats
 from pysdrlib import err as _err
 
-from ...obj import Frequency
 from .sink import Sink
 
 # IQ formats only: real formats would yield real samples
@@ -78,9 +77,9 @@ class SinkFile(Sink):
             old.close()
         self.dev = dev
         if dev.rate and not self.given["Fs"]:
-            self._Fs = self._valid_fs(Frequency.get(dev.rate))
+            self.adopt(fs=dev.rate)
         if dev.freq is not None and not self.given["cf"]:
-            self._cf = Frequency.get(dev.freq)
+            self.adopt(cf=dev.freq)
         self.reset()
 
     def get_fmt(self):
@@ -104,13 +103,13 @@ class SinkFile(Sink):
         samples = self.dev.read(count) # opens the file on the first read; at the end what is left, then nothing
         if not len(samples):
             return False
-        self._samples = samples
+        self.deliver(samples)
         self._placed(at)
         return True
 
     def prev(self, count: int):
         try:
-            self._samples = self.dev.prev(count)
+            self.deliver(self.dev.prev(count))
         except _err.Overflow: # the start
             return False
         self._placed(self.dev.cur_samp)

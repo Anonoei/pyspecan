@@ -94,6 +94,7 @@ class Source:
         self.seq = 0
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
+        self.analyzer = None # the DSP plots' shared analyzer (plots.dsp.analyzer.analyzer makes it on first use)
 
     # --- per tick --- #
     def tick(self, contiguous: bool = True):

@@ -110,5 +110,5 @@ class PST(FreqPlot):
             image=Image(data[::-1], cmap=self.cmap), # matrix row 0 is the lowest level
             traces=self._traces(raw),
         )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]))
-        self.apply_markers(frame, image=True)
+        self.apply_markers(frame)
         return frame

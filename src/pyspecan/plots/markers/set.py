@@ -8,7 +8,8 @@ from .core import COLUMNS, MARKER_KINDS, Context, MarkerKind
 
 class MarkerSet:
     """The markers of one plot, or of every plot of a link, M1, M2, ... in the order they were added.
-    A set holds no plot: each plot evaluates it against its own trace"""
+    A set holds no plot: each plot evaluates it against its own trace. Not thread safe: changed only through the
+    controller, under its lock"""
     def __init__(self):
         self.items: dict[str, dict] = {} # id -> {"kind": name, "params": {...}}
         self._next = 1

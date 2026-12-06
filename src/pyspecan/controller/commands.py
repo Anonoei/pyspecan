@@ -12,6 +12,14 @@ from ..plots import GLOBAL_SETTINGS
 class CommandMixin:
     """Commands and settings of a Controller, one place for what each does and which values it takes"""
     QUIET_COMMANDS = ("next", "prev") # stepping block by block: logged at debug
+    # what a command or setting is called by a view -> the method that does it, `_cmd_*(self)` and `_set_*(self, value)`
+    COMMANDS = {"start": "_cmd_start", "reset": "_cmd_reset", "record": "_cmd_record", "record_stop": "_cmd_record_stop",
+                "claim": "_cmd_claim", "release": "_cmd_release", "reconnect": "_cmd_reconnect",
+                "next": "_cmd_next", "prev": "_cmd_prev"}
+    SETTINGS = {"fs": "_set_tuning", "cf": "_set_tuning", "device": "_set_device", "antenna": "_set_antenna",
+                "nfft_exp": "_set_nfft_exp", "overlap": "_set_overlap", "sweep": "_set_sweep", "show": "_set_show",
+                "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt"}
+
     def command(self, cmd: str):
         (self.log.debug if cmd in self.QUIET_COMMANDS else self.log.info)("command %s", cmd)
         if cmd == "stop":
@@ -20,104 +28,146 @@ class CommandMixin:
             # the block in flight finishes and the next tick sees it
             self.playing = False
             return
+        if cmd not in self.COMMANDS:
+            raise ValueError(f"unknown command {cmd!r}")
         with self.lock:
-            if cmd == "start":
-                if not self.sink.ready():
-                    raise ValueError("no file selected" if self.sink.SEEKABLE else "no device")
-                self.playing = True
-                self.message = ""
-            elif cmd == "reset":
-                self.playing = False
-                self.model.reset()
-                self.reset_plots()
-                self.message = ""
-            elif cmd == "record":
-                self.start_record()
-            elif cmd == "record_stop":
-                self.stop_record()
-            elif cmd in ("claim", "release", "reconnect"):
-                self._need_radio()
-                self.playing = False
-                if cmd == "reconnect":
-                    self.sink.reconnect()
-                    self.reset_plots()
-                elif cmd == "claim":
-                    self.sink.claim_control()
-                    self.reset_plots()
-                else:
-                    self.sink.release_control()
-                self.message = f"{self.sink.status()['control']}: {self.sink.name}"
-                self.state_changed()
-            elif cmd in ("next", "prev"):
-                if not self.sink.ready():
-                    raise ValueError("no file selected" if self.sink.SEEKABLE else "no device")
-                if cmd == "prev" and not self.sink.SEEKABLE:
-                    raise ValueError("sink does not support going back")
-                self.playing = False
-                self.message = "" if self.step(cmd == "next") else "END"
-            else:
-                raise ValueError(f"unknown command {cmd!r}")
+            getattr(self, self.COMMANDS[cmd])(cmd)
 
     def setting(self, key: str, value):
         self.log.info("set %s = %s", key, value)
         with self.lock:
             if key == "fs" and str(value).strip().lower() == "measured": # a network stream's arrival rate, when asked
                 value = self.measured_fs()
-            if key in ("fs", "cf"):
-                asked = Frequency.get(value)
-                (self.model.set_fs if key == "fs" else self.model.set_cf)(value)
-                self.reset_plots() # the carried samples and what was averaged are from the old tuning
-                got = (self.model.get_fs() if key == "fs" else self.model.get_cf())
-                # the radio decides what it can do (pysdrlib clamps and snaps), say so instead of looking like it took it
-                self.message = "" if got.raw == asked.raw else f"{key} is {got} ({asked} is not available)"
-            elif key == "device":
-                self._need_radio()
-                self.playing = False
-                self.sink.set_device(value)
-                self.reset_plots()
-                self.message = f"{self.sink.status()['control']}: {self.sink.name}"
-                self.state_changed()
-            elif key == "antenna":
-                self._need_radio()
-                self.sink.set_antenna(value)
-                self.reset_plots() # a chain with another converter retunes it
-                self.message = f"antenna {value}"
-                self.state_changed()
-            elif key == "nfft_exp":
-                exp = int(value)
-                lo, hi = ModelConfig.nfft_exp_min, ModelConfig.nfft_exp_max
-                if not lo <= exp <= hi:
-                    raise ValueError(f"nfft exponent must be {lo}-{hi}")
-                self.model.set_nfft(2**exp)
-                self.reset_plots()
-            elif key == "overlap":
-                self.model.set_overlap(value)
-                self.reset_plots()
-            elif key == "sweep":
-                self.model.set_sweep_time(float(value))
-                self.reset_plots()
-            elif key == "show":
-                self.time_show = max(float(value), 0.0)
-            elif key == "samp":
-                self._need_file()
-                self.playing = False
-                self.sink.seek(int(value))
-                self.source.reset()
-            elif key == "path":
-                self.set_path(value)
+            if key in self.SETTINGS:
+                handler = getattr(self, self.SETTINGS[key])
+                (handler(key, value) if key in ("fs", "cf") else handler(value))
             elif key in {g.key for g in GLOBAL_SETTINGS}:
                 self.plots.set_global(key, value)
                 self.redraw()
-            elif key == "fmt":
-                self._need_file()
-                if value not in FORMATS:
-                    raise ValueError(f"unknown format {value!r}")
-                self.playing = False
-                self.sink.set_fmt(value)
-                self.sink.reset()
-                self.reset_plots()
             else:
                 raise ValueError(f"unknown setting {key!r}")
+
+    # --- commands --- #
+    def _need_ready(self):
+        if not self.sink.ready():
+            raise ValueError("no file selected" if self.sink.SEEKABLE else "no device")
+
+    def _cmd_start(self, _cmd):
+        self._need_ready()
+        self.playing = True
+        self.message = ""
+
+    def _cmd_reset(self, _cmd):
+        self.playing = False
+        self.model.reset()
+        self.reset_plots()
+        self.message = ""
+
+    def _cmd_record(self, _cmd):
+        self.start_record()
+
+    def _cmd_record_stop(self, _cmd):
+        self.stop_record()
+
+    def _cmd_claim(self, _cmd):
+        self._radio_control(self.sink.claim_control, reset=True)
+
+    def _cmd_release(self, _cmd):
+        self._radio_control(self.sink.release_control, reset=False)
+
+    def _cmd_reconnect(self, _cmd):
+        self._radio_control(self.sink.reconnect, reset=True)
+
+    def set_gain(self, gain: float, stage: str | None = None):
+        """The radio's gain, or one of its stages': under the lock, so it never lands in the middle of a tick. Raises
+        what the radio refuses"""
+        self._need_radio()
+        with self.lock:
+            if stage is None:
+                self.sink.set_rx(float(gain))
+            else:
+                self.sink.set_rx_stage(stage, float(gain))
+
+    def _radio_control(self, action, reset: bool):
+        """Who controls the radio changed (or its connection): stop, do it, say who has it now"""
+        self._need_radio()
+        self.playing = False
+        action()
+        if reset:
+            self.reset_plots()
+        self.message = f"{self.sink.status()['control']}: {self.sink.name}"
+        self.state_changed()
+
+    def _cmd_next(self, cmd):
+        self._step(cmd)
+
+    def _cmd_prev(self, cmd):
+        self._step(cmd)
+
+    def _step(self, cmd):
+        self._need_ready()
+        if cmd == "prev" and not self.sink.SEEKABLE:
+            raise ValueError("sink does not support going back")
+        self.playing = False
+        self.message = "" if self.step(cmd == "next") else "END"
+
+    # --- settings: each says what it needs, checks the value, does it and says what the views must redo --- #
+    def _set_tuning(self, key: str, value):
+        asked = Frequency.get(value)
+        (self.model.set_fs if key == "fs" else self.model.set_cf)(value)
+        self.reset_plots() # the carried samples and what was averaged are from the old tuning
+        got = (self.model.get_fs() if key == "fs" else self.model.get_cf())
+        # the radio decides what it can do (pysdrlib clamps and snaps), say so instead of looking like it took it
+        self.message = "" if got.raw == asked.raw else f"{key} is {got} ({asked} is not available)"
+
+    def _set_device(self, value):
+        self._need_radio()
+        self.playing = False
+        self.sink.set_device(value)
+        self.reset_plots()
+        self.message = f"{self.sink.status()['control']}: {self.sink.name}"
+        self.state_changed()
+
+    def _set_antenna(self, value):
+        self._need_radio()
+        self.sink.set_antenna(value)
+        self.reset_plots() # a chain with another converter retunes it
+        self.message = f"antenna {value}"
+        self.state_changed()
+
+    def _set_nfft_exp(self, value):
+        exp = int(value)
+        lo, hi = ModelConfig.nfft_exp_min, ModelConfig.nfft_exp_max
+        if not lo <= exp <= hi:
+            raise ValueError(f"nfft exponent must be {lo}-{hi}")
+        self.model.set_nfft(2**exp)
+        self.reset_plots()
+
+    def _set_overlap(self, value):
+        self.model.set_overlap(value)
+        self.reset_plots()
+
+    def _set_sweep(self, value):
+        self.model.set_sweep_time(float(value))
+        self.reset_plots()
+
+    def _set_show(self, value):
+        self.time_show = max(float(value), 0.0)
+
+    def _set_samp(self, value):
+        self._need_file()
+        self.playing = False
+        self.sink.seek(int(value))
+        self.source.reset()
+
+    def _set_fmt(self, value):
+        self._need_file()
+        if value not in FORMATS:
+            raise ValueError(f"unknown format {value!r}")
+        self.playing = False
+        self.sink.set_fmt(value)
+        self.sink.reset()
+        self.reset_plots()
 
     def measured_fs(self) -> float:
         """The rate samples arrive at (a network stream), to 4 significant digits: a second's measurement jitters"""

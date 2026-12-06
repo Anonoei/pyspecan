@@ -110,3 +110,12 @@ def test_specan_says_what_to_use_for_moved_options():
     from pyspecan import SpecAn
     with pytest.raises(TypeError, match="tcp_host"):
         SpecAn("cui", "tcpiq", host="x")
+
+def test_specan_can_be_built_without_running(tmp_path):
+    import numpy as np
+
+    from pyspecan import SpecAn
+    path = tmp_path / "x.cf32"
+    np.zeros(4096, dtype=np.complex64).tofile(path)
+    app = SpecAn("cui", "file", run=False, path=str(path), fmt="cf32", Fs="1M", nfft=256) # no prompt, nothing to type to
+    assert app.model.get_nfft() == 256 and app.controller.plots is not None

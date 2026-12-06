@@ -9,20 +9,13 @@ from .view.view import GetView
 
 
 class SpecAn:
-    """Run pyspecan: `SpecAn("web", "file", path="x.cf32", Fs="250k", layout=...)`
+    """Run pyspecan: `SpecAn("web", "file", path="x.cf32", Fs="250k", layout=...)`, which returns when the view closes
 
     `kwargs` are the command line options by dest (`python -m pyspecan -v <view> -s <sink> -h` lists
-    them), each part gets only its own. `layout`: a plots.LayoutSpec or a json layout file path"""
+    them), each part gets only its own. `layout`: a plots.LayoutSpec or a json layout file path.
+    `run=False` builds the model, view and controller and leaves them, `run()` then starts the view"""
     __slots__ = ("model", "view", "controller")
-    def __init__(self, view="tk", sink="file", layout=None, **kwargs):
-        if config.PROFILE:
-            from .utils.monitor import Profile
-            Profile().enable()
-
-        if config.MON_MEM:
-            from .utils.monitor import Memory
-            Memory().start()
-
+    def __init__(self, view="tk", sink="file", layout=None, run: bool = True, **kwargs):
         v, s = View.get(view), Sink.get(sink)
         if v == View.NONE:
             raise err.UnknownOption(f"Unknown view {view}")
@@ -35,18 +28,28 @@ class SpecAn:
         self.model: Model = GetModel(s)(**part["model"])
         self.view = GetView(v, s)(**part["ui"])
         self.controller = GetController(v, s)(self.model, self.view, layout=spec, **part["ui"])
+        if run:
+            self.run()
 
+    def run(self):
+        """Show the view until it closes, with the profile and memory monitors on when the options ask for them"""
         self.model.show()
-        self.view.mainloop()
-
-        if config.MON_MEM:
-            from .utils.monitor import Memory
-            Memory().stop()
-
         if config.PROFILE:
             from .utils.monitor import Profile
-            Profile().disable()
-            if config.PROFILE_PATH is None:
-                Profile().show()
-            else:
-                Profile().dump(config.PROFILE_PATH)
+            Profile().enable()
+        if config.MON_MEM:
+            from .utils.monitor import Memory
+            Memory().start()
+        try:
+            self.view.mainloop()
+        finally:
+            if config.MON_MEM:
+                from .utils.monitor import Memory
+                Memory().stop()
+            if config.PROFILE:
+                from .utils.monitor import Profile
+                Profile().disable()
+                if config.PROFILE_PATH is None:
+                    Profile().show()
+                else:
+                    Profile().dump(config.PROFILE_PATH)

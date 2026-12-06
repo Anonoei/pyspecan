@@ -31,6 +31,7 @@ HISTORY = 8192          # baseband samples kept for the plots
 SPAN = 8                # matched filter half length, symbols
 MIN_SAMPLES = 512       # baseband samples needed to look for symbols
 HOLD = 2                # blocks a signal the search missed is still shown
+KEEP_LOCKS = 32         # locks followed at once: the least recently used is let go
 RECHECK_S = 1.0         # seconds between checks that the modulation is still the one found (about half a follow's cost)
 
 def parse_baud(text) -> float | None:
@@ -91,10 +92,9 @@ class Shown:
 
 def analyzer(source) -> "Analyzer":
     """The analyzer every plot of `source` shares"""
-    an = getattr(source, "_dsp_analyzer", None)
-    if an is None:
-        an = source._dsp_analyzer = Analyzer(source)
-    return an
+    if source.analyzer is None:
+        source.analyzer = Analyzer(source)
+    return source.analyzer
 
 class Analyzer:
     def __init__(self, source):
@@ -113,11 +113,22 @@ class Analyzer:
         self._locks: dict = {}  # this block's Lock per lock key
         self._selections: dict = {} # this block's Selection per (freq, bw) asked for: every plot gets the same one
         self._nolocks: dict = {} # this block's why-not per lock key: a search that failed is not repeated by each plot
-        self._found: dict = {}  # lock key -> the rpps.sync.Lock followed from block to block
-        self._checked: dict = {} # lock key -> time.monotonic() of the last modulation recheck
+        self._found: dict = {}  # lock key -> the rpps.sync.Lock followed from block to block (at most KEEP_LOCKS)
+        self._checked: dict = {} # lock key -> time.monotonic() of the last modulation recheck (the same keys)
+        self._epoch = None      # the source epoch the state above belongs to
+
+    @property
+    def following(self) -> int:
+        """How many locks are being followed from block to block"""
+        return len(self._found)
 
     def _new_tick(self):
         tick = (self.source.seq, self.source.epoch)
+        if self.source.epoch != self._epoch: # another recording or a retune: nothing carries over
+            self._epoch = self.source.epoch
+            self._auto = None
+            self._found.clear()
+            self._checked.clear()
         if tick != self._tick:
             self._tick = tick
             self._survey = None
@@ -256,6 +267,11 @@ class Analyzer:
             self._found.pop(key, None)
             self._nolocks[key] = str(e)
             raise NoLock(str(e)) from None
-        self._found[key] = lk
+        self._found.pop(key, None)
+        self._found[key] = lk # last in the dict: the most recently used
+        while len(self._found) > KEEP_LOCKS:
+            old = next(iter(self._found))
+            del self._found[old]
+            self._checked.pop(old, None)
         out = self._locks[key] = Lock.of(lk, x, Fs)
         return out

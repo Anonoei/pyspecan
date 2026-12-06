@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from pyspecan.obj import Frequency
+from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Scroller, Source, available
 from pyspecan.plots.frame import Frame, Image
 from pyspecan.plots.freq import to_psd
@@ -19,16 +19,6 @@ def ref_psd(samples, Fs=1.0, vbw=None, win="blackman"):
     n = len(samples)
     out = np.fft.fftshift(10.0*np.log10(np.abs(np.fft.fft(samples * WindowLUT[win](n)))**2 / (n*Fs)))
     return out if vbw is None else _vbw(out, vbw)
-
-class FakeModel:
-    """The parts of Model plots read"""
-    def __init__(self, fs=1000.0, nfft=64, overlap=0.5):
-        self.fs, self.nfft, self.overlap = fs, nfft, overlap
-        self.samples = np.zeros(0, dtype=np.complex64)
-    def get_fs(self): return Frequency.get(self.fs)
-    def get_cf(self): return Frequency.get(0)
-    def get_nfft(self): return self.nfft
-    def get_overlap(self): return self.overlap
 
 def tone(n, f=0.1, seed=0):
     rng = np.random.default_rng(seed)
@@ -161,6 +151,20 @@ def test_every_plot_renders_json(name):
         assert frame.features() <= PLOTS.get(name).FEATURES
         json.dumps(frame.to_dict())
     plot.reset()
+    for i in range(2): # what the plot keeps while rendering must not take the name of one of its settings
+        feed(src, model, tone(400, seed=i))
+        plot.update()
+    assert not set(plot.__dict__) & {s.key for s in plot.SETTINGS}, set(plot.__dict__) & {s.key for s in plot.SETTINGS}
+
+def test_a_setting_named_like_a_method_is_refused():
+    from pyspecan.plots import Plot, plot
+    from pyspecan.plots.settings import Setting
+    with pytest.raises(TypeError, match="smooth"):
+        @plot("Clashing")
+        class Clashing(Plot):
+            SETTINGS = (Setting("smooth", "Smooth", "check", default=False),)
+            def smooth(self):
+                return 1
 
 def test_plots_wait_for_a_full_frame():
     model = FakeModel(nfft=64)
@@ -739,7 +743,8 @@ def test_scope_normal_holds_and_single_freezes():
     shot = scope.update()
     assert dict(shot.readout)["Trig"] == "stopped"
     feed(src, model, clean(400, start=123))
-    assert scope.update() is shot
+    again = scope.update()
+    assert again == shot and again is not shot # a copy: the controller stamps what it is handed
     scope.set("trig_level", 0.2) # re-arms
     feed(src, model, clean(400))
     assert scope.update() is not shot

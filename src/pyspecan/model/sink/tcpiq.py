@@ -9,7 +9,6 @@ import pysdrlib
 import pysdrlib.tcpiq
 from pysdrlib import err as _err
 
-from ...obj import Frequency
 from .sink import Sink
 
 
@@ -56,8 +55,7 @@ class SinkTcpIq(Sink):
         cf = None if not self.asked["cf"] else self._cf.raw
         Fs = None if not self.asked["Fs"] else self._Fs.raw
         self.dev.initialize(freq=cf, rate=Fs)
-        self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
-        self._cf = Frequency.get(self.dev.get_rx_freq())
+        self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
         self.dev.start_rx()
         self.log.info("TCP IQ: %s, %s, Fs %s S/s (declared), cf %sHz", self.describe(), self.dev.SAMPLE_FORMAT,
                       f"{float(self._Fs.raw):,.0f}", self._cf)
@@ -146,7 +144,7 @@ class SinkTcpIq(Sink):
         self.contiguous = self._prev is not None and meta.follows(self._prev) and not meta.gaps
         self._prev = meta
         self.block_index, self.block_time = meta.index, meta.wall_time
-        self._samples = np.asarray(x)
+        self.deliver(np.asarray(x))
         return True
 
     def close(self):

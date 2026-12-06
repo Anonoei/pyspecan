@@ -1,7 +1,7 @@
 """Measurement plots that are not markers on a frequency trace: CCDF, power vs time, occupancy, marker trend and
 autocorrelation
 
-Channel power, ACPR and occupied bandwidth are marker kinds, see markers.py.
+Channel power, ACPR and occupied bandwidth are marker kinds, see `plots.markers`.
 """
 from collections import deque
 

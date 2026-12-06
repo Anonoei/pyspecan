@@ -20,7 +20,7 @@ detector, averaging, units and markers.
 ## In pyspecan
 
 Put the plot in a module of `src/pyspecan/plots/` and import it in `plots/__init__.py` (the import order is the order
-pickers list plots in); marker kinds go in `plots/markers.py`; math on arrays that is not about plots goes in
+pickers list plots in); marker kinds go in a module of `plots/markers/`; math on arrays that is not about plots goes in
 `pyspecan.measure`. Plots on rpps go in `plots/dsp/` and import rpps inside the call, so pyspecan still imports and
 runs without it. Then:
 

@@ -11,7 +11,7 @@ class API:
 
         @self.router.get("/status")
         def get_status():
-            return {"clients": len(self.parent.ws.connections), "playing": self.parent.playing}
+            return {"clients": len(self.parent.ws.clients), "playing": self.parent.playing}
 
         @self.router.get("/state")
         def get_state():

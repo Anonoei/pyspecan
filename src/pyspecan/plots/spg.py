@@ -1,5 +1,4 @@
 from collections import deque
-from dataclasses import replace
 
 import numpy as np
 
@@ -42,7 +41,7 @@ class _Spectrogram(FreqPlot):
             xmin=fmin, xmax=fmax, xfmt="freq", ylabel="sweeps",
             image=Image(data, cmap=self.cmap, scroll=True, rows=self.max_count, clear=clear),
         )], title=self.TITLE, readout=self.rbw_readout(rows.shape[-1]))
-        self.apply_markers(frame, image=True)
+        self.apply_markers(frame)
         return frame
 
 @plot("Spectrogram")
@@ -134,7 +133,6 @@ class SPG3D(FreqPlot):
             ylabel="rows ago", projection="3d", aspect=(2.0, 1.2, 0.7), traces=traces,
         )], title=self.TITLE, readout=self.rbw_readout(len(self.last)))
         self.apply_markers(frame)
-        frame.axes[0].bands = [replace(b, ylo=None, yhi=None) for b in frame.axes[0].bands] # y is age here, not level
         return frame
 
 @plot("Surface Spectrogram")
@@ -186,7 +184,4 @@ class SurfaceSpectrogram(FreqPlot):
             ylabel="rows ago", projection="3d", aspect=(2.0, 1.4, 0.7), surface=Surface(data, self.cmap),
         )], title=self.TITLE, readout=self.rbw_readout(len(self.last)))
         self.apply_markers(frame)
-        ax = frame.axes[0]
-        ax.bands = [replace(b, ylo=None, yhi=None) for b in ax.bands] # y is age here, not level
-        ax.markers = [] # points in 3d are not drawn: the table has them
         return frame

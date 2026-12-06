@@ -45,6 +45,9 @@ def plot(name: str):
         cls.NAME = name
         if by_key(cls.SETTINGS, SETTING_EVERY.key) is None:
             cls.SETTINGS = tuple(cls.SETTINGS) + (SETTING_EVERY,)
+        for s in cls.SETTINGS: # a setting reads as an attribute, which a method or attribute of the class would hide
+            if hasattr(cls, s.key):
+                raise TypeError(f"{cls.__name__}: the setting {s.key!r} has the name of an attribute or method of the plot")
         return PLOTS.register(name)(cls)
     return deco
 

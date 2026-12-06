@@ -12,6 +12,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from ...model.model import Model
 from ...plots import PLOTS, colormap
+from ...plots.drag import TOOLS
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args
 from ...view.WEB.base import View as GUI
@@ -58,7 +59,7 @@ class Controller(_Controller):
             client_id = await self.ws.connect(websocket)
             try:
                 await self.ws.send(client_id, self.state_message(full=True))
-                while client_id in self.ws.connections: # a failed send drops the client
+                while client_id in self.ws.clients: # a failed send drops the client
                     msg = json.loads(await websocket.receive_text())
                     if msg.get("type") == "ack":
                         self.ws.ack(client_id)
@@ -89,7 +90,7 @@ class Controller(_Controller):
         self.ws.publish(self.state_message(full=False, radio=radio))
 
     # parts of the state that never change while running: a browser gets them once, when it connects
-    STATIC_STATE = ("plot_types", "plot_info", "categories", "colormaps", "plot_fields")
+    STATIC_STATE = ("plot_types", "plot_info", "categories", "colormaps", "plot_fields", "drag_tools")
     _static: dict | None = None # colormaps and plot_fields, built on first use
 
     def get_state(self, radio: bool = True) -> dict:
@@ -98,6 +99,7 @@ class Controller(_Controller):
         if self._static is None:
             self._static = {
                 "colormaps": {name: colormap.STOPS[name] for name in colormap.names()},
+                "drag_tools": list(TOOLS),
                 "plot_fields": {name: [s.to_dict() for s in PLOTS.get(name).SETTINGS] for name in self.plot_types},
             }
         state.update(self._static)
@@ -170,53 +172,49 @@ class Controller(_Controller):
         return None
 
     QUIET_PLOT_OPS = ("set", "marker_set", "marker_act", "resize") # every slider drag, every marker move: logged at debug
+
+    def _tab_add(self, m: dict):
+        i = self.add_tab(m.get("name"))
+        if m.get("move"): # and moves plot "move" into it
+            self.move_plot(m["move"], None, "tab", i)
+
+    def _marker_set(self, m: dict):
+        if "params" in m:
+            self.set_marker_params(m["id"], m["marker"], m["params"])
+        else:
+            self.set_marker(m["id"], m["marker"], m["key"], m.get("value"))
+
+    def plot_ops(self) -> dict:
+        """What a client's {"type": "plot", "op": ...} message does: op -> function(message)"""
+        return {
+            "add": lambda m: self.add_plot(m["name"], m.get("tab")),
+            "del": lambda m: self.del_plot(m["id"]),
+            "type": lambda m: self.set_plot_type(m["id"], m["name"]),
+            "move": lambda m: self.move_plot(m["id"], m.get("target"), m["where"], m.get("tab")),
+            "resize": lambda m: self.resize_split(m["tab"], m["path"], m["sizes"]),
+            "tab_add": self._tab_add,
+            "tab_rename": lambda m: self.rename_tab(m["tab"], m["name"]),
+            "tab_del": lambda m: self.del_tab(m["tab"]),
+            "tab_move": lambda m: self.move_tab(m["tab"], m["to"]),
+            "tab_show": lambda m: self.show_tab(m["tab"]),
+            "link": lambda m: self.link_plot(m["id"], m["target"]),
+            "unlink": lambda m: self.unlink_plot(m["id"]),
+            "layout_load": lambda m: self.load_layout(m["text"]),
+            "set": lambda m: self.set_plot(m["id"], m["key"], m.get("value")),
+            "marker_add": lambda m: self.add_marker(m["id"], m["kind"], **(m.get("params") or {})),
+            "marker_del": lambda m: self.del_marker(m["id"], m["marker"]),
+            "act": lambda m: self.plot_action(m["id"], m["action"]),
+            "marker_act": lambda m: self.marker_action(m["id"], m["marker"], m["action"]),
+            "marker_set": self._marker_set,
+        }
+
     def plot_command(self, op: str, msg: dict):
         if op in self.QUIET_PLOT_OPS:
             self.log.debug("plot %s %s", op, msg)
         else:
             self.log.info("plot %s %s", op, {k: v for k, v in msg.items() if k not in ("type", "op", "text")})
+        handler = self.plot_ops().get(op)
+        if handler is None:
+            raise ValueError(f"unknown plot op {op!r}")
         with self.lock:
-            if op == "add":
-                self.add_plot(msg["name"], msg.get("tab"))
-            elif op == "del":
-                self.del_plot(msg["id"])
-            elif op == "type":
-                self.set_plot_type(msg["id"], msg["name"])
-            elif op == "move":
-                self.move_plot(msg["id"], msg.get("target"), msg["where"], msg.get("tab"))
-            elif op == "resize":
-                self.resize_split(msg["tab"], msg["path"], msg["sizes"])
-            elif op == "tab_add": # and moves plot "move" into it
-                i = self.add_tab(msg.get("name"))
-                if msg.get("move"):
-                    self.move_plot(msg["move"], None, "tab", i)
-            elif op == "tab_rename":
-                self.rename_tab(msg["tab"], msg["name"])
-            elif op == "tab_del":
-                self.del_tab(msg["tab"])
-            elif op == "tab_move":
-                self.move_tab(msg["tab"], msg["to"])
-            elif op == "tab_show":
-                self.show_tab(msg["tab"])
-            elif op == "link":
-                self.link_plot(msg["id"], msg["target"])
-            elif op == "unlink":
-                self.unlink_plot(msg["id"])
-            elif op == "layout_load":
-                self.load_layout(msg["text"])
-            elif op == "set":
-                self.set_plot(msg["id"], msg["key"], msg.get("value"))
-            elif op == "marker_add":
-                self.add_marker(msg["id"], msg["kind"], **(msg.get("params") or {}))
-            elif op == "marker_del":
-                self.del_marker(msg["id"], msg["marker"])
-            elif op == "act":
-                self.plot_action(msg["id"], msg["action"])
-            elif op == "marker_act":
-                self.marker_action(msg["id"], msg["marker"], msg["action"])
-            elif op == "marker_set" and "params" in msg:
-                self.set_marker_params(msg["id"], msg["marker"], msg["params"])
-            elif op == "marker_set":
-                self.set_marker(msg["id"], msg["marker"], msg["key"], msg.get("value"))
-            else:
-                raise ValueError(f"unknown plot op {op!r}")
+            handler(msg)
