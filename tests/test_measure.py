@@ -437,3 +437,45 @@ def test_stability_reads_the_drift_and_the_allan_deviation_of_a_carrier():
         stability.analyze(x[:100], fs, 5e3, 100e6)
     with pytest.raises(ValueError):
         stability.analyze(x, fs, 0, 100e6)
+
+
+def _tone_blocks(kind, fs=240_000, n=120_000, block=24_000, fc=30_000.0, fm=1_000.0, dev=5_000.0, depth=0.5, sb=None):
+    t = np.arange(n) / fs
+    if kind == "AM":
+        x = (1 + depth * np.sin(2 * np.pi * fm * t)) * np.exp(2j * np.pi * fc * t)
+    elif kind == "FM":
+        x = np.exp(1j * (2 * np.pi * fc * t - (dev / fm) * np.cos(2 * np.pi * fm * t)))
+    else: # one sideband: a tone `fm` above (USB) or below (LSB) the carrier frequency
+        x = np.exp(2j * np.pi * (fc + (fm if kind == "USB" else -fm)) * t)
+    return [x[i:i + block].astype(np.complex64) for i in range(0, n, block)]
+
+def _pitch(audio, rate):
+    spec = np.abs(np.fft.rfft(audio * np.hanning(len(audio))))
+    k = int(np.argmax(spec[5:])) + 5
+    return k * rate / len(audio), float(np.sqrt(np.mean(audio ** 2)))
+
+def test_demodulator_recovers_the_tone_in_every_mode_across_block_joins():
+    from pyspecan.measure import audio
+    for kind, mode, bw in (("AM", "AM", 10e3), ("FM", "NFM", 12.5e3), ("USB", "USB", 2.8e3), ("LSB", "LSB", 2.8e3)):
+        d = audio.Demodulator(mode, 240_000, offset=30_000, bw=bw)
+        out = np.concatenate([d.process(b) for b in _tone_blocks(kind)])
+        assert len(out) == pytest.approx(120_000 / 240_000 * 48_000, rel=0.02) # the audio rate, whatever the block size
+        body = out[4800:] # past the filters' and gain's settling
+        hz, rms = _pitch(body, 48_000)
+        assert hz == pytest.approx(1000.0, abs=30), mode
+        assert 0.1 < rms <= 1.0, mode
+        # no clicks at the joins: nothing in the stream jumps by far more than the tone's own slope allows
+        assert np.max(np.abs(np.diff(body))) < 0.45, mode
+
+def test_demodulator_fm_is_scaled_by_its_deviation_and_wrong_input_is_an_error():
+    from pyspecan.measure import audio
+    d = audio.Demodulator("NFM", 240_000, offset=30_000, bw=12.5e3)
+    out = np.concatenate([d.process(b) for b in _tone_blocks("FM", dev=2_500.0)])[4800:]
+    assert np.max(np.abs(out)) == pytest.approx(0.5, abs=0.06) # half the deviation: half scale
+    with pytest.raises(ValueError):
+        audio.Demodulator("QAM", 240_000)
+    with pytest.raises(ValueError):
+        audio.Demodulator("AM", 240_000, offset=120_000, bw=10e3)
+    with pytest.raises(ValueError):
+        audio.Demodulator("AM", 240_000, bw=0.5e6)
+    assert len(audio.Demodulator("AM", 240_000).process(np.zeros(0, np.complex64))) == 0

@@ -238,6 +238,17 @@ margin under the line (-6 dB, say). These are reference values: check the editio
 here is not a calibrated receiver's. A scan table with a final dwell on each peak is not built: the `spurs` marker
 lists the peaks over a limit.
 
+## Listening
+
+`listen am|fm|nfm|usb|lsb [freq] [bandwidth] [file.wav]` demodulates the signal at `freq` (the center when `-`) through a filter
+of `bandwidth` (the mode's usual: 10 kHz AM, 180 kHz FM, 12.5 kHz NFM, 2.8 kHz sideband) and plays it on the default sound
+device, or writes it to a WAV file with a file name. The speakers need the optional `sounddevice` package
+(`pip install "pyspecan[audio]"`, which needs PortAudio); a WAV file needs nothing. `listen off` stops. It follows the tuning,
+carries filters and phases across blocks so they join without clicks, and is for monitoring: a slow gain control sets the
+level (FM is scaled by its deviation instead). A frequency that leaves the span stops it and says so. Blocks arrive at the
+pace the display reads them, so a source slower than real time (a file read in small steps, a busy machine) is heard in
+pieces; the speaker queue drops audio rather than let the delay grow. From Python: `Controller.listen`.
+
 ## Record on trigger
 
 `trigrec <directory> [before] [after]` in the console (SCPI `TRIGger:RECord "dir"[,before,after]`, Python

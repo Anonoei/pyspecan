@@ -30,6 +30,8 @@ class PlaybackMixin:
         self.deliver(self.render(), self.get_status())
         if self.trigrec is not None:
             self._feed_trigrec()
+        if self.listener is not None:
+            self._feed_listener()
         if self.console is not None:
             self.console.frame()
         return True
@@ -50,6 +52,18 @@ class PlaybackMixin:
             except Exception:
                 pass
             self.report_error("trigger recording stopped", e)
+
+    def _feed_listener(self):
+        """Give the listener this block. A failure (the frequency left the span, the sound device went) stops it, says so"""
+        try:
+            self.listener.feed(self.source.samples, self.source.fs, self.source.cf)
+        except Exception as e:
+            listener, self.listener = self.listener, None
+            try:
+                listener.close()
+            except Exception:
+                pass
+            self.report_error("listening stopped", e)
 
     def tick(self) -> bool:
         """One playback step paced to `show`, returns False when playback stopped (end of data, error)"""

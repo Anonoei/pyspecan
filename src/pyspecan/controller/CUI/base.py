@@ -74,6 +74,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("unlink",), "unlink <id>", "take a plot out of its link", self.cmd_unlink),
             (("cal",), "cal <key> <value>", "set a global (every plot) setting: cal_db, ext_gain", self.cmd_cal),
             (("save",), "save <file>", "save the tabs, plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
+            (("listen",), "listen am|fm|nfm|usb|lsb|off [freq|-] [bw|-] [file.wav]", "demodulate a signal to the speakers (pip install pyspecan[audio]) or a WAV file", self.cmd_listen),
             (("trigrec",), "trigrec <dir>|off [before] [after]", "record a SigMF file around each trigger event: the time before (like 50m) and after it", self.cmd_trigrec),
             (("calibrate",), "calibrate <id> <dBm>", "read the strongest peak of plot <id> as a known power (a calibrated source): sets Cal", self.cmd_calibrate),
             (("run",), "run <file>", "run the commands in a file, one a line (# comments), and stop at the first that fails", self.cmd_run),

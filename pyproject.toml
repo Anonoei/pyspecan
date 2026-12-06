@@ -30,6 +30,7 @@ dependencies = ["numpy>=2.0", "pysdrlib>=0.8.0"]
 
 [project.optional-dependencies]
 tk = ["matplotlib"]
+audio = ["sounddevice"] # listening to a demodulated signal through the speakers (pyspecan.controller.audio)
 web = ["fastapi", "uvicorn", "jinja2", "websockets"]
 dsp = ["rpps>=0.10.0"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
 test = ["pytest", "httpx", "pysdrlib[remote]", "playwright"]

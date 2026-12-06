@@ -66,6 +66,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
         self.lock = threading.RLock() # guards model + plots
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
+        self.listener = None # the audio Listener while listening (see listen)
         self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
         self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
@@ -280,6 +281,25 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         if not text:
             raise ValueError(f"{pid} has no {what} to export")
         return text
+
+    def listen(self, mode: str | None, freq: float | None = None, bw: float | None = None, target: str | None = None) -> str:
+        """Listen to the signal at `freq` (the center when None) demodulated as `mode` (AM, FM, NFM, USB, LSB) through a filter
+        `bw` wide (the mode's usual when None): to the speakers, or to the WAV file `target`. `mode` None (or "off") stops.
+        Returns what it did"""
+        from ..measure import audio
+        from .audio import Listener, SpeakerOutput, WavOutput
+        with self.lock:
+            if self.listener is not None:
+                self.listener.close()
+                self.listener = None
+            if mode is None or str(mode).lower() == "off":
+                return "listening off"
+            if str(mode).upper() not in audio.MODES:
+                raise ValueError(f"unknown mode {mode!r}, one of {', '.join(audio.MODES)}")
+            out = WavOutput(target, audio.AUDIO_RATE) if target else SpeakerOutput(audio.AUDIO_RATE)
+            self.listener = Listener(mode, freq, bw, out)
+            where = f"{freq:g} Hz" if freq is not None else "the center"
+            return f"listening to {where} as {str(mode).upper()} on {out.path}"
 
     def trigger_record(self, directory: str | None, pre: float = 0.0, post: float = 1.0) -> str:
         """Record on trigger: a SigMF file in `directory` for each trigger event, with `pre` seconds before it and `post` after

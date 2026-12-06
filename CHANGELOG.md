@@ -40,6 +40,7 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **Listening**: `listen am|fm|nfm|usb|lsb [freq] [bw] [file.wav]` demodulates a signal to the speakers (`pyspecan[audio]`) or a WAV file.
 - Marker functions: **to center** and **to ref** on point, peak and counter markers tune the analyzer to the marker and put the plot's
   reference level at it.
 - Console scripts: `run <file>` (stops at the first failing line) and `wait <seconds>`.

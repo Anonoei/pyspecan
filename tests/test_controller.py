@@ -1,4 +1,5 @@
 """Controller core, model block sizing and the console renderer, against a real file sink"""
+import importlib.util
 import json
 
 import numpy as np
@@ -726,3 +727,26 @@ def test_marker_to_center_and_to_reference_level(capture):
     delta = c.add_marker(pid, "delta")
     with pytest.raises(ValueError, match="no action"):
         c.marker_action(pid, delta, "to center") # a delta marker has no position of its own to go to
+
+
+def test_listen_writes_the_demodulated_signal_to_a_wav_file(capture, tmp_path):
+    import wave
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    out = tmp_path / "listen.wav"
+    assert "listening to 1000 Hz as USB" in c.listen("usb", 1000.0, 2800.0, str(out)) # the capture's 1 kHz tone: the carrier, in USB
+    for _ in range(4):
+        c.command("next")
+    assert c.listener is not None
+    assert c.listen("off") == "listening off" and c.listener is None
+    with wave.open(str(out)) as w:
+        assert w.getframerate() == 48_000 and w.getnchannels() == 1 and w.getnframes() > 4 * 500 / FS * 48_000 * 0.8
+    with pytest.raises(ValueError, match="unknown mode"):
+        c.listen("qam")
+    if importlib.util.find_spec("sounddevice") is None:
+        with pytest.raises(ValueError, match="sounddevice"):
+            c.listen("am") # no speakers module in this environment
+    # a frequency outside the span stops listening and says so
+    c.listen("am", 1e6, None, str(tmp_path / "x.wav"))
+    c.step()
+    assert c.listener is None and c.message.startswith("ERROR")

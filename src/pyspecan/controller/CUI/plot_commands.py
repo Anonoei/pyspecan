@@ -221,6 +221,16 @@ class PlotCommands:
             raise ValueError("wait between 0 and 3600 seconds")
         time.sleep(seconds)
 
+    def cmd_listen(self, args):
+        from pysdrlib import units
+        self._need(args, 1, "listen am|fm|nfm|usb|lsb|off [freq] [bandwidth] [file.wav]")
+        if args[0].lower() == "off":
+            print(f"  {self.listen(None)}")
+            return
+        freq = units.parse_hz(args[1]) if len(args) > 1 and args[1] != "-" else None
+        bw = units.parse_hz(args[2]) if len(args) > 2 and args[2] != "-" else None
+        print(f"  {self.listen(args[0], freq, bw, args[3] if len(args) > 3 else None)}")
+
     def cmd_trigrec(self, args):
         from ..plots.settings import parse_time
         self._need(args, 1, "trigrec <directory>|off [before] [after]")
