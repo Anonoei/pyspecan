@@ -21,7 +21,7 @@ from ..frame import (
 from ..freq import SETTING_CMAP, fmt_hz
 from ..settings import Setting
 from .analyzer import analyzer
-from .common import SETTING_DECAY, DSPPlot, ResponseMixin
+from .common import SETTING_DECAY, DSPPlot, Job, ResponseMixin
 
 
 @plot("Network Analyzer")
@@ -157,6 +157,28 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
         )], title=self.TITLE, readout=readout)
 
 
+GRID_ROWS, GRID_COLS = 96, 192 # the coherence image
+
+def cyclic_run(x: np.ndarray, Fs: float, nch: int) -> dict:
+    """What one block of baseband gives (on a Job's thread): the correlation's peak per cycle frequency, the coherence
+    on a grid, and what rpps reads from them (`features`, or why it can not)"""
+    from rpps.analysis.spectrum.cyclic import alpha_profile, features
+    from rpps.analysis.spectrum.scf import coherence
+    a, prof = alpha_profile(x, Fs, nch)
+    prof = prof / max(float(prof.max()), 1e-30)
+    ff, aa, cc = coherence(x, Fs, nch)
+    grid = np.zeros((GRID_ROWS, GRID_COLS))
+    i = np.clip(((ff / Fs + 0.5) * GRID_ROWS).astype(int), 0, GRID_ROWS - 1)
+    j = np.clip(((aa / Fs + 1) / 2 * GRID_COLS).astype(int), 0, GRID_COLS - 1)
+    np.maximum.at(grid, (i, j), cc)
+    grid[:, np.abs((np.arange(GRID_COLS) + 0.5) / GRID_COLS * 2 - 1) * Fs <= Fs / nch] = 0 # alpha = 0 is the power spectrum
+    try:
+        feat, why = features(x, Fs), ""
+    except ValueError as e: # samples that are not all finite (a file holding NaN or inf)
+        feat, why = None, str(e)
+    return {"a": a, "prof": prof, "grid": grid, "feat": feat, "why": why}
+
+
 @plot("Cyclic Spectrum")
 class CyclicSpectrum(DSPPlot):
     """Cyclostationary features of the selected signal, no lock needed: the spectral correlation's peak at each cycle
@@ -174,7 +196,7 @@ class CyclicSpectrum(DSPPlot):
             'Tell modulation families apart by their carrier lines (x^2, x^4, x^8)',
             'Detect a signal under noise or another signal',
         ),
-        cost=30,
+        cost=18,
     )
     FEATURES = frozenset({LINE, IMAGE})
     SETTINGS = DSPPlot.SETTINGS + (
@@ -187,14 +209,16 @@ class CyclicSpectrum(DSPPlot):
 
     def reset(self):
         super().reset()
+        self.job = Job.renew(self.__dict__.get("job"), "cyclic spectrum")
+        self._runs = 0
         self.changed_lock()
 
     def changed_lock(self):
         self.prof = self.coh = None
+        self.last = None # the newest run: its cyclic axis and what rpps read
+        self.job.clear()
 
     def render(self):
-        from rpps.analysis.spectrum.cyclic import alpha_profile, features
-        from rpps.analysis.spectrum.scf import coherence
         if not len(self.source.samples):
             return None
         an = analyzer(self.source)
@@ -209,29 +233,24 @@ class CyclicSpectrum(DSPPlot):
         if key != self.sel_key:
             self.sel_key = key
             self.changed_lock()
-        nch = self.channels # type: ignore
-        a, prof = alpha_profile(x, Fs, nch)
-        prof = prof / max(float(prof.max()), 1e-30)
-        ff, aa, cc = coherence(x, Fs, nch)
-        rows, cols = 96, 192
-        grid = np.zeros((rows, cols))
-        i = np.clip(((ff / Fs + 0.5) * rows).astype(int), 0, rows - 1)
-        j = np.clip(((aa / Fs + 1) / 2 * cols).astype(int), 0, cols - 1)
-        np.maximum.at(grid, (i, j), cc)
-        grid[:, np.abs((np.arange(cols) + 0.5) / cols * 2 - 1) * Fs <= Fs / nch] = 0 # alpha = 0 is the power spectrum
-        if self.prof is None or len(self.prof) != len(prof):
-            self.prof, self.coh = prof, grid
-        else:
-            self.prof = self.prof * self.decay + prof * (1 - self.decay) # type: ignore
-            self.coh = np.maximum(self.coh * self.decay, grid) # type: ignore
-        readout = [*self.sel_readout(sel)]
+        self.job.submit(cyclic_run, x, Fs, self.channels, copy=True) # type: ignore
+        out, _, _, runs = self.job.snapshot()
+        if runs != self._runs and out is not None: # a run finished: it joins what the earlier ones left
+            self._runs = runs
+            self.last = out
+            if self.prof is None or len(self.prof) != len(out["prof"]):
+                self.prof, self.coh = out["prof"], out["grid"]
+            else:
+                self.prof = self.prof * self.decay + out["prof"] * (1 - self.decay) # type: ignore
+                self.coh = np.maximum(self.coh * self.decay, out["grid"]) # type: ignore
+        readout = [*self.sel_readout(sel), *self.job.readout()]
+        if self.last is None:
+            return Frame([Axis(xfmt="freq", ylabel="|SCF|")], title=self.TITLE, readout=readout)
+        a, feat = self.last["a"], self.last["feat"]
         marks = []
-        try:
-            feat = features(x, Fs)
-        except ValueError as e: # samples that are not all finite (a file holding NaN or inf)
-            feat = None
-            readout.append(("Features", str(e)))
-        if feat is not None:
+        if feat is None:
+            readout.append(("Features", self.last["why"]))
+        else:
             if feat.baud is not None:
                 readout.append(("Baud", f"{fmt_hz(feat.baud).replace('Hz', 'Bd')} ({feat.baud_from}, {feat.baud_line.db:.1f} dB)"))
                 for m in (-1, 1):

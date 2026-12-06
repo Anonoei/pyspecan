@@ -310,7 +310,7 @@ def test_error_vector_and_summary():
 @need_rpps
 def test_cyclic_spectrum_finds_the_rate_blind():
     model, src, (cs,) = setup("Cyclic Spectrum")
-    (f,) = run(model, src, [cs], capture(tone=False, baud=40e3))
+    (f,) = settled(model, src, [cs], capture(tone=False, baud=40e3))
     assert dict(f.readout)["Baud"].startswith("40 kBd")
     assert np.allclose([m.x for m in f.axes[0].markers], [-40e3, 40e3], atol=5) and f.axes[1].image is not None
 

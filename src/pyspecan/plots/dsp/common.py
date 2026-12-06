@@ -184,10 +184,13 @@ class Job:
     def busy(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, fn, *args) -> bool:
-        """Run fn(*args) on a new thread unless one is running, True when it started"""
+    def submit(self, fn, *args, copy: bool = False) -> bool:
+        """Run fn(*args) on a new thread unless one is running, True when it started. `copy`: the arrays among the
+        args are copied for the run, only when it starts (a busy job does not make a copy of a block it will not take)"""
         if self.busy:
             return False
+        if copy:
+            args = tuple(np.array(a) if isinstance(a, np.ndarray) else a for a in args)
         gen = self._gen
         def run():
             t0 = time.monotonic()

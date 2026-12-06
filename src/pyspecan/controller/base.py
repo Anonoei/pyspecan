@@ -42,6 +42,9 @@ class Controller:
     """Parent controller class"""
     FEATURES: set[str] = {LINE, SCATTER, IMAGE}
 
+    _plot_info: tuple | None = None # (plot types, their plot_info), built when asked for
+    _radio: dict | None = None      # the radio's state as get_state last asked the sink
+
     def __init__(self, model: Model, view, **kwargs):
         self.log = logger.new(type(self).__module__.removeprefix("pyspecan.").removesuffix(".base")) # controller.WEB
         self.model = model
@@ -269,7 +272,10 @@ class Controller:
 
     def plot_info(self) -> dict:
         """{plot type: its category and what it does} for the plot types this view draws, see plots.base.About"""
-        return {name: PLOTS.get(name).about() for name in self.plot_types}
+        types = self.plot_types
+        if self._plot_info is None or self._plot_info[0] != types:
+            self._plot_info = (types, {name: PLOTS.get(name).about() for name in types})
+        return self._plot_info[1]
 
     def plot_groups(self) -> list[tuple[str, list[str]]]:
         """[(category, plot types)] in CATEGORIES order, only the ones that have any"""
@@ -277,7 +283,9 @@ class Controller:
         return [(c, [n for n in self.plot_types if info[n]["category"] == c]) for c in CATEGORIES
                 if any(info[n]["category"] == c for n in self.plot_types)]
 
-    def get_state(self) -> dict:
+    def get_state(self, radio: bool = True) -> dict:
+        """Everything a view shows. `radio` False: the radio's state as it was last asked for (it takes calls to the
+        device, and a plot edit does not change it)"""
         with self.lock:
             sink = self.sink
             state = {
@@ -297,9 +305,10 @@ class Controller:
                 "categories": list(CATEGORIES),
                 **self.plots.describe(),
             }
-            radio = sink.status()
-            if radio is not None:
-                state["radio"] = radio
+            if sink.RADIO:
+                if radio or self._radio is None:
+                    self._radio = sink.status()
+                state["radio"] = self._radio
             if sink.SEEKABLE:
                 state.update({
                     "path": str(sink.get_path() or ""),
@@ -427,7 +436,7 @@ class Controller:
         return float(round(rate, 3 - int(math.floor(math.log10(rate)))))
 
     def _need_radio(self):
-        if self.sink.status() is None:
+        if not self.sink.RADIO:
             raise ValueError("the sink is a file, there is no radio")
 
     def radios(self) -> list[dict]:

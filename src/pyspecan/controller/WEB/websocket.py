@@ -30,7 +30,7 @@ class WebSocketManager:
         self.peers: dict[int, tuple[str, float]] = {} # the client's address, when it connected (monotonic)
         self.loop: asyncio.AbstractEventLoop | None = None
         self._ids = itertools.count()
-        self._seq = itertools.count(1)
+        self.published = 0                   # frames published so far, also ones nobody got
         self._order: asyncio.Lock | None = None # one broadcast at a time: frames reach each client in order
 
     async def connect(self, websocket: WebSocket) -> int:
@@ -77,6 +77,19 @@ class WebSocketManager:
     def watching(self) -> bool:
         """Some client shows frames"""
         return any(self.visible.values())
+
+    def _takes_frames(self, client_id: int) -> bool:
+        """The client shows frames and has not too many in flight (or stopped acknowledging: it is sent to again)"""
+        return self.visible.get(client_id, True) and (
+            self.in_flight.get(client_id, 0) < MAX_IN_FLIGHT or time.monotonic() - self.last_ack.get(client_id, 0) >= STALL)
+
+    def ready(self) -> bool:
+        """Some client would take a frame now: when none does, nothing is worth encoding"""
+        return any(self._takes_frames(c) for c in self.connections)
+
+    def lean_useful(self) -> bool:
+        """Some client that would take a frame got the one before it: only that one can use the lean variant"""
+        return any(self._takes_frames(c) and self.last_seq.get(c) == self.published for c in self.connections)
 
     async def send(self, client_id: int, message: dict | bytes) -> bool:
         """Send to one client, False when it is gone (closed mid-send, or dropped by a broadcast already)"""
@@ -129,7 +142,9 @@ class WebSocketManager:
     def publish(self, message: dict | str | bytes, frame=False, lean: bytes | None = None):
         """Thread-safe broadcast, for use outside the event loop. The message is encoded here, once.
         `frame` messages are flow controlled, `lean` is the variant for clients that got the previous frame"""
-        seq = next(self._seq) if frame else 0 # counts every published frame, also ones nobody gets
+        if frame:
+            self.published += 1 # counts every published frame, also ones nobody gets
+        seq = self.published if frame else 0
         if self.loop is None or not self.connections:
             return
         data = json.dumps(message, separators=(",", ":")) if isinstance(message, dict) else message

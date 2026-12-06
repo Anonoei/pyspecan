@@ -59,11 +59,11 @@ class SPG(_Spectrogram):
             'Measure burst lengths and repetition',
             'See frequency drift, sweeps and hops',
         ),
-        cost=0.39,
+        cost=0.15,
     )
 
     def raw_rows(self):
-        return self.psd_rows("swept", smooth=False)[-1:]
+        return self.psd_rows("swept", smooth=False, last=True)
 
 @plot("RT Spectrogram")
 class RTSPG(_Spectrogram):

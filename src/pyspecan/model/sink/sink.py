@@ -17,6 +17,7 @@ def args_sink(parser):
 
 class Sink:
     SEEKABLE = False # can jump around in the stream (files)
+    RADIO = False    # a radio: status() says what it shows, a device can be chosen, claimed and tuned
     __slots__ = (
         "log", "model",
         "_samples", "_cf", "_Fs", "asked", "contiguous", "block_index", "block_time"

@@ -14,37 +14,75 @@ asking for the same (mode, nfft, window) get the same frames, computed once per 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from ..measure import units, windows
 from ..measure.windows import WindowLUT
 
 
 class Stream:
-    """Cuts blocks into frames and transforms them, carrying leftover samples between blocks"""
+    """Cuts blocks into frames and transforms them, carrying leftover samples between blocks.
+    The transform is lazy: a plot that only needs the newest frame (a spectrogram row) pays for one, not for every frame
+    of the block, and what is computed is shared by every plot asking this tick. The arrays handed out are read-only"""
     def __init__(self, nfft: int, hop: int, window: str):
         self.nfft = nfft
         self.hop = hop
         self.win = np.asarray(WindowLUT[window](nfft), dtype=np.float32) # float32 keeps the fft complex64
+        self._center = nfft % 2 == 1
+        if not self._center: # fft(x * (-1)**n) is fftshift(fft(x)) for an even size: the centering costs no extra pass
+            self.win = self.win * np.where(np.arange(nfft) % 2, -1.0, 1.0).astype(np.float32)
         self.carry = np.empty(0, dtype=np.complex64)
         self.seen = -2        # tick of the last block consumed
-        self.result = np.empty((0, nfft), dtype=np.complex64)
+        self._frames: np.ndarray | None = None # (k, nfft) frames of the block (a view), before the transform
+        self._result: np.ndarray | None = None  # all k spectra, once somebody asked for them
+        self._last: np.ndarray | None = None    # the newest one, once somebody asked for it
+        self._psd: dict = {}                    # (key, last) -> a dB conversion of them, for this block
 
-    def frames(self, samples: np.ndarray, seq: int) -> np.ndarray:
-        """(k, nfft) centered spectra of the frames completed by block `seq`, k may be 0"""
+    def _fft(self, view: np.ndarray) -> np.ndarray:
+        out = np.fft.fft(view * self.win, axis=1)
+        if self._center:
+            out = np.fft.fftshift(out, axes=1)
+        out.setflags(write=False)
+        return out
+
+    def advance(self, samples: np.ndarray, seq: int):
+        """Take block `seq` in (once): what it completes is transformed when asked for"""
         if seq == self.seen:
-            return self.result
+            return
         if seq != self.seen + 1: # missed a block, the carried samples are no longer adjacent
             self.carry = self.carry[:0]
         self.seen = seq
+        self._result = self._last = None
+        self._psd = {}
         buf = np.concatenate((self.carry, samples)) if self.carry.size else np.asarray(samples)
         n = len(buf)
         if n < self.nfft:
             self.carry = buf.copy()
-            self.result = np.empty((0, self.nfft), dtype=np.complex64)
-            return self.result
+            self._frames = None
+            return
         k = (n - self.nfft) // self.hop + 1
-        view = sliding_window_view(buf, self.nfft)[::self.hop][:k]
-        self.result = np.fft.fftshift(np.fft.fft(view * self.win, axis=1), axes=1)
+        self._frames = sliding_window_view(buf, self.nfft)[::self.hop][:k]
         self.carry = buf[k*self.hop:].copy()
-        return self.result
+
+    def frames(self, last: bool = False) -> np.ndarray:
+        """(k, nfft) centered spectra of the frames the block completed, k may be 0. `last`: only the newest
+        (min(k, 1) rows), which costs one transform instead of k"""
+        if self._frames is None:
+            return np.empty((0, self.nfft), dtype=np.complex64)
+        if self._result is not None:
+            return self._result[-1:] if last else self._result
+        if last:
+            if self._last is None:
+                self._last = self._fft(self._frames[-1:])
+            return self._last
+        self._result = self._fft(self._frames)
+        return self._result
+
+    def psd(self, key: tuple, make, last: bool = False) -> np.ndarray:
+        """`make(spectra)` (a dB conversion), computed once for the plots asking with the same `key` this block"""
+        got = self._psd.get((key, last))
+        if got is None:
+            got = self._psd[(key, last)] = make(self.frames(last))
+            got.setflags(write=False)
+        return got
 
 class Source:
     """What plots read from: the model's current block and shared spectra streams"""
@@ -111,12 +149,24 @@ class Source:
             return max(1, int(nfft * (1 - self.overlap)))
         raise ValueError(f"unknown mode {mode!r}")
 
-    def spectra(self, mode="swept", window="blackman", nfft: int | None = None) -> np.ndarray:
-        """(k, nfft) complex spectra, centered on cf, of the frames completed by this tick's block"""
+    def _stream(self, mode: str, window: str, nfft: int | None) -> Stream:
         nfft = nfft or self.nfft
-        hop = self.hop(mode, nfft)
-        key = (nfft, hop, window)
+        key = (nfft, self.hop(mode, nfft), window)
         stream = self._streams.get(key)
         if stream is None:
-            stream = self._streams[key] = Stream(nfft, hop, window)
-        return stream.frames(self.samples, self.seq)
+            stream = self._streams[key] = Stream(*key)
+        stream.advance(self.samples, self.seq)
+        return stream
+
+    def spectra(self, mode="swept", window="blackman", nfft: int | None = None, last: bool = False) -> np.ndarray:
+        """(k, nfft) complex spectra, centered on cf, of the frames completed by this tick's block (read-only).
+        `last`: just the newest frame, for a plot that shows one row"""
+        return self._stream(mode, window, nfft).frames(last)
+
+    def psd(self, mode: str, window: str, unit: str, cal_db: float, ext_gain: float, nfft: int | None = None,
+            last: bool = False) -> np.ndarray:
+        """The spectra in dB of `unit`, computed once for the plots asking for the same this tick (read-only)"""
+        fs = self.fs
+        def make(spectra):
+            return units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain)
+        return self._stream(mode, window, nfft).psd((fs, unit, cal_db, ext_gain), make, last)

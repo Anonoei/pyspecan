@@ -23,6 +23,7 @@ WebSocketManager). Identical blobs in one message (traces sharing their x) are s
 Messages go deflated, compressed once here instead of once per client by the websocket's permessage-deflate (which
 the server turns off): `[u32 0xffffffff][zlib stream of the message above]`. A header is never that long.
 """
+import collections
 import json
 import math
 import struct
@@ -74,10 +75,14 @@ class _Blobs:
         self.size = 0
         self.seen: dict[bytes, int] = {}
 
+    SHARE_MAX = 1 << 16 # only small blobs (the x of traces) are compared: an image is not worth hashing for a twin
+
     def store(self, b: bytes) -> int:
-        off = self.seen.get(b)
+        off = self.seen.get(b) if len(b) <= self.SHARE_MAX else None
         if off is None:
-            off = self.seen[b] = self.size
+            off = self.size
+            if len(b) <= self.SHARE_MAX:
+                self.seen[b] = off
             self.parts.append(b)
             pad = _pad8(len(b)) - len(b)
             if pad:
@@ -169,12 +174,13 @@ class Encoder:
             return plain, (shuffle(d), q.size, "d2")
         return plain, plain
 
-    def encode(self, frames: dict[str, Frame], status: dict) -> tuple[bytes, bytes | None]:
+    def encode(self, frames: dict[str, Frame], status: dict, lean: bool = True) -> tuple[bytes, bytes | None]:
         """(full, lean): full carries every array, lean leaves out or sends the difference of the ones a client
-        that got the previous frame has. lean is None when it would be the same as full"""
+        that got the previous frame has. lean is None when it would be the same as full, or not `lean`: no client
+        could use it (it costs a second deflate)"""
         plots = {pid: _frame(frame) for pid, frame in frames.items()}
         keys = [f"{pid}/{ai}/{t['name']}" for pid, fd in plots.items() for ai, ax in enumerate(fd["axes"]) for t in ax["traces"]]
-        dup = {k for k in keys if keys.count(k) > 1} # two traces under one key (same name on one axis): never lean
+        dup = {k for k, n in collections.Counter(keys).items() if n > 1} # two traces under one key (same name on one axis): never lean
         cur: dict = {}
         lean_differs = False
         for pid, fd in plots.items():
@@ -183,9 +189,9 @@ class Encoder:
                     key = t["k"] = f"{pid}/{ai}/{t['name']}"
                     for field in ("x", "y", "z"):
                         if field in t:
-                            plain, lean = self._specs(key, field, t[field], cur, key not in dup)
-                            t[field] = (plain, lean)
-                            lean_differs |= lean is not plain
+                            plain, lean_spec = self._specs(key, field, t[field], cur, key not in dup)
+                            t[field] = (plain, lean_spec)
+                            lean_differs |= lean_spec is not plain
         self.prev = cur
 
         def build(lean: bool) -> bytes:
@@ -211,7 +217,7 @@ class Encoder:
             return pack({"type": "frame", "data": {"plots": out, "status": status}}, blobs)
 
         full = deflate(build(False))
-        return full, (deflate(build(True)) if lean_differs else None)
+        return full, (deflate(build(True)) if lean and lean_differs else None)
 
 class Decoder:
     """What the browser does with the messages, for tests: keeps the trace arrays to resolve $k and d2 against"""

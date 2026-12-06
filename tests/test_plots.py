@@ -40,32 +40,52 @@ def feed(source, model, block):
     source.tick()
 
 # --- streams --- #
+def take(stream, samples, seq, last=False):
+    """The spectra of the frames block `seq` completes"""
+    stream.advance(samples, seq)
+    return stream.frames(last)
+
 @pytest.mark.parametrize("hop", [64, 25])
 def test_stream_frames_do_not_depend_on_block_boundaries(hop):
     sig = tone(1000)
     nfft = 64
-    whole = Stream(nfft, hop, "blackman").frames(sig, 0)
+    whole = take(Stream(nfft, hop, "blackman"), sig, 0)
     assert len(whole) == (1000 - nfft)//hop + 1
 
     stream = Stream(nfft, hop, "blackman")
     parts, i, seq = [], 0, 0
     for size in (7, 130, 63, 200, 1, 99, 500):
-        parts.append(stream.frames(sig[i:i+size], seq))
+        parts.append(take(stream, sig[i:i+size], seq))
         i, seq = i + size, seq + 1
-    parts.append(stream.frames(sig[i:], seq))
+    parts.append(take(stream, sig[i:], seq))
     got = np.concatenate([p for p in parts if len(p)])
     np.testing.assert_allclose(got, whole, atol=1e-4)
 
 def test_stream_gap_drops_carry():
     stream = Stream(8, 8, "rect")
-    stream.frames(np.ones(12, np.complex64), 0)       # 4 samples carried
-    out = stream.frames(np.ones(8, np.complex64), 5)  # missed blocks
+    take(stream, np.ones(12, np.complex64), 0)       # 4 samples carried
+    out = take(stream, np.ones(8, np.complex64), 5)  # missed blocks
     assert len(out) == 1 and not stream.carry.size
 
 def test_stream_caches_per_tick():
     stream = Stream(8, 8, "rect")
-    a = stream.frames(np.ones(16, np.complex64), 0)
-    assert stream.frames(np.ones(16, np.complex64), 0) is a
+    a = take(stream, np.ones(16, np.complex64), 0)
+    assert take(stream, np.ones(16, np.complex64), 0) is a
+
+def test_stream_centers_like_fftshift_and_the_last_frame_alone_is_the_same():
+    from pyspecan.measure.windows import WindowLUT
+    sig = tone(1000)
+    for nfft in (64, 63): # an even size folds the centering into the window, an odd one shifts the result
+        stream = Stream(nfft, nfft, "blackman")
+        stream.advance(sig, 0)
+        last = stream.frames(last=True)
+        every = stream.frames()
+        k = len(every) - 1
+        frame = sig[k * nfft:(k + 1) * nfft] * WindowLUT["blackman"](nfft)
+        np.testing.assert_allclose(every[-1], np.fft.fftshift(np.fft.fft(frame)), atol=1e-3)
+        assert last.shape == (1, nfft)
+        np.testing.assert_allclose(last[0], every[-1], atol=1e-4)
+        assert not every.flags.writeable # shared by every plot: nobody may change it
 
 def test_source_shares_streams_between_plots():
     model = FakeModel()

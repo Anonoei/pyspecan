@@ -103,6 +103,7 @@ class Analyzer:
         self._bb_block = np.zeros(0, np.complex64) # all of this block's baseband
         self._bb_Fs = 0.0
         self._locks: dict = {}  # this block's Lock per lock key
+        self._selections: dict = {} # this block's Selection per (freq, bw) asked for: every plot gets the same one
         self._nolocks: dict = {} # this block's why-not per lock key: a search that failed is not repeated by each plot
         self._found: dict = {}  # lock key -> the rpps.sync.Lock followed from block to block
         self._checked: dict = {} # lock key -> time.monotonic() of the last modulation recheck
@@ -114,6 +115,7 @@ class Analyzer:
             self._survey = None
             self._locks = {}
             self._nolocks = {}
+            self._selections = {}
         return tick
 
     # --- signals --- #
@@ -147,7 +149,14 @@ class Analyzer:
 
     def selection(self, freq_text: str = "", bw_text: str = "") -> Selection | None:
         """The signal to analyse: the one at `freq_text` (the found one nearest it, or `bw_text` wide when given),
-        else the strongest found. None when there is nothing"""
+        else the strongest found. None when there is nothing. Worked out once a block, however many plots ask"""
+        self._new_tick()
+        key = (str(freq_text), str(bw_text))
+        if key not in self._selections:
+            self._selections[key] = self._select(freq_text, bw_text)
+        return self._selections[key]
+
+    def _select(self, freq_text: str, bw_text: str) -> Selection | None:
         fs, cf = self.source.fs, self.source.cf
         f = hz(freq_text, cf) if str(freq_text).strip() else None
         bw = hz(bw_text, 0.0) if str(bw_text).strip() else 0.0

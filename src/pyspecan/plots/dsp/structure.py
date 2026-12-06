@@ -80,7 +80,7 @@ class Hopping(DSPPlot):
         if len(x) < 4 * n:
             return Frame([Axis(xmin=cf - fs / 2, xmax=cf + fs / 2, xfmt="freq", ylabel="Time (ms)")], title=self.TITLE,
                          readout=[("Hopping", f"the block ({len(x)} samples) is shorter than 4 FFTs: a smaller FFT size")])
-        self.job.submit(track_hops, np.array(x), fs, n, self.snr_db) # type: ignore
+        self.job.submit(track_hops, x, fs, n, self.snr_db, copy=True) # type: ignore
         lo, hi = cf - fs / 2, cf + fs / 2
         res = self.job.result
         readout = []
@@ -169,7 +169,7 @@ class Bursts(DSPPlot):
         mod = None if self.dsp_mod == "auto" else self.dsp_mod # type: ignore
         baud = hz(self.dsp_baud, 0.0) if str(self.dsp_baud).strip() else None # type: ignore
         if len(x) >= 1024:
-            self.job.submit(demodulate_bursts, np.array(x), Fs, mod, baud)
+            self.job.submit(demodulate_bursts, x, Fs, mod, baud, copy=True)
         readout = self.sel_readout(sel)
         res = self.job.result
         if res is None: # the block's power meanwhile (or when rpps finds no bursts: what it looked at)
@@ -342,7 +342,7 @@ class FrameRaster(DSPPlot):
             self.follow(lk, analyzer(src).block(sel)[0])
             self._since += len(src.samples) / src.fs
         if len(self.syms) >= 256 and self._since >= self.interval: # type: ignore
-            if self.job.submit(find_frames, self.syms.copy(), lk.mod, np.asarray(lk.points)):
+            if self.job.submit(find_frames, self.syms, lk.mod, np.asarray(lk.points), copy=True):
                 self._since = 0.0
         readout = [*self.sel_readout(sel), ("Mod", lk.mod), ("Baud", fmt_hz(lk.baud).replace("Hz", "Bd"))]
         res, _, _, runs = self.job.snapshot() # one moment: a run finishing between two reads would be counted unseen

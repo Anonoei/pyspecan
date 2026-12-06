@@ -92,7 +92,7 @@ class WaveformID(DSPPlot):
             except NoLock as e:
                 why = str(e)
         if len(x) >= 256:
-            self.job.submit(identify, np.array(x), Fs, None if lock is None else np.array(lock.syms))
+            self.job.submit(identify, x, Fs, None if lock is None else np.asarray(lock.syms), copy=True)
         axes = [self.spectrum_axis(x, Fs, sel.freq)]
         readout = self.sel_readout(sel)
         rows = []

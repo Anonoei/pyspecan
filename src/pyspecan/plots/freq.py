@@ -109,10 +109,11 @@ class FreqPlot(Plot):
         """`psd` ((n,) or (k, n)) smoothed by the vbw"""
         return vbw_rows(psd, self.vbw) if self.vbw > 0 and len(psd) else psd
 
-    def psd_rows(self, mode: str = "swept", smooth: bool = True) -> np.ndarray:
-        """(k, nfft) psd of the frames in this tick's block (swept: back to back, rt: overlapped), smoothed by the vbw"""
-        spectra = self.source.spectra(mode, self.window)
-        psd = to_psd(spectra, self.source.fs, self.window, self.unit, self.cal_db, self.ext_gain)
+    def psd_rows(self, mode: str = "swept", smooth: bool = True, last: bool = False) -> np.ndarray:
+        """(k, nfft) psd of the frames in this tick's block (swept: back to back, rt: overlapped), smoothed by the vbw.
+        `last`: only the newest frame, which costs one transform instead of k. Not smoothed, the rows are shared with
+        the other plots this tick and read-only"""
+        psd = self.source.psd(mode, self.window, self.unit, self.cal_db, self.ext_gain, last=last)
         return self.smooth(psd) if smooth else psd
 
     # --- measurement helpers --- #
@@ -135,10 +136,11 @@ class FreqPlot(Plot):
         return self.bin_freqs(n)[0] + x * (self.source.fs / n), out
 
     def density_lin(self, y_db: np.ndarray) -> np.ndarray:
-        """Trace in the plot's unit -> linear power per Hz, so integrating over frequency gives power"""
+        """Trace in the plot's unit -> linear power per Hz, so integrating over frequency gives power. One trace, or
+        rows of them (the last axis is the bins)"""
         lin = units.db_to_lin(y_db)
         if not units.is_density(self.unit):
-            lin = lin / self.rbw(len(y_db))
+            lin = lin / self.rbw(y_db.shape[-1])
         return lin
 
     def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:

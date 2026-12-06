@@ -163,7 +163,7 @@ def test_state_leaves_out_what_never_changes_after_the_first():
     class Fake:
         STATIC_STATE = Controller.STATIC_STATE
         state_message = Controller.state_message
-        def get_state(self):
+        def get_state(self, radio=True):
             return {"playing": True, "plot_types": ["PSD"], "plot_info": {"PSD": {}}, "categories": ["Spectrum"],
                     "colormaps": {"magma": []}, "plot_fields": {"PSD": [{"key": "vbw"}]},
                     "plots": {"p1": {"name": "PSD", "fields": [{"key": "vbw"}], "settings": {"vbw": 3}}}}
@@ -188,3 +188,36 @@ def test_a_client_is_logged_with_its_address(caplog):
     asyncio.run(run())
     assert "client 0 connected from 10.1.2.3:5555 (1 connected)" in caplog.text
     assert "client 0 (10.1.2.3:5555) disconnected after 0 s (0 connected)" in caplog.text
+
+def test_no_lean_variant_when_nobody_can_use_it():
+    enc, dec = Encoder(), Decoder()
+    y = np.linspace(-90, -40, 1001)
+    dec.decode(enc.encode(frames(y), {})[0])
+    y2 = y.copy()
+    y2[500] += 3
+    full, lean = enc.encode(frames(y2), {}, lean=False) # one deflate, not two
+    assert lean is None
+    y3 = y2.copy()
+    y3[10] -= 3
+    full3, lean3 = enc.encode(frames(y3), {}) # the next is still the difference to the one before
+    assert lean3 is not None and len(lean3) < len(full3)
+
+def test_a_manager_takes_frames_only_while_some_client_can_draw_them():
+    class Parent:
+        log = logging.getLogger("test")
+    ws = WebSocketManager(Parent())
+    a, b = Client(), Client()
+    async def run():
+        assert not ws.ready()
+        ia, ib = await ws.connect(a), await ws.connect(b)
+        assert ws.ready() and not ws.lean_useful() # nobody got a frame yet
+        ws.published = 4
+        ws.last_seq[ia] = 4
+        assert ws.lean_useful()
+        ws.in_flight[ia] = 2
+        ws.set_visible(ib, False)
+        ws.in_flight[ia] = 2
+        assert not ws.ready() and not ws.lean_useful() # a busy one and a hidden one: nothing to encode for
+        ws.last_ack[ia] -= 10 # and one that stopped acknowledging is sent to again
+        assert ws.ready()
+    asyncio.run(run())

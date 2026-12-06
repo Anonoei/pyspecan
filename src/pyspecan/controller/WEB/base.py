@@ -4,6 +4,7 @@ The browser is a thin view: it receives `state` and `frame` messages over a
 websocket and sends back `cmd` / `set` / `plot` messages. Everything else
 (plots, playback, settings) lives in the shared controller core.
 """
+import asyncio
 import json
 import pathlib
 
@@ -64,7 +65,7 @@ class Controller(_Controller):
                     if msg.get("type") == "visible": # the page went to / came back from the background
                         self.ws.set_visible(client_id, bool(msg.get("value")))
                         continue
-                    error = self.handle_message(msg)
+                    error = await asyncio.to_thread(self.handle_message, msg) # it waits for the lock a block holds
                     if error:
                         await self.ws.send(client_id, {"type": "error", "data": error})
             except WebSocketDisconnect:
@@ -78,19 +79,21 @@ class Controller(_Controller):
 
     def deliver(self, frames: dict[str, Frame], status: dict):
         """Runs serialized (under the controller lock), so the encoder's previous frame is the one published last"""
-        full, lean = self.encoder.encode(frames, status)
+        if not self.ws.ready(): # every client is busy or hidden: this frame would be dropped, do not encode it
+            return
+        full, lean = self.encoder.encode(frames, status, lean=self.ws.lean_useful())
         self.ws.publish(full, frame=True, lean=lean)
 
-    def state_changed(self):
-        self.ws.publish(self.state_message(full=False))
+    def state_changed(self, radio: bool = True):
+        self.ws.publish(self.state_message(full=False, radio=radio))
 
     # parts of the state that never change while running: a browser gets them once, when it connects
     STATIC_STATE = ("plot_types", "plot_info", "categories", "colormaps", "plot_fields")
     _static: dict | None = None # colormaps and plot_fields, built on first use
 
-    def get_state(self) -> dict:
+    def get_state(self, radio: bool = True) -> dict:
         """The whole state (also /api/state): with the colormaps, and the setting fields of every plot type"""
-        state = super().get_state()
+        state = super().get_state(radio)
         if self._static is None:
             self._static = {
                 "colormaps": {name: colormap.STOPS[name] for name in colormap.names()},
@@ -99,10 +102,10 @@ class Controller(_Controller):
         state.update(self._static)
         return state
 
-    def state_message(self, full: bool) -> bytes:
+    def state_message(self, full: bool, radio: bool = True) -> bytes:
         """The state as a message, deflated once for every client. Not `full`: without STATIC_STATE, and a plot's
         "fields" left for the browser to take from plot_fields (a plot's fields are its type's)"""
-        state = self.get_state()
+        state = self.get_state(radio)
         if not full:
             for key in self.STATIC_STATE:
                 state.pop(key, None)
@@ -162,7 +165,7 @@ class Controller(_Controller):
             self.log.warning("client message %s failed: %s: %s", msg, type(e).__name__, e)
             self.state_changed() # resync the client's inputs
             return f"{type(e).__name__}: {e}"
-        self.state_changed()
+        self.state_changed(radio=kind != "plot") # editing a plot, a marker, the layout: the radio is as it was
         return None
 
     QUIET_PLOT_OPS = ("set", "marker_set", "marker_act", "resize") # every slider drag, every marker move: logged at debug
