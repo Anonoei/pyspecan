@@ -114,6 +114,16 @@ in layout order. **It has no login, like the page:** the default is `127.0.0.1`,
 can connect retune the radio and write the state files it is given paths for. Keep it on the machine or a private network
 and tunnel to it (`ssh -L 5025:127.0.0.1:5025 pi`).
 
+### HiSLIP
+
+`--hislip` (127.0.0.1:4880, or `--hislip 0.0.0.0` / `--hislip host:port`) serves the same commands over HiSLIP, the
+protocol VISA uses for `TCPIP::host::hislip0::INSTR`, so lab software finds the analyzer as an instrument without the raw
+socket's `::5025::SOCKET`. It is protocol version 1.0 in synchronized mode: one command answered before the next, the status
+byte (bit 2 is the error queue), locks that are granted and keep nobody out, device clear and trigger (`*TRG`); no overlap, no
+TLS, no service requests. **It has no login, like the page and `--scpi`:** keep it on the machine or a private network. It
+was written from the specification and tested against a client written from it, not against a vendor's VISA library:
+report what does not connect.
+
 ## Other ways to use it
 
 - **A radio on one machine, the analyzer on another.** Run [`pysdrlib server`](https://anonoei.github.io/pysdrlib/guide/server/)

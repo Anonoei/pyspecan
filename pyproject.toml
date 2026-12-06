@@ -33,7 +33,7 @@ tk = ["matplotlib"]
 audio = ["sounddevice"] # listening to a demodulated signal through the speakers (pyspecan.controller.audio)
 web = ["fastapi", "uvicorn", "jinja2", "websockets"]
 dsp = ["rpps>=0.10.0"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
-test = ["pytest", "httpx", "pysdrlib[remote]", "playwright"]
+test = ["pytest", "httpx", "pysdrlib[remote]", "playwright", "pyvisa-py"]
 docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0"]
 dev = ["pyspecan[tk,web,dsp,test,docs]", "twine", "build", "bumpver"]
 
