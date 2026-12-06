@@ -924,6 +924,47 @@ def test_global_cal_reaches_every_plot():
     with pytest.raises(ValueError):
         plots.set_global("vbw", 1)
 
+class _Calibrated:
+    def __init__(self, cal):
+        self.cal = cal
+    def level_calibration(self):
+        return self.cal
+
+def _tone_level(plots, src, pid):
+    n = src.model.nfft
+    src.model.samples = np.exp(2j * np.pi * 100 * np.arange(n * 4) / n).astype(np.complex64)
+    src.tick()
+    return float(plots.get(pid).psd_rows(smooth=False, last=True).max())
+
+def test_radio_level_calibration_beats_cal_db_unless_manual():
+    model, src, plots, (a,) = _linked("PSD", cal_db=-10)
+    plots.set(a, "unit", "dBm")
+    model.sink = _Calibrated({"offset": -30.0, "accuracy": 0.5, "max_input_dbm": None})
+    assert _tone_level(plots, src, a) == pytest.approx(-30, abs=0.1) # its offset, not cal_db
+    plots.set_global("cal_source", "manual")
+    assert _tone_level(plots, src, a) == pytest.approx(-10, abs=0.1)
+    plots.set_global("cal_source", "auto")
+    model.sink = _Calibrated(None) # nothing known: the manual value again
+    assert _tone_level(plots, src, a) == pytest.approx(-10, abs=0.1)
+    model.sink = _Calibrated({"offset": -20.0, "accuracy": None, "max_input_dbm": None})
+    assert _tone_level(plots, src, a) == pytest.approx(-20, abs=0.1) # follows a change a tick later
+
+def test_sink_level_calibration_reads_pysdrlib_context():
+    from types import SimpleNamespace as NS
+
+    from pyspecan.model.sink.sink import Sink
+    class Dev:
+        caps = NS(station={"max_input_dbm": -10})
+        def get_rx_context(self):
+            return NS(antenna_level_offset=-42.0, level_accuracy=0.3)
+    class S(Sink):
+        __slots__ = ("dev",)
+    sink = S.__new__(S)
+    sink.dev = Dev()
+    assert sink.level_calibration() == {"offset": -42.0, "accuracy": 0.3, "max_input_dbm": -10}
+    sink.dev = None
+    assert sink.level_calibration() is None
+
 def test_cal_db_still_a_cli_flag():
     import argparse
 
@@ -1611,3 +1652,63 @@ def test_shared_text_the_views_use():
     assert fmt_log10(-3.0) == "1e-3" and fmt_log10(2.0) == "1e2"
     assert export_filename("Frequency vs Time", "csv", "csv") == "pyspecan-frequency-vs-time.csv"
     assert export_filename("PSD", "table", "csv") == "pyspecan-psd-table.csv"
+
+def test_cal_readout_says_where_levels_come_from_and_warns_over_the_input_limit():
+    model, src, plots, (a,) = _linked("PSD", cal_db=-10)
+    p = plots.get(a)
+    assert p.cal_readout() == [] # dB/Hz is not calibrated
+    plots.set(a, "unit", "dBuV")
+    model.sink = _Calibrated({"offset": -30.0, "accuracy": 0.5, "max_input_dbm": -40.0})
+    _tone_level(plots, src, a)
+    p.last = p.psd_rows(smooth=False, last=True)[0] # what render keeps
+    got = dict(p.cal_readout())
+    assert got["Cal"] == "radio, ±0.5 dB" and "Overload" in got # -30 dBm in, limit -40
+    plots.set_global("cal_source", "manual")
+    assert dict(p.cal_readout()) == {"Cal": "manual"}
+
+def test_multi_segment_limit_has_a_line_a_margin_and_a_step():
+    mask = "50:10, 150:10, 150:-35, 250:-35" # the 100 / 120 Hz tones sit under +10, the 200 Hz tone (-30) over -35
+    bad = _tones_psd(limit={"points": mask})
+    verdict = _rows(bad, "M1")[0][1]
+    assert verdict.startswith("FAIL by") and abs(float(verdict.split()[2]) - 5.0) < 0.3
+    line = next(t for t in bad.axes[0].traces if t.name == "M1 limit")
+    assert list(line.x) == [50, 150, 150, 250] and list(line.y) == [10, 10, -35, -35] # drawn as a polyline by every view
+    assert not any(m.kind == "hline" for m in bad.axes[0].markers) # no flat line to drag
+    ok = _tones_psd(limit={"points": "50:10, 150:10, 150:-25, 250:-25"})
+    assert _rows(ok, "M1")[0][1].startswith("PASS, 5") # the tone at -30 against -25
+    low = _tones_psd(limit={"points": "50:-60, 250:-60", "side": "lower"})
+    assert _rows(low, "M1")[0][1].startswith("FAIL by") # a lower limit: the noise floor between the tones is under -60
+    outside = _tones_psd(limit={"points": "400:0, 450:0", "freq": "-300", "span": "100"}) # nothing of the line in the tested part
+    assert _rows(outside, "M1")[0][1] == "outside span"
+
+def test_limit_points_must_be_valid_and_old_limits_still_load():
+    from pyspecan.plots.markers import MARKER_KINDS
+    from pyspecan.plots.markers.set import MarkerSet
+    ms = MarkerSet()
+    for bad in ("1M", "1M:x", "2M:-10, 1M:-10", "1M:-10"):
+        with pytest.raises(ValueError):
+            ms.add("limit", points=bad)
+    mid = ms.add("limit", points="1M:-40, 2M:-50")
+    assert ms.items[mid]["params"]["points"] == "1M:-40, 2M:-50"
+    assert MARKER_KINDS.get("limit").PARAMS[-1].key == "points" # and a layout from before has none: the default is blank
+    mid = ms.add("limit", level=-20.0)
+    assert ms.items[mid]["params"]["points"] == ""
+
+def test_limit_log_keeps_each_change_of_verdict_and_exports():
+    from pyspecan.plots.export import limits_csv
+    fs, n = 1000.0, 4096
+    t = np.arange(n) / fs
+    model = FakeModel(fs=fs, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, window="flattop")
+    mid = p.markers.add("limit", level=-20.0)
+    for amp in (0.01, 0.01, 1.0, 1.0, 0.01): # -40 dBFS, then a full scale tone, then quiet again
+        feed(src, model, (amp * np.exp(2j*np.pi*100*t)).astype(np.complex64))
+        p.update()
+    assert [e[2] for e in p.markers.log] == ["PASS", "FAIL", "PASS"] and all(e[1] == mid for e in p.markers.log)
+    assert p.markers.log[1][3] < 0 and abs(p.markers.log[1][4] - 100) < 2 # the margin, and where it failed
+    rows = limits_csv(p.markers.log).splitlines()
+    assert rows[0] == "time,marker,verdict,margin_db,freq_hz" and len(rows) == 4 and rows[2].split(",")[2] == "FAIL"
+    assert limits_csv([]) == ""
+    p.markers.remove(mid)
+    assert mid not in p.markers._verdicts

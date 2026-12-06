@@ -147,6 +147,9 @@ ANALYSIS_SETTINGS = (
 GLOBAL_SETTINGS = (
     Setting("cal_db", "Cal (dBm @ 0 dBFS)", "number", default=0.0, step=1, reset=True, flags=("--cal_db",), scope="global", group="Calibration",
             help="dBm reading of a full scale tone, for the dBm units"),
+    Setting("cal_source", "Cal source", "select", default="auto", options=("auto", "manual"), reset=True, flags=("--cal_source",),
+            scope="global", group="Calibration",
+            help="auto: the radio's own level calibration (pysdrlib) when it has one, else Cal; manual: always Cal"),
     Setting("ext_gain", "Ext gain (dB)", "number", default=0.0, step=1, reset=True, flags=("--ext_gain",), scope="global", group="Calibration",
             help="gain ahead of the receiver, removed from dBm readings"),
 ) + (ANALYSIS_SETTINGS if HAVE_RPPS else ())

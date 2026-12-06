@@ -27,6 +27,32 @@ def hz(value: str, default: float) -> float:
 def hz_list(value: str) -> list[float]:
     return [units.parse_hz(p) for p in str(value).split(",") if p.strip()]
 
+def limit_points(value) -> list[tuple[float, float]]:
+    """A limit line as 'freq:level' pairs, '1M:-40, 2M:-50, 3M:-50': [(Hz, level)] in rising frequency (the same
+    frequency twice makes a step)"""
+    out = []
+    for part in str(value).split(","):
+        if not part.strip():
+            continue
+        f, sep, level = part.partition(":")
+        if not sep:
+            raise ValueError(f"a limit point is freq:level, like 1M:-40, not {part.strip()!r}")
+        try:
+            out.append((units.parse_hz(f.strip()), float(level)))
+        except ValueError:
+            raise ValueError(f"a limit point is freq:level, like 1M:-40, not {part.strip()!r}") from None
+    if any(b[0] < a[0] for a, b in zip(out, out[1:])):
+        raise ValueError("limit points go in rising frequency")
+    if len(out) == 1:
+        raise ValueError("a limit line needs at least two points")
+    return out
+
+def limit_text(value) -> str:
+    """coerce for the text setting holding a limit line, blank stays blank"""
+    s = str(value).strip()
+    limit_points(s)
+    return s
+
 parse_baud = units.Quantity("a symbol rate such as 50k", unit="Bd", minimum=0)
 
 def baud_text(value) -> str:

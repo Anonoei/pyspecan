@@ -67,7 +67,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("tab",), "tab [<n>|new|rename|del ...]", "list the tabs, show tab n (only its plots run), new [name], rename <n> <name>, del <n>", self.cmd_tab),
             (("marker", "mk"), "marker <id> add|set|del|act|kinds ...", "markers and measurements: add <kind> [key=value ...], set <marker> <key> <value>, del <marker>, act <marker> next|prev|left|right (peak)", self.cmd_marker),
             (("set",), "set <id> <key> <value>", "change a plot setting, e.g. set p1 vbw 5", self.cmd_set),
-            (("export",), "export <id> csv|table|json|txt <file>", "save a plot's latest frame: its traces or table as CSV, all of it as JSON, its drawing as text", self.cmd_export),
+            (("export",), "export <id> csv|table|limits|json|txt <file>", "save a plot's latest frame: its traces or table as CSV, all of it as JSON, its drawing as text", self.cmd_export),
             (("act",), "act <id> <action>", "a plot's action, like a PSD's: act p1 store ref (see plots for each one's actions)", self.cmd_act),
             (("link",), "link <id> <target>", "link two plots: they share ref level, scale, vbw, window, unit and markers", self.cmd_link),
             (("unlink",), "unlink <id>", "take a plot out of its link", self.cmd_unlink),

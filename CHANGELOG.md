@@ -5,6 +5,16 @@ PyPI.
 
 ## Unreleased
 
+### Added
+
+- Levels in dBmV and dBuV (across 50 ohm), next to dBm.
+- The level calibration of a radio (pysdrlib's level table or calibration, less its chain's gain) scales the calibrated
+  units on its own: the new global **Cal source** (`auto`, `manual`, `--cal_source`) says whether it or the manual Cal
+  wins. The readout shows where levels come from and their accuracy, and warns over the station's `max_input_dbm`.
+- A limit marker can follow a line through `freq:level` points (`1M:-40, 2M:-50`, a step by repeating a frequency); the
+  line is drawn, the margin is the least distance to it, and every change of verdict is logged. `export <id> limits
+  <file>` (and `?what=limits` on the web API) saves the log as CSV.
+
 ### Fixed
 
 - A plot that fails on one block no longer leaves its error in the status until you act: it clears when the next block

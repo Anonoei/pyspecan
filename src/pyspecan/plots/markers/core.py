@@ -7,7 +7,7 @@ import numpy as np
 from ...measure import units
 from ...measure.units import DENSITY_UNIT
 from ...utils.registry import Registry
-from ..frame import YELLOW, Band, Marker
+from ..frame import YELLOW, Band, Marker, Trace
 from ..parse import freq_text
 from ..settings import Setting
 
@@ -86,6 +86,8 @@ class Result:
     bands: list[Band] = field(default_factory=list)
     at: tuple[float, float] | None = None # (freq, level), what a delta can refer to
     values: list[tuple[str, float, str]] = field(default_factory=list) # (name, number, unit): what a trend plots
+    traces: list[Trace] = field(default_factory=list)  # lines to draw (a limit line)
+    verdict: tuple[str, float, float] | None = None    # ("PASS" / "FAIL", margin dB, freq of the worst point): a limit's log
 
 class MarkerKind:
     NAME = ""

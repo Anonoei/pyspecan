@@ -173,7 +173,7 @@ class PlotCommands:
             raise ValueError("usage: marker <id> add|set|del|act|kinds ...")
 
     def cmd_export(self, args):
-        self._need(args, 3, "export <id> csv|table|json|txt <file>")
+        self._need(args, 3, "export <id> csv|table|limits|json|txt <file>")
         pid, what, path = args[0], args[1].lower(), pathlib.Path(" ".join(args[2:])).expanduser()
         if what == "txt": # the drawing, as this console shows it (without colors)
             if pid not in self.frames:

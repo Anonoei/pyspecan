@@ -517,3 +517,17 @@ def test_spectrogram_image_survives_nan_and_zero_bins():
     db = np.full((4, 8), -60.0); db[1, 2] = np.nan; db[2, 3] = -np.inf
     im = db_image(db)
     assert im.dtype == np.uint8 and im.shape == (4, 8) and im.max() >= 254 and im[1, 2] > 250 and im[1, 2] == im[0, 0]
+
+def test_export_limits_is_the_log_of_the_limit_verdicts(capture):
+    class Both(Recorder):
+        pass
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.command("next")
+    with pytest.raises(ValueError, match="tested no limit"):
+        c.export(pid, "limits")
+    c.plots.get(pid).markers.add("limit", level=-300.0) # nothing is under it: the first block fails
+    c.command("next")
+    lines = c.export(pid, "limits").splitlines()
+    assert lines[0] == "time,marker,verdict,margin_db,freq_hz" and lines[1].split(",")[1:3] == ["M1", "FAIL"]

@@ -93,8 +93,24 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | OBW | occupied bandwidth, and the -x dB bandwidth |
 | harmonics | dBc of each harmonic, and THD |
 | TOI | third order intercept from two tones |
-| limit | a line to drag, pass / fail with the margin |
+| limit | a line to drag, or a line through `freq:level` points (`1M:-40, 2M:-50`; the same frequency twice is a step), pass / fail with the margin, and a log of every change of verdict (`export <id> limits <file>`) |
 | signals | with RPPS: every signal found, see [DSP plots](dsp.md) |
+
+## Levels, units and calibration
+
+Besides dB/Hz and dBFS, levels read in dBm, dBm/Hz, dBmV and dBuV (a voltage across 50 ohm: dBuV = dBm + 107). The
+calibrated units need to know what a level in the samples is at the antenna. A radio that has a level calibration in
+pysdrlib (a level table, `set_level_calibration`, or its server's frontends file) gives it, less the gain of the chain
+in front of it, and the **Cal source** setting `auto` uses it: the readout says `Cal: radio, ±0.5 dB`, and a signal over
+the unit's `max_input_dbm` shows an `Overload` line. Anything else (a file, a TCP stream, a radio nobody calibrated)
+uses the manual **Cal** (dBm at 0 dBFS) and **Ext gain**; set Cal source to `manual` to use them over the radio's own.
+
+A limit through points is a mask: it is drawn, tested between its first and last point, and its margin is the least
+distance to it. The example reads a carrier and a spur in dBuV against a stepped mask, and prints the log.
+
+```python
+--8<-- "examples/limits.py"
+```
 
 ## Export
 

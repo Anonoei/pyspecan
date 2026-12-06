@@ -4,8 +4,8 @@ import numpy as np
 
 from ...measure import peaks, units
 from ...measure.units import POWER_UNIT
-from ..frame import BLUE, GREEN, RED, YELLOW, Band, Marker
-from ..parse import fmt_hz, freq_text, hz, optional_float
+from ..frame import BLUE, GREEN, RED, YELLOW, Band, Marker, Trace
+from ..parse import fmt_hz, freq_text, hz, limit_points, limit_text, optional_float
 from ..settings import Setting
 from .core import SETTING_FREQ, MarkerKind, Result, marker_kind
 
@@ -133,13 +133,17 @@ class TOI(MarkerKind):
 @marker_kind("limit")
 class Limit(MarkerKind):
     """A limit line, pass / fail: the trace must stay under (upper) or over (lower) the level, over the whole span or
-    a part of it. The line can be dragged up and down"""
+    a part of it. The line can be dragged up and down. With `points` (freq:level pairs, like 1M:-40, 2M:-50) it is a
+    line through them instead (the same frequency twice makes a step), tested between its first and last point. The
+    margin is the least distance to the line, and the log (`MarkerSet.log`) keeps every change of verdict"""
     COLOR = RED
     PARAMS = (
         Setting("level", "Level", "number", default=-50.0, step=1, help="the limit, in the plot's unit"),
         Setting("side", "Kind", "select", default="upper", options=("upper", "lower"), help="upper: the trace must stay under it"),
         SETTING_FREQ.with_(hint="whole span", help="center of the part tested, blank for the whole span"),
         Setting("span", "Span", "text", default="", coerce=freq_text, hint="whole span", help="width of the part tested"),
+        Setting("points", "Points", "text", default="", coerce=limit_text, hint="flat at Level",
+                help="a line through freq:level pairs, like 1M:-40, 2M:-50 (replaces Level)"),
     )
 
     def evaluate(self, ctx, mid, p):
@@ -149,17 +153,24 @@ class Limit(MarkerKind):
             c, half = hz(p["freq"], ctx.cf), hz(p["span"], hi - lo) / 2
             lo, hi = max(lo, c - half), min(hi, c + half)
             bands.append(Band(lo, hi, self.COLOR, 0.06, owner=mid, edit=("freq", "span")))
+        pts = limit_points(p.get("points", ""))
         sel = (ctx.freqs >= lo) & (ctx.freqs <= hi)
-        line = [Marker(0.0, p["level"], f"{mid} {p['side']}", self.COLOR, kind="hline", owner=mid, edit="level")]
+        if pts:
+            fx, fy = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
+            sel &= (ctx.freqs >= fx[0]) & (ctx.freqs <= fx[-1])
+            line, traces = [], [Trace(fy, fx, self.COLOR, name=f"{mid} limit")]
+        else:
+            line, traces = [Marker(0.0, p["level"], f"{mid} {p['side']}", self.COLOR, kind="hline", owner=mid, edit="level")], []
         if not sel.any():
-            return Result([["-", "outside span"]], line, bands)
-        tr = ctx.trace[sel]
-        k = int(np.argmax(tr) if p["side"] == "upper" else np.argmin(tr))
-        worst, f = float(tr[k]), float(ctx.freqs[sel][k])
-        margin = (p["level"] - worst) if p["side"] == "upper" else (worst - p["level"])
+            return Result([["-", "outside span"]], line, bands, traces=traces)
+        tr, freqs = ctx.trace[sel], ctx.freqs[sel]
+        limit = np.interp(freqs, fx, fy) if pts else p["level"]
+        gap = (limit - tr) if p["side"] == "upper" else (tr - limit) # above zero: inside the limit
+        k = int(np.argmin(gap))
+        margin, f, worst = float(gap[k]), float(freqs[k]), float(tr[k])
         ok = margin >= 0
         if not ok and bands:
             bands[0] = Band(lo, hi, self.COLOR, 0.18, owner=mid, edit=("freq", "span"))
         verdict = f"PASS, {margin:.2f} dB margin" if ok else f"FAIL by {-margin:.2f} dB"
-        return Result([[fmt_hz(f), verdict]], line + [Marker(f, worst, "worst", self.COLOR)], bands, values=[("margin", float(margin), "dB")])
-
+        return Result([[fmt_hz(f), verdict]], line + [Marker(f, worst, "worst", self.COLOR)], bands,
+                      values=[("margin", margin, "dB")], traces=traces, verdict=("PASS" if ok else "FAIL", margin, f))

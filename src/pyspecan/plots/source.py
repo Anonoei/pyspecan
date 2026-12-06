@@ -95,6 +95,8 @@ class Source:
         self.seq = 0
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
+        self._level = None # the source's level calibration, and the tick it was read at
+        self._level_seq = -1
         self.analyzer = None # the DSP plots' shared analyzer (plots.dsp.analyzer.analyzer makes it on first use)
 
     # --- per tick --- #
@@ -126,6 +128,21 @@ class Source:
         """The block's first sample's time [s: wall clock, or into a file], None when not known"""
         sink = getattr(self.model, "sink", None)
         return getattr(sink, "block_time", None)
+
+    def level_calibration(self) -> dict | None:
+        """The source's own level calibration (`Sink.level_calibration`), read once a tick"""
+        if self._level_seq != self.seq:
+            sink = getattr(self.model, "sink", None)
+            self._level, self._level_seq = (sink.level_calibration() if sink is not None else None), self.seq
+        return self._level
+
+    def calibration(self, cal_db: float, ext_gain: float, cal_source: str = "auto") -> tuple[float, float]:
+        """(cal_db, ext_gain) to scale levels with: the source's own offset to dBm at the antenna when it has one and
+        `cal_source` is "auto", else the given manual values. ext_gain stays the user's, for hardware pysdrlib doesn't know"""
+        cal = self.level_calibration() if cal_source == "auto" else None
+        if cal is not None and cal["offset"] is not None:
+            return cal["offset"], ext_gain
+        return cal_db, ext_gain
 
     def can_sweep(self) -> bool:
         """The source is a radio that can be retuned across a span"""

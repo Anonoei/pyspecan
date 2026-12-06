@@ -68,8 +68,13 @@ class FreqPlot(Plot):
         """(k, nfft) psd of the frames in this tick's block (swept: back to back, rt: overlapped), smoothed by the vbw.
         `last`: only the newest frame, which costs one transform instead of k. Not smoothed, the rows are shared with
         the other plots this tick and read-only"""
-        psd = self.source.psd(mode, self.window, self.unit, self.cal_db, self.ext_gain, last=last)
+        cal, ext = self.calibration()
+        psd = self.source.psd(mode, self.window, self.unit, cal, ext, last=last)
         return self.smooth(psd) if smooth else psd
+
+    def calibration(self) -> tuple[float, float]:
+        """(cal_db, ext_gain) this tick: the radio's own level calibration when it has one (see Source.calibration)"""
+        return self.source.calibration(self.cal_db, self.ext_gain, self.cal_source) # type: ignore
 
     # --- measurement helpers --- #
     def rbw(self, nfft: int | None = None) -> float:
@@ -99,7 +104,24 @@ class FreqPlot(Plot):
         return lin
 
     def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:
-        return [("RBW", fmt_hz(self.rbw(n)))]
+        return [("RBW", fmt_hz(self.rbw(n)))] + self.cal_readout()
+
+    def cal_readout(self) -> list[tuple[str, str]]:
+        """Where a calibrated unit's levels come from (the radio's own table or the manual Cal), its accuracy, and a
+        warning when the strongest bin is above the unit's `max_input_dbm`. Nothing for the uncalibrated units"""
+        if self.unit not in units.LEVEL_OFFSET:
+            return []
+        cal = self.source.level_calibration() if self.cal_source == "auto" else None # type: ignore
+        own = cal is not None and cal["offset"] is not None
+        out = [("Cal", "radio" if own else "manual")]
+        if own and cal["accuracy"] is not None: # type: ignore
+            out[0] = ("Cal", f"radio, ±{cal['accuracy']:.2g} dB") # type: ignore
+        top = None if cal is None else cal["max_input_dbm"]
+        if top is not None and self.last is not None and len(self.last) and not units.is_density(self.unit):
+            peak = float(np.max(self.last)) - units.LEVEL_OFFSET[self.unit]
+            if peak > top:
+                out.append(("Overload", f"{peak:.1f} dBm is above the input limit {top:.1f} dBm"))
+        return out
 
     def leave_link(self, link, last: bool):
         super().leave_link(link, last)
@@ -127,7 +149,7 @@ class FreqPlot(Plot):
         points (the table has them). What they measured stays in `marker_values` ({"M1 level": (value, unit)})"""
         if self.last is None:
             return
-        marks, bands, table, self.marker_values = self.markers.evaluate(self.marker_context())
+        marks, bands, traces, table, self.marker_values = self.markers.evaluate(self.marker_context())
         ax = frame.axes[0]
         if ax.image is not None:
             marks = [replace(m, y=0.0, kind="vline") if m.kind == "point" else m for m in marks
@@ -136,8 +158,11 @@ class FreqPlot(Plot):
             bands = [replace(b, ylo=None, yhi=None) for b in bands]
             if ax.surface is not None:
                 marks = []
+        if ax.image is not None or ax.projection == "3d":
+            traces = [] # a line at a level needs a level axis
         ax.markers += marks
         ax.bands += bands
+        ax.traces += traces
         frame.table = table
 
     def resolve_ref(self, values) -> float:

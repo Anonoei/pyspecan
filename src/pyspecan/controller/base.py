@@ -212,11 +212,17 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         return frames
 
     def export(self, pid: str, what: str = "csv") -> str:
-        """Plot `pid`'s latest frame as text: "csv" its traces, "table" its marker table, "json" all of it"""
-        from ..plots.export import FORMATS
-        if what not in FORMATS:
-            raise ValueError(f"export as {what!r}? one of {', '.join(FORMATS)}")
-        self.plots.get(pid) # an unknown plot raises
+        """Plot `pid`'s latest frame as text: "csv" its traces, "table" its marker table, "json" all of it; "limits" is
+        the log of its limit markers' verdicts"""
+        from ..plots.export import FORMATS, limits_csv
+        if what not in (*FORMATS, "limits"):
+            raise ValueError(f"export as {what!r}? one of {', '.join((*FORMATS, 'limits'))}")
+        plot = self.plots.get(pid) # an unknown plot raises
+        if what == "limits":
+            text = limits_csv(getattr(getattr(plot, "markers", None), "log", None))
+            if not text:
+                raise ValueError(f"{pid} has tested no limit yet: add a limit marker and step or play")
+            return text
         frame = self.latest.get(pid)
         if frame is None:
             raise ValueError(f"{pid} has drawn nothing yet: step or play first")

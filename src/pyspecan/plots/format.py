@@ -10,7 +10,7 @@ def export_filename(plot_name: str, what: str, ext: str) -> str:
     """What an export of plot `plot_name` is saved as (`what`: csv, table, json, png; `ext` has no dot):
     pyspecan-psd.csv, pyspecan-psd-table.csv"""
     stem = "".join(ch if ch.isalnum() else "-" for ch in plot_name.lower()).strip("-")
-    return f"pyspecan-{stem}{'-table' if what == 'table' else ''}.{ext}"
+    return f"pyspecan-{stem}{'-' + what if what in ('table', 'limits') else ''}.{ext}"
 
 def about_text(name: str, a: dict) -> str:
     """What a plot does as plain text (a tooltip, the console's about): its category, Data, Shows, Use, Cost.

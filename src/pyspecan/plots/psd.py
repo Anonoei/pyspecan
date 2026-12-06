@@ -53,7 +53,7 @@ class GateMixin:
             return np.empty((0, n))
         win = windows.window(self.window, n) # type: ignore
         spectra = np.fft.fftshift(np.fft.fft(x[starts[:, None] + np.arange(n)] * win, axis=1), axes=1)
-        return to_psd(spectra, fs, self.window, self.unit, self.cal_db, self.ext_gain) # type: ignore
+        return to_psd(spectra, fs, self.window, self.unit, *self.calibration()) # type: ignore
 
     def gate_readout(self) -> list[tuple[str, str]]:
         if self._gate is None:

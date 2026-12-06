@@ -38,6 +38,15 @@ def test_dbm_calibration():
     sp, w = _spectra(np.exp(2j * np.pi * 300 * np.arange(N) / N), "hanning")
     assert m.scale(sp, FS, w, "dBm", cal_db=-10, ext_gain_db=20)[0].max() == pytest.approx(-30, abs=0.01)
 
+def test_voltage_units_are_dbm_across_50_ohm():
+    sp, w = _spectra(np.exp(2j * np.pi * 300 * np.arange(N) / N), "hanning")
+    dbm = m.scale(sp, FS, w, "dBm", cal_db=-10)[0].max()
+    assert m.scale(sp, FS, w, "dBuV", cal_db=-10)[0].max() == pytest.approx(dbm + 106.99, abs=0.01)
+    assert m.scale(sp, FS, w, "dBmV", cal_db=-10)[0].max() == pytest.approx(dbm + 46.99, abs=0.01)
+    assert m.scale(sp, FS, w, "dBuV", cal_db=-10, ext_gain_db=20)[0].max() == pytest.approx(dbm + 106.99 - 20, abs=0.01)
+    from pyspecan.measure import units
+    assert units.POWER_UNIT["dBuV"] == "dBuV" and units.DENSITY_UNIT["dBmV"] == "dBmV/Hz"
+
 @pytest.mark.parametrize("name", list(windows.WindowLUT))
 def test_noise_density(name):
     var = 0.25

@@ -87,6 +87,23 @@ class Sink:
         """The part of status() that changes block to block, cheap enough for every frame (None: a file)"""
         return None
 
+    def level_calibration(self) -> dict | None:
+        """What pysdrlib knows of the levels at the antenna: {"offset": dB to add to dBFS for dBm there (None: not known),
+        "accuracy": its standard error in dB (None: not known), "max_input_dbm": the strongest input the unit should be
+        given (None: not said)}, or None when it knows nothing (a source without a device, or an uncalibrated one)"""
+        dev = getattr(self, "dev", None)
+        if dev is None:
+            return None
+        try:
+            ctx = dev.get_rx_context()
+            offset, accuracy = ctx.antenna_level_offset, ctx.level_accuracy
+            top = dev.caps.station.get("max_input_dbm")
+        except Exception: # a device that can't say is one that has nothing to say
+            return None
+        if offset is None and top is None:
+            return None
+        return {"offset": None if offset is None else float(offset), "accuracy": accuracy, "max_input_dbm": top}
+
     def take_retuned(self) -> bool:
         """Did the source change its tuning by itself"""
         return False
