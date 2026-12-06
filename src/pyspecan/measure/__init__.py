@@ -12,5 +12,5 @@ from .ccdf import CCDF
 from .channel import acpr, band_power, obw, xdb_bw
 from .detector import reduce
 from .peaks import find_peaks, interp
-from .units import UNITS, db_to_lin, lin_to_db, rbw, scale
+from .units import UNITS, db_to_lin, lin_to_db, nfft_for_rbw, rbw, scale
 from .windows import WindowLUT, coherent_gain, enbw, window

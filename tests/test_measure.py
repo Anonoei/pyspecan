@@ -220,3 +220,13 @@ def test_autocorr_removes_dc():
     x = np.ones(1000) + 0.01 * np.random.default_rng(2).standard_normal(1000)
     assert m.correlate.autocorr(x, 10, remove_dc=False)[5] > 0.99
     assert m.correlate.autocorr(x, 10)[5] < 0.2
+
+def test_nfft_for_rbw_is_the_power_of_two_nearest_in_ratio():
+    from pyspecan.measure import units
+    for target in (500.0, 3e3, 30e3):
+        n = units.nfft_for_rbw(1e6, target, "blackman")
+        assert n & (n - 1) == 0
+        got = units.rbw(1e6, n, windows.window("blackman", n))
+        assert 0.7 < got / target < 1.42, (target, n, got) # nearest power of two: within a factor of sqrt 2
+    assert units.nfft_for_rbw(1e6, 1e-3) == 2**20 and units.nfft_for_rbw(1e6, 1e9) == 4 # clamped to 2**20 .. 2**2
+    assert units.nfft_for_rbw(1e6, 3e3, "rect") < units.nfft_for_rbw(1e6, 3e3, "flattop") # a wider window needs more bins

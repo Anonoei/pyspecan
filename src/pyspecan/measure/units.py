@@ -20,6 +20,14 @@ def rbw(fs: float, nfft: int, w: np.ndarray) -> float:
     from .windows import enbw
     return enbw(w) * fs / nfft
 
+def nfft_for_rbw(fs: float, target: float, w_name: str = "blackman", lo: int = 2, hi: int = 20) -> int:
+    """The FFT size (a power of two, 2**lo to 2**hi) whose RBW with the window `w_name` is nearest `target` Hz in
+    ratio. The window's ENBW in bins hardly depends on its size, so it is taken at 4096 points"""
+    from .windows import enbw, window
+    bins = enbw(window(w_name, 4096))
+    exp = int(round(np.log2(bins * fs / target)))
+    return 1 << min(max(exp, lo), hi)
+
 def scale(spectra: np.ndarray, fs: float, w: np.ndarray, unit: str = "dB/Hz",
           cal_db: float = 0.0, ext_gain_db: float = 0.0) -> np.ndarray:
     """(k, nfft) complex spectra of x*w -> dB in `unit`

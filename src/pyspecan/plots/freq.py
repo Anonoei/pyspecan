@@ -8,7 +8,7 @@ from ..measure.windows import WindowLUT
 from ..utils.vbw import vbw_rows
 from .base import Plot
 from .frame import Frame
-from .parse import fmt_hz, ref_level
+from .parse import fmt_hz, hz, rbw_text, ref_level
 from .settings import Setting
 from .source import SWEPT
 
@@ -32,6 +32,9 @@ class FreqPlot(Plot):
                 group="Level", scope="link"),
         Setting("unit", "Unit", "select", default="dB/Hz", options=units.UNITS, reset=True, help="level unit",
                 group="Level", scope="link"),
+        Setting("rbw", "RBW", "text", default="auto", coerce=rbw_text, hint="auto", reset=True, help="resolution bandwidth: 'auto' "
+                "follows the FFT size, a frequency like 3k gives this plot the FFT size nearest it (a power of two) for its window",
+                group="Processing", scope="plot"),
         Setting("vbw", "VBW", "number", default=10.0, min=0, step=1, reset=True, help="video bandwidth",
                 group="Processing", scope="link"),
         Setting("window", "Window", "select", default="blackman", options=tuple(WindowLUT), reset=True, help="FFT window function",
@@ -69,7 +72,7 @@ class FreqPlot(Plot):
         `last`: only the newest frame, which costs one transform instead of k. Not smoothed, the rows are shared with
         the other plots this tick and read-only"""
         cal, ext = self.calibration()
-        psd = self.source.psd(mode, self.window, self.unit, cal, ext, last=last)
+        psd = self.source.psd(mode, self.window, self.unit, cal, ext, nfft=self.plot_nfft(), last=last)
         return self.smooth(psd) if smooth else psd
 
     def calibration(self) -> tuple[float, float]:
@@ -77,8 +80,16 @@ class FreqPlot(Plot):
         return self.source.calibration(self.cal_db, self.ext_gain, self.cal_source) # type: ignore
 
     # --- measurement helpers --- #
-    def rbw(self, nfft: int | None = None) -> float:
-        nfft = nfft or self.source.nfft
+    def plot_nfft(self) -> int:
+        """The FFT size this plot transforms with: the model's, or with an RBW set the power of two nearest it. It
+        asks the source for it, so the block read is long enough for a frame"""
+        nfft = self.source.nfft if self.rbw == "auto" else units.nfft_for_rbw(self.source.fs, hz(self.rbw, 0), self.window) # type: ignore
+        self.source.want(nfft)
+        return nfft
+
+    def bin_rbw(self, nfft: int | None = None) -> float:
+        """The resolution bandwidth of an `nfft` point spectrum of this plot [Hz] (its own FFT size by default)"""
+        nfft = nfft or self.plot_nfft()
         return units.rbw(self.source.fs, nfft, windows.window(self.window, nfft))
 
     def bin_freqs(self, n: int) -> np.ndarray:
@@ -100,11 +111,11 @@ class FreqPlot(Plot):
         rows of them (the last axis is the bins)"""
         lin = units.db_to_lin(y_db)
         if not units.is_density(self.unit):
-            lin = lin / self.rbw(y_db.shape[-1])
+            lin = lin / self.bin_rbw(y_db.shape[-1])
         return lin
 
     def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:
-        return [("RBW", fmt_hz(self.rbw(n)))] + self.cal_readout()
+        return [("RBW", fmt_hz(self.bin_rbw(n)))] + self.cal_readout()
 
     def cal_readout(self) -> list[tuple[str, str]]:
         """Where a calibrated unit's levels come from (the radio's own table or the manual Cal), its accuracy, and a
@@ -134,7 +145,7 @@ class FreqPlot(Plot):
         """What the markers measure: the latest trace and what they may know of this plot"""
         from .markers import Context  # markers import this module
         trace = self.last
-        return Context(trace, self.bin_freqs(len(trace)), self.source.fs, self.source.cf, self.unit, self.rbw, self.density_lin,
+        return Context(trace, self.bin_freqs(len(trace)), self.source.fs, self.source.cf, self.unit, self.bin_rbw, self.density_lin,
                        shown=getattr(self, "last_shown", None), source=self.source, globals=self.globals)
 
     def marker_action(self, mid: str, action: str):

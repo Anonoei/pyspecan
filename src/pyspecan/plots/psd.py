@@ -39,7 +39,7 @@ class GateMixin:
         """(k, nfft) unsmoothed psd rows of the frames inside the gate in this block; the gate's state for gate_axis"""
         src = self.source # type: ignore
         x = np.asarray(src.samples)
-        n, fs = src.nfft, src.fs
+        n, fs = self.plot_nfft(), src.fs # type: ignore
         self._gate = None
         if len(x) < n:
             return np.empty((0, n))

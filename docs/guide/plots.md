@@ -96,6 +96,14 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | limit | a line to drag, or a line through `freq:level` points (`1M:-40, 2M:-50`; the same frequency twice is a step), pass / fail with the margin, and a log of every change of verdict (`export <id> limits <file>`) |
 | signals | with RPPS: every signal found, see [DSP plots](dsp.md) |
 
+## Resolution bandwidth
+
+A spectrum plot's **RBW** is `auto` by default: the model's FFT size (`-n`) and the window decide it, and every plot
+shares them. Give a plot an RBW (`rbw=3k`, in `--plot` or its settings) and it transforms with the power of two nearest
+it for its window, whatever the others use, so a wide PSD and a narrow one can sit side by side on one capture. The
+readout shows the RBW it got. The block read per tick grows to hold a frame of the biggest FFT any shown plot wants, so
+a very narrow RBW at a high rate means long blocks (and slow ticks). VBW stays in bins of the plot's own FFT.
+
 ## Levels, units and calibration
 
 Besides dB/Hz and dBFS, levels read in dBm, dBm/Hz, dBmV and dBuV (a voltage across 50 ohm: dBuV = dBm + 107). The

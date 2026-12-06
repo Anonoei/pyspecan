@@ -20,6 +20,15 @@ def freq_list_text(value) -> str:
         units.parse_hz(p)
     return ", ".join(parts)
 
+def rbw_text(value) -> str:
+    """coerce for the RBW setting: "auto" (blank too), or a resolution bandwidth like 3k"""
+    s = str(value).strip()
+    if not s or s.lower() == "auto":
+        return "auto"
+    if units.parse_hz(s) <= 0:
+        raise ValueError(f"an RBW is above 0 Hz, not {s!r}")
+    return s
+
 def hz(value: str, default: float) -> float:
     """A freq_text setting as Hz, `default` when blank"""
     return units.parse_hz(value) if str(value).strip() else float(default)

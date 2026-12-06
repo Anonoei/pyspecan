@@ -14,6 +14,7 @@ PyPI.
 
 ### Breaking
 
+- `FreqPlot.rbw()` is `bin_rbw()`: `rbw` is the plot's new RBW setting.
 - Frequencies and rates are floats in Hz, parsed and printed by `pysdrlib.units`. `pyspecan.obj` (`Frequency`) is
   removed: `Model.get_fs()` and `get_cf()` return floats.
 - `-st` / `--sweep_time` takes a time with a unit (`50`, `0.1s`); a bare number is still milliseconds.
@@ -28,6 +29,8 @@ PyPI.
 
 ### Added
 
+- A spectrum plot has its own **RBW** (`rbw=3k`; `auto`, the default, follows the model's FFT size): it transforms
+  with the power of two nearest it for its window, and the model reads blocks long enough for the biggest.
 - Levels in dBmV and dBuV (across 50 ohm), next to dBm.
 - The level calibration of a radio (pysdrlib's level table or calibration, less its chain's gain) scales the calibrated
   units on its own: the new global **Cal source** (`auto`, `manual`, `--cal_source`) says whether it or the manual Cal

@@ -95,6 +95,8 @@ class Source:
         self.seq = 0
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
+        self._asked = 0     # the largest FFT size a plot asked for this tick
+        self.needed_nfft = 0  # and last tick: the model reads blocks long enough for it (see want)
         self._level = None # the source's level calibration, and the tick it was read at
         self._level_seq = -1
         self.analyzer = None # the DSP plots' shared analyzer (plots.dsp.analyzer.analyzer makes it on first use)
@@ -105,7 +107,13 @@ class Source:
         it, else the sequence skips a number, which everything stitching blocks together (streams, the scope, the
         DSP baseband) takes as a missed block"""
         self.seq += 1 if contiguous else 2
+        self.needed_nfft, self._asked = self._asked, 0
         self._streams = {k: s for k, s in self._streams.items() if s.seen >= self.seq - 2}
+
+    def want(self, nfft: int):
+        """A plot transforms with `nfft` points this tick: `needed_nfft` tells the model how long a block has to be for
+        the biggest, a frame being a block at least"""
+        self._asked = max(self._asked, nfft)
 
     def reset(self):
         """Forget carried samples, call after the sample position jumps"""

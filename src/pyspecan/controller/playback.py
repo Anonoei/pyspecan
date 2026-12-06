@@ -15,6 +15,7 @@ class PlaybackMixin:
     def step(self, forward=True) -> bool:
         """Read one block and run the plots on it, returns False if no data was available"""
         sink = self.sink
+        self.model.floor_nfft = self.source.needed_nfft # a plot with its own RBW may transform with more than the model's FFT
         count = self.model.get_block_size()
         if not forward:
             self.source.reset() # the carried samples are no longer adjacent

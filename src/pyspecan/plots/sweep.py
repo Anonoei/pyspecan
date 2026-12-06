@@ -79,16 +79,17 @@ class Sweep(TraceMixin, FreqPlot):
         if len(out) >= n:
             return None, out
         f = self.bin_freqs(n)
-        return f[0] + x * (self.source.fs / self.source.nfft), out
+        return f[0] + x * (self.source.fs / self.plot_nfft()), out
 
-    def rbw(self, nfft=None) -> float:
-        return units.rbw(self.source.fs, self.source.nfft, windows.window(self.window, self.source.nfft))
+    def bin_rbw(self, nfft=None) -> float:
+        n = self.plot_nfft()
+        return units.rbw(self.source.fs, n, windows.window(self.window, n))
 
     def measure(self) -> tuple[np.ndarray, np.ndarray]:
         """One sweep: (frequencies, level in the plot's unit)"""
         if not self.source.can_sweep():
             raise ValueError("needs a live radio (-s live)")
-        fs, nfft = self.source.fs, self.source.nfft
+        fs, nfft = self.source.fs, self.plot_nfft()
         start, stop = self.span()
         centers, keep = plan(start, stop, fs, nfft)
         frames = int(self.frames)
@@ -119,7 +120,7 @@ class Sweep(TraceMixin, FreqPlot):
         self.last = self.trace_data(mk)
         level = self.last if self.last is not None else row
         btm, top = self.y_range(level)
-        steps = len(plan(start, stop, self.source.fs, self.source.nfft)[0])
+        steps = len(plan(start, stop, self.source.fs, self.plot_nfft())[0])
         frame = Frame([Axis(
             xmin=start, xmax=stop, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
             traces=self.shrink(self.trace_list()),

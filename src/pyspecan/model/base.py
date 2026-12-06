@@ -46,6 +46,7 @@ class Model:
         self._block_max = int(kwargs.get("block_max", ModelConfig.block_max))
         self._min_fft = int(kwargs.get("min_fft", ModelConfig.min_fft))
         self._max_fft = int(kwargs.get("max_fft", ModelConfig.max_fft))
+        self.floor_nfft = 0 # the biggest FFT a plot asked for (Source.needed_nfft): a block holds a frame of it at least
 
         self.sink: Sink = sink(self, **kwargs)
         self.sink.reset()
@@ -107,7 +108,7 @@ class Model:
         Covers the sweep time, but holds at least `min_fft` and at most `max_fft`
         realtime frames, and never more than `block_max` samples (one frame at least).
         """
-        nfft = self._nfft
+        nfft = max(self._nfft, self.floor_nfft)
         hop = max(1, int(nfft * (1 - self._overlap)))
         hi = max(nfft, min(nfft + (self._max_fft - 1) * hop, self._block_max))
         lo = min(nfft + (self._min_fft - 1) * hop, hi)

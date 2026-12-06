@@ -33,7 +33,7 @@ class FFT(HoldMixin, FreqPlot):
         self.reset_hold()
 
     def render(self):
-        spectra = self.source.spectra(SWEPT, self.window)
+        spectra = self.source.spectra(SWEPT, self.window, self.plot_nfft())
         if not len(spectra):
             return None
         mags = np.abs(spectra)

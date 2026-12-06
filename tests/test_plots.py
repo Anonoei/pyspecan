@@ -1712,3 +1712,48 @@ def test_limit_log_keeps_each_change_of_verdict_and_exports():
     assert limits_csv([]) == ""
     p.markers.remove(mid)
     assert mid not in p.markers._verdicts
+
+def test_a_plot_with_its_own_rbw_gets_its_own_fft_size():
+    from pyspecan.measure import units
+    model, src, plots, (a, b) = _linked("PSD", "PSD")
+    fs = model.fs = 1e6
+    plots.set(a, "unit", "dBFS")
+    plots.set(b, "unit", "dBFS")
+    plots.set(b, "rbw", "500")
+    pa, pb = plots.get(a), plots.get(b)
+    assert (pa.rbw, pb.rbw) == ("auto", "500") and pa.plot_nfft() == 1024 # the model's
+    n = pb.plot_nfft()
+    assert n != 1024 and n & (n - 1) == 0
+    model.samples = np.exp(2j * np.pi * 100e3 * np.arange(8 * n) / fs).astype(np.complex64)
+    src.tick()
+    assert pa.psd_rows(smooth=False).shape[-1] == 1024 and pb.psd_rows(smooth=False).shape[-1] == n
+    got = pb.bin_rbw()
+    assert 0.7 < got / 500.0 < 1.42 and dict(pb.rbw_readout())["RBW"] == fmt_rbw(got)
+    assert abs(float(pb.psd_rows(smooth=False, last=True).max())) < 1.0 # a full scale tone reads about 0 dBFS (less its scalloping loss) whatever the RBW
+    src.tick()
+    assert src.needed_nfft >= n # what plots asked for last tick: the model reads blocks to fit it
+    frames = plots.update()
+    assert all(f is not None for f in frames.values())
+    assert units.nfft_for_rbw(fs, 500.0, pb.window) == n
+    with pytest.raises(ValueError):
+        plots.set(b, "rbw", "-3")
+    plots.set(b, "rbw", "AUTO")
+    assert pb.plot_nfft() == 1024
+
+def fmt_rbw(v):
+    from pyspecan.plots.parse import fmt_hz
+    return fmt_hz(v)
+
+def test_model_block_holds_a_frame_of_the_biggest_fft_asked_for():
+    from pyspecan.model.base import Model
+    class S:
+        def __init__(self, model, **kw):
+            pass
+        def reset(self): pass
+        def get_fs(self): return 1e6
+    m = Model(S, nfft=1024, sweep_time=1.0)
+    small = m.get_block_size()
+    m.floor_nfft = 65536
+    assert m.get_block_size() >= 65536 > small
+    m.floor_nfft = 0
+    assert m.get_block_size() == small
