@@ -17,6 +17,9 @@ The controller is the only way to change anything: a view calls its methods and 
 and sees `model`, `source` and `plots` read only. Commands and settings are tables (`controller.commands.COMMANDS`,
 `SETTINGS`); the web view's plot operations are `plot_ops()`.
 
+While the web or tk view plays, `controller.console.ConsoleLine` keeps one status line on the terminal (pysdrlib's
+`Status`; `--no-status` turns it off).
+
 | Package | View |
 |---|---|
 | `controller.WEB` | FastAPI routes and a websocket; frames go to the browser as binary messages (`controller.WEB.wire`) |

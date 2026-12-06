@@ -99,24 +99,12 @@ class Ax:
         return im
 
     def plot_wireframe(self, *args, **kwargs):
-        name = kwargs.get("name")
-        if name is not None:
-            del kwargs["name"]
-        else:
-            name = len(self._art)
-        surf = self.ax.plot_wireframe(*args, **kwargs) # type: ignore
-        # self.add_artist(name, surf)
-        return surf
+        kwargs.pop("name", None) # (artists of 3d plots are not kept by name)
+        return self.ax.plot_wireframe(*args, **kwargs) # type: ignore
 
     def plot_surface(self, *args, **kwargs):
-        name = kwargs.get("name")
-        if name is not None:
-            del kwargs["name"]
-        else:
-            name = len(self._art)
-        surf = self.ax.plot_surface(*args, **kwargs) # type: ignore
-        # self.add_artist(name, surf)
-        return surf
+        kwargs.pop("name", None) # (artists of 3d plots are not kept by name)
+        return self.ax.plot_surface(*args, **kwargs) # type: ignore
 
     def set_data(self, name, *args):
         self.art(name).set_data(*args) # type: ignore

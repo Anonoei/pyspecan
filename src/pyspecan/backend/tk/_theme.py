@@ -176,18 +176,14 @@ class _Theme:
         cls.map(maps)
 
     @classmethod
-    def configure(cls, obj, show=False):
+    def configure(cls, obj):
         for k, v in obj.items():
             if not v:
                 continue
-            # if show:
-            #     print(f"Configuring {k}, {v}")
             cls._style.configure(k, **v)
     @classmethod
-    def map(cls, obj, show=False):
+    def map(cls, obj):
         for k, v in obj.items():
             if not v:
                 continue
-            # if show:
-            #     print(f"Mapping {k}, {v}")
             cls._style.map(k, **v)

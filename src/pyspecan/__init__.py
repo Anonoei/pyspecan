@@ -55,8 +55,6 @@ __author__ = "Anonoei <to+dev@an0.us>"
 
 from . import _internal, err, utils
 from .config import View, config
-
-# from .model.base import Model
 from .model.base import Model
 from .model.model import GetModel
 from .specan import SpecAn
