@@ -10,7 +10,7 @@ from .freq import FreqPlot
 from .parse import fmt_hz, freq_text, hz, ref_level
 from .settings import Setting, override, parse_time, time_text, without
 
-TRIGGERS = ("free run", "video", "rf power")
+TRIGGERS = ("free run", "video", "rf power", "external")
 
 @plot("Zero Span")
 class ZeroSpan(FreqPlot):
@@ -43,7 +43,8 @@ class ZeroSpan(FreqPlot):
                 advanced=True, help="display points, 0 for every sample"),
         Setting("trig_mode", "Trigger", "select", default="free run", options=TRIGGERS, group="Trigger", reset=True,
                 help="free run: the start of the block; video: a level crossing of the detected trace; rf power: of the "
-                     "power of the samples before the filter"),
+                     "power of the samples before the filter; external: the block read after a trigger event "
+                     "(*TRG, the Trigger button, `trigger`)"),
         Setting("trig_level", "Trig level", "text", default="auto", coerce=ref_level, hint="auto", group="Trigger",
                 help="trigger level in the plot's unit ('auto': between the floor and the peaks)"),
         Setting("trig_edge", "Trig edge", "select", default="rising", options=trigger.EDGES, group="Trigger"),
@@ -85,7 +86,11 @@ class ZeroSpan(FreqPlot):
             n = min(n, max(2, int(round(want * fs))))
         pre = int(round(n * self.trig_pos / 100.0)) # type: ignore
         start, thr, note = 0, None, ""
-        if self.trig_mode != "free run": # type: ignore
+        if self.trig_mode == "external": # type: ignore
+            if not self.source.external:
+                return self._waiting(None, fs)
+            note = "external"
+        elif self.trig_mode != "free run": # type: ignore
             sig, thr = self._trigger_signal(x, level, off, cal, ext, rbw)
             pos = trigger.find(sig, thr, self.trig_edge) # type: ignore
             ok = [p for p in pos if p - pre >= 0 and p - pre + n <= len(level)]
@@ -123,7 +128,8 @@ class ZeroSpan(FreqPlot):
         """No crossing with room for a screen: the last screen stays, and says it is waiting"""
         if self.shown is None:
             return Frame([Axis(xfmt="time", xlabel="Time", ylabel=self.unit)], title=self.TITLE,
-                         readout=[("Trigger", f"waiting for {self.trig_mode} at {thr:.1f} {self.unit}")]) # type: ignore
+                         readout=[("Trigger", "waiting for the external trigger" if thr is None else
+                                  f"waiting for {self.trig_mode} at {thr:.1f} {self.unit}")]) # type: ignore
         held = replace(self.shown)
         held.readout = [(k, "waiting" if k == "Trigger" else v) for k, v in held.readout]
         return held

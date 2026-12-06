@@ -1590,6 +1590,7 @@ function bindInputs() {
     $("btn-start").onclick = () => cmd("start");
     $("btn-stop").onclick = () => cmd("stop");
     $("btn-reset").onclick = () => cmd("reset");
+    $("btn-trigger").onclick = () => cmd("trigger");
     $("btn-prev").onclick = () => cmd("prev");
     $("btn-next").onclick = () => cmd("next");
     $("btn-add-plot").onclick = (ev) => { ev.stopPropagation(); toggleAddMenu(); };

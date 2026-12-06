@@ -68,7 +68,7 @@ Zero Span is the level at one frequency (`freq`, the center when blank) against 
 block is mixed to the frequency and filtered with a Gaussian of the resolution bandwidth (`rbw`, -3 dB; a tone at the
 frequency reads its true level), and its power is drawn through the detector (peak, rms, average...) in the plot's
 unit, calibrated like the spectra. `sweep` is the time across the screen. The trigger is `free run` (the start of the
-block), `video` (a crossing of the detected trace, which sees the burst's envelope through the RBW) or `rf power` (the
+block), `external` (the block read after a trigger event, see below), `video` (a crossing of the detected trace, which sees the burst's envelope through the RBW) or `rf power` (the
 power of the samples before the filter, whatever the frequency); the screen starts `trig_pos` percent before it, and the
 level is a line to drag. With no crossing that leaves room for a screen it holds the last one and says it is waiting. The
 filter takes the block's ends to settle, so an RBW so narrow it settles over more than the block says to widen it or
@@ -95,6 +95,12 @@ straight on the radio first, then put the device in line and capture cold and ho
 the second stage correction, the readout says **Device NF**, and the device's gain shows on a second axis. A change of
 the window or RBW (they change the noise bandwidth) and **clear** drop the captures, and they are not part of a saved
 state. Keep the source's noise well above the floor (Y over 1 dB) and the radio's gain steady between captures.
+
+An **external trigger** is a software event: SCPI `*TRG` or `TRIGger:IMMediate`, the page's Trigger button, the console's
+`trigger`, or `Controller.command("trigger")`. A radio has no trigger input pysdrlib reads, so something outside (a
+script watching a pin, a lab sequencer) sends the event and the plot shows the next block read, from its first sample.
+While playing that block is the next one; stopped, a trigger reads one. Until then the last screen is held and says it is
+waiting.
 
 ## Gated spectrum and Marker Trend
 

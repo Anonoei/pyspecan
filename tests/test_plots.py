@@ -2080,3 +2080,18 @@ def test_noise_figure_enr_can_be_a_table_and_a_source_that_does_nothing_says_so(
             src.tick()
             frame = p.update()
     assert dict(frame.readout)["Noise figure"].startswith("none")
+
+
+def test_zero_span_external_trigger_shows_the_block_after_an_event_and_holds_otherwise():
+    model, src, p = _zero_span(freq="50k", rbw="20k", unit="dBFS", trig_mode="external")
+    assert dict(p.update().readout)["Trigger"] == "waiting for the external trigger" # nothing came yet
+    src.trigger()
+    model.samples = _burst()
+    src.tick()
+    frame = p.update()
+    assert dict(frame.readout)["Trigger"] == "external" and frame.axes[0].traces[0].y.max() == pytest.approx(-20.0, abs=0.3)
+    assert dict(p.update().readout)["Trigger"] == "external" # a redraw of the same block still shows it
+    model.samples = _burst(amp=0.0)
+    src.tick() # no event on this one: the triggered screen is held
+    held = p.update()
+    assert dict(held.readout)["Trigger"] == "waiting" and held.axes[0].traces[0].y.max() == pytest.approx(-20.0, abs=0.3)

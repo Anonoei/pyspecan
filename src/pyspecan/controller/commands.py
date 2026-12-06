@@ -17,7 +17,7 @@ class CommandMixin:
     # what a command or setting is called by a view -> the method that does it, `_cmd_*(self)` and `_set_*(self, value)`
     COMMANDS = {"start": "_cmd_start", "reset": "_cmd_reset", "record": "_cmd_record", "record_stop": "_cmd_record_stop",
                 "claim": "_cmd_claim", "release": "_cmd_release", "reconnect": "_cmd_reconnect",
-                "next": "_cmd_next", "prev": "_cmd_prev"}
+                "next": "_cmd_next", "prev": "_cmd_prev", "trigger": "_cmd_trigger"}
     SETTINGS = {"fs": "_set_tuning", "cf": "_set_tuning", "device": "_set_device", "antenna": "_set_antenna",
                 "nfft_exp": "_set_nfft_exp", "overlap": "_set_overlap", "sweep": "_set_sweep", "show": "_set_show",
                 "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt"}
@@ -102,6 +102,12 @@ class CommandMixin:
 
     def _cmd_next(self, cmd):
         self._step(cmd)
+
+    def _cmd_trigger(self, _cmd):
+        """An external trigger event: while playing the next block is the triggered one, stopped it reads one"""
+        self.source.trigger()
+        if not self.playing:
+            self._step("next")
 
     def _cmd_prev(self, cmd):
         self._step(cmd)

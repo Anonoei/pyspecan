@@ -11,6 +11,7 @@ and the command does nothing. It is the controller's own methods under its lock,
 
 The commands (`PLOT` below is the plot picked by the suffix):
 
+    *TRG  TRIGger[:IMMediate]       an external trigger event: a plot with its Trigger on `external` shows the next block
     *IDN?  *RST  *CLS  *OPC  *OPC?  *WAI  SYSTem:ERRor[:NEXT]?  SYSTem:VERSion?  SYSTem:PLOTs?
     INITiate[:IMMediate]            read and draw one block        INITiate:CONTinuous ON|OFF  play / stop     ABORt
     [SENSe:]FREQuency:CENTer        the center frequency [Hz]      [SENSe:]FREQuency:SPAN   the sample rate [Hz]
@@ -254,6 +255,8 @@ class Scpi:
                 return "1" if c.playing else "0"
             on = self.arg(args).upper() in ("ON", "1")
             c.command("start" if on else "stop")
+        def trg(ns, args, q):
+            c.command("trigger")
         def abort(ns, args, q):
             c.command("stop")
         def center(ns, args, q):
@@ -367,7 +370,7 @@ class Scpi:
             import pathlib
             c.load_state(pathlib.Path(text(self.arg(args))).expanduser().read_text())
         return {
-            "*IDN": idn, "*RST": rst, "*CLS": cls, "*OPC": opc, "*WAI": opc,
+            "*IDN": idn, "*TRG": trg, "TRIGger[:SEQuence][:IMMediate]": trg, "*RST": rst, "*CLS": cls, "*OPC": opc, "*WAI": opc,
             "SYSTem:ERRor[:NEXT]": err, "SYSTem:VERSion": version, "SYSTem:PLOTs": plots,
             "INITiate[:IMMediate]": init, "INITiate:CONTinuous": cont, "ABORt": abort,
             "[SENSe#]:FREQuency:CENTer": center, "[SENSe#]:FREQuency:SPAN": span, "[SENSe#]:SWEep:TIME": sweep_time,

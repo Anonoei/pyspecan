@@ -84,6 +84,9 @@ class SourceCommands:
     def cmd_next(self, args):
         self._read("next")
 
+    def cmd_trigger(self, args):
+        self._read("trigger")
+
     def cmd_prev(self, args):
         self._read("prev")
 

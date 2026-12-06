@@ -37,6 +37,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("draw", "d"), "draw", "draw the plots again", self.cmd_draw),
             (("start", "play"), "start [ticks]", "play until the end of the data, ctrl-c or [ticks] frames", self.cmd_start),
             (("next", "n"), "next", "read and draw the next block", self.cmd_next),
+            (("trigger", "t"), "trigger", "an external trigger event: plots waiting for one show the next block", self.cmd_trigger),
             (("prev", "p"), "prev", "read and draw the previous block", self.cmd_prev),
             (("reset",), "reset", "rewind and clear the plots", self.cmd_reset),
             (("seek",), "seek <sample>", "jump to a sample", self.cmd_seek),

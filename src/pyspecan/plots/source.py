@@ -96,6 +96,8 @@ class Source:
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
         self._asked = 0     # the largest FFT size a plot asked for this tick
+        self.external = False  # an external trigger came in before this block was read (see trigger)
+        self._trigger = False
         self.needed_nfft = 0  # and last tick: the model reads blocks long enough for it (see want)
         self._level = None # the source's level calibration, and the tick it was read at
         self._level_seq = -1
@@ -107,8 +109,14 @@ class Source:
         it, else the sequence skips a number, which everything stitching blocks together (streams, the scope, the
         DSP baseband) takes as a missed block"""
         self.seq += 1 if contiguous else 2
+        self.external, self._trigger = self._trigger, False
         self.needed_nfft, self._asked = self._asked, 0
         self._streams = {k: s for k, s in self._streams.items() if s.seen >= self.seq - 2}
+
+    def trigger(self):
+        """An external trigger event (SCPI `*TRG`, the web page's Trigger, the console's `trigger`): the plots that wait
+        for one take the next block read, the ones that do not ignore it"""
+        self._trigger = True
 
     def want(self, nfft: int):
         """A plot transforms with `nfft` points this tick: `needed_nfft` tells the model how long a block has to be for

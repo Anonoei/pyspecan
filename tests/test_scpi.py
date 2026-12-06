@@ -96,3 +96,14 @@ def test_the_server_answers_over_a_socket(instrument):
         server.stop()
     with pytest.raises(ValueError, match="--scpi"):
         scpi.start(c, "127.0.0.1:notaport")
+
+def test_trg_is_an_external_trigger_the_next_block_carries(instrument):
+    c, s = instrument
+    assert c.source.external is False
+    s.execute("*TRG")
+    assert s.execute("SYST:ERR?") == '0,"No error"'
+    assert c.source.external is True and not c.playing # stopped: it read the block the trigger rides on
+    c.command("next")
+    assert c.source.external is False # a block with no event
+    s.execute("TRIG:IMM")
+    assert c.source.external is True
