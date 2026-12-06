@@ -28,6 +28,18 @@ def nfft_for_rbw(fs: float, target: float, w_name: str = "blackman", lo: int = 2
     exp = int(round(np.log2(bins * fs / target)))
     return 1 << min(max(exp, lo), hi)
 
+def level_offset(unit: str, cal_db: float = 0.0, ext_gain_db: float = 0.0, enbw: float | None = None) -> float:
+    """dB to add to a power in dBFS for a level in `unit`: the calibration for the calibrated units, and for a density
+    unit the division by the noise bandwidth `enbw` (Hz) the power was measured in (a power unit ignores it)"""
+    if unit not in UNITS:
+        raise ValueError(f"unknown unit {unit!r}")
+    off = cal_db - ext_gain_db + LEVEL_OFFSET[unit] if unit in LEVEL_OFFSET else 0.0
+    if is_density(unit):
+        if not enbw or enbw <= 0:
+            raise ValueError("a density unit needs the noise bandwidth")
+        off -= 10.0 * np.log10(enbw)
+    return float(off)
+
 def scale(spectra: np.ndarray, fs: float, w: np.ndarray, unit: str = "dB/Hz",
           cal_db: float = 0.0, ext_gain_db: float = 0.0) -> np.ndarray:
     """(k, nfft) complex spectra of x*w -> dB in `unit`

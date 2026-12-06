@@ -1821,3 +1821,65 @@ def test_psd_quasi_peak_and_cispr_average_traces_weigh_over_blocks():
     assert "RBW is" in dict(frame.readout)["CISPR"] # about 1.7 kHz, not the band's
     plots.set(a, "cispr_band", "B")
     assert p.cispr().name == "B" and p._traces[0].data is None # a new band starts the weighted traces over
+
+def _burst(fs=1e6, n=60_000, start=20_000, length=10_000, amp=0.1, f=50e3):
+    t = np.arange(n) / fs
+    x = 1e-4 * np.random.default_rng(0).standard_normal(n) + 0j
+    x[start:start + length] += amp * np.exp(2j * np.pi * f * t[start:start + length])
+    return x.astype(np.complex64)
+
+def _zero_span(**kw):
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Zero Span")(src, **kw)
+    model.samples = _burst()
+    src.tick()
+    return model, src, p
+
+def test_zero_span_shows_a_burst_envelope_in_the_plots_unit():
+    model, src, p = _zero_span(freq="50k", rbw="20k", unit="dBFS")
+    ax = p.update().axes[0]
+    y = ax.traces[0].y
+    assert ax.xfmt == "time" and abs(ax.xmax - ax.xmin - 60_000 / 1e6) < 3e-3 # the block less the filter's ends
+    assert y.max() == pytest.approx(-20.0, abs=0.3) and y.min() < -60 # the burst at -20 dBFS, quiet around it
+    on = ax.traces[0].x[y > -23]
+    assert 8e-3 < on[-1] - on[0] < 11e-3 # about the 10 ms the burst lasts
+    f = p.update()
+    assert dict(f.readout)["Trigger"] == "free run" and dict(f.readout)["Frequency"] == "50 kHz"
+    p2 = PLOTS.get("Zero Span")(src, freq="50k", rbw="20k", unit="dBm", cal_db=-10.0)
+    assert p2.update().axes[0].traces[0].y.max() == pytest.approx(-30.0, abs=0.3)
+
+def test_zero_span_video_and_rf_power_triggers_start_the_screen_before_the_edge():
+    for mode in ("video", "rf power"):
+        model, src, p = _zero_span(freq="50k", rbw="20k", unit="dBFS", sweep="20m", trig_mode=mode, trig_level=-40.0, trig_pos=25.0)
+        f = p.update()
+        ax = f.axes[0]
+        t, y = ax.traces[0].x, ax.traces[0].y
+        assert ax.xmin == pytest.approx(-5e-3) and ax.xmax == pytest.approx(15e-3) # 25% of 20 ms before the trigger
+        assert t[np.argmax(y > -40)] == pytest.approx(0.0, abs=1.2e-3) # the edge is at 0
+        assert any(m.kind == "hline" and m.edit == "trig_level" and m.y == -40.0 for m in ax.markers)
+        assert mode in dict(f.readout)["Trigger"]
+    model, src, p = _zero_span(freq="50k", rbw="20k", unit="dBFS", sweep="20m", trig_mode="video", trig_level=0.0)
+    f = p.update() # nothing reaches 0 dBFS: waiting, with nothing to hold yet
+    assert dict(f.readout)["Trigger"].startswith("waiting for video")
+
+def test_zero_span_errors_say_what_to_change():
+    model, src, p = _zero_span(freq="900k", rbw="20k")
+    with pytest.raises(ValueError, match="outside"):
+        p.update()
+    model, src, p = _zero_span(freq="50k", rbw="20")
+    with pytest.raises(ValueError, match="settles over more than the block"):
+        p.update()
+    with pytest.raises(ValueError):
+        PLOTS.get("Zero Span")(src, rbw="-5")
+
+def test_zero_span_holds_the_last_screen_while_the_trigger_waits():
+    model, src, p = _zero_span(freq="50k", rbw="20k", unit="dBFS", sweep="20m", trig_mode="video", trig_level=-40.0)
+    first = p.update()
+    assert "waiting" not in dict(first.readout)["Trigger"]
+    model.samples = (1e-4 * np.random.default_rng(1).standard_normal(60_000) + 0j).astype(np.complex64) # no burst
+    src.tick()
+    held = p.update()
+    assert dict(held.readout)["Trigger"] == "waiting"
+    assert np.array_equal(held.axes[0].traces[0].y, first.axes[0].traces[0].y) # the screen of the last trigger
+    assert dict(first.readout)["Trigger"].startswith("video at") # the earlier frame is not changed

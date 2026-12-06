@@ -272,3 +272,34 @@ def test_cispr_average_is_the_mean_of_the_envelope_and_under_quasi_peak():
     w = qp.Weighting("average", band, dt)
     w.update(np.zeros((2, 4)))
     assert w.update(np.zeros((1, 8))).shape == (8,) # another FFT size starts over
+
+def test_zero_span_reads_a_tone_at_its_level_and_rejects_what_is_outside_the_rbw():
+    from pyspecan.measure import zerospan
+    fs, n = 1e6, 40_000
+    t = np.arange(n) / fs
+    tone = (0.1 * np.exp(2j * np.pi * 120e3 * t)).astype(np.complex64) # -20 dBFS, 120 kHz above the center
+    h = zerospan.taps(fs, 10e3)
+    assert h.sum() == pytest.approx(1.0) and len(h) % 2 == 1
+    on = zerospan.detect(tone, fs, 120e3, 10e3)
+    assert len(on) == n - len(h) + 1 and np.allclose(on, -20.0, atol=0.01) # unity gain at the frequency
+    assert zerospan.detect(tone, fs, 0.0, 10e3).max() < -80 # the filter keeps the tone 120 kHz away out
+    half = zerospan.detect(tone, fs, 120e3 + 5e3, 10e3) # the -3 dB point of the filter
+    assert half.mean() == pytest.approx(-23.0, abs=0.15)
+    noise = (np.random.default_rng(0).standard_normal(n) + 1j * np.random.default_rng(1).standard_normal(n)).astype(np.complex64) / np.sqrt(2)
+    got = 10 * np.log10(np.mean(10 ** (zerospan.detect(noise, fs, 0.0, 10e3) / 10)))
+    assert got == pytest.approx(10 * np.log10(zerospan.enbw(10e3) / fs), abs=0.4) # white noise: power per Hz times the noise bandwidth
+    assert zerospan.detect(tone[:50], fs, 0.0, 100.0).size == 0 # a block shorter than the filter
+    with pytest.raises(ValueError):
+        zerospan.taps(fs, 0.0)
+
+def test_level_offset_calibrates_and_divides_a_density_by_the_noise_bandwidth():
+    from pyspecan.measure import units
+    assert units.level_offset("dBFS") == 0.0
+    assert units.level_offset("dBm", -10.0, 3.0) == pytest.approx(-13.0)
+    assert units.level_offset("dBuV", -10.0) == pytest.approx(-10.0 + 106.99, abs=0.01)
+    assert units.level_offset("dBm/Hz", -10.0, 0.0, 1e4) == pytest.approx(-10.0 - 40.0)
+    assert units.level_offset("dB/Hz", -10.0, 0.0, 100.0) == pytest.approx(-20.0)
+    with pytest.raises(ValueError):
+        units.level_offset("dB/Hz")
+    with pytest.raises(ValueError):
+        units.level_offset("furlongs")

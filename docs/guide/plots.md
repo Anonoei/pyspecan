@@ -13,7 +13,7 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Spectrum | PSD, Persistence, FFT, Sweep |
 | Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
-| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise |
+| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span |
 | Analog demodulation | Frequency vs Time, *Analog Demod* |
 | Digital demodulation | *Constellation*, *Vector Diagram*, *Constellation Density*, *3D Constellation*, *Eye Diagram*, *Symbol Table* |
 | Modulation quality | *Error Vector*, *Error Vector Spectrum* |
@@ -57,10 +57,22 @@ length Tu, a preamble or frame at its period, a pulse train at its repetition in
 ## Measurements and analog demodulation
 
 - Measurements: CCDF, Power vs Time, Occupancy, Marker Trend (see below), Phase Noise (L(f) on a log offset axis,
-  integrated phase noise and jitter).
+  integrated phase noise and jitter), Zero Span (see below).
 - Analog demodulation: Frequency vs Time; with RPPS, Analog Demod (`mode` AM / FM / PM / USB / LSB against time and its
   spectrum, depth / deviation, the carrier offset, and the modulating tone and SINAD when one tone carries it).
 - Digital demodulation, modulation quality, channel and signal analysis: with RPPS, see [DSP plots](dsp.md).
+
+## Zero span
+
+Zero Span is the level at one frequency (`freq`, the center when blank) against time, as an analyzer's zero span: the
+block is mixed to the frequency and filtered with a Gaussian of the resolution bandwidth (`rbw`, -3 dB; a tone at the
+frequency reads its true level), and its power is drawn through the detector (peak, rms, average...) in the plot's
+unit, calibrated like the spectra. `sweep` is the time across the screen. The trigger is `free run` (the start of the
+block), `video` (a crossing of the detected trace, which sees the burst's envelope through the RBW) or `rf power` (the
+power of the samples before the filter, whatever the frequency); the screen starts `trig_pos` percent before it, and the
+level is a line to drag. With no crossing that leaves room for a screen it holds the last one and says it is waiting. The
+filter takes the block's ends to settle, so an RBW so narrow it settles over more than the block says to widen it or
+raise the sweep time (`-st`).
 
 ## Gated spectrum and Marker Trend
 
