@@ -8,9 +8,11 @@ from ..plots import layout_from_kwargs
 from ..specan import SpecAn
 
 
-def _list_radios(device, servers=None):
+def _list_radios(kwargs):
+    from ..model.sink.options import request
     from ..model.sink.radios import list_devices, parse_servers, remote_target
-    target = remote_target(device)
+    target = remote_target(request(kwargs).target) # -d radiohost/ and --remote radiohost both name the server
+    servers = kwargs.get("servers")
     address = [target.server] if target is not None else []
     print("\n".join(list_devices(address + parse_servers(servers))))
 
@@ -21,7 +23,10 @@ def _main(ns: argparse.Namespace):
     level, path, stamps = kwargs.pop("log_level"), kwargs.pop("log_file"), kwargs.pop("log_time")
     logger.setup(level or ("warning" if kwargs["view"] == View.CUI.name else "info"), path, stamps)
     if kwargs.pop("list"):
-        return _list_radios(kwargs.get("device"), kwargs.get("servers"))
+        try:
+            return _list_radios(kwargs)
+        except ValueError as e:
+            sys.exit(f"pyspecan: {e}")
     view, sink = kwargs.pop("view"), kwargs.pop("sink")
     try:
         kwargs["layout"] = layout_from_kwargs(kwargs) # fail before any window opens

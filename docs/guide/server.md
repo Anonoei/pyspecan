@@ -102,7 +102,7 @@ location / {
 ## Other ways to use it
 
 - **A radio on one machine, the analyzer on another.** Run [`pysdrlib server`](https://anonoei.github.io/pysdrlib/guide/server/)
-  where the radio is, and pyspecan anywhere: `-d radiohost` (it picks a radio), `-d radiohost/hackrf-0`, or
+  where the radio is, and pyspecan anywhere: `-d radiohost/` (it picks a radio), `-d radiohost/hackrf-0`, or
   `--remote radiohost -d hackrf`. Several programs can watch the same radio, and `--claim` takes control of a free one
   ([Sources](sources.md)). That keeps the radio's USB and drivers in one place and the heavy plots on a faster computer.
 - **A fixed band on a wall screen.** `--autoplay --layout monitor.json` with the web view, and a browser in kiosk mode

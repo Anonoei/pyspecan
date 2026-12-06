@@ -173,6 +173,18 @@ def test_list_cli_flag_prints_and_exits(server, capsys, monkeypatch):
     assert f"{short(server)}/sim-0" in capsys.readouterr().out
     m._main(m.parse_args(["--list", "-d", f"{short(server)}/sim-0"])) # a radio on it: that server's
     assert f"on the server {short(server)}:" in capsys.readouterr().out
+    m._main(m.parse_args(["--list", "--remote", server])) # --remote names the server too
+    assert f"{short(server)}/sim-0" in capsys.readouterr().out
+
+def test_a_remote_radio_is_named_by_its_id_and_resume_forgets_the_pause(server):
+    sink = make(server).sink
+    try:
+        assert sink.name == "sim-0"
+        sink.dropped = sink.skipped = 5
+        sink.resume()
+        assert sink.dropped == sink.skipped == 0
+    finally:
+        sink.close()
 
 def test_a_server_address_alone_picks_a_radio(server, empty_server):
     from pyspecan.model.sink.radios import pick_remote

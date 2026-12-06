@@ -32,7 +32,7 @@ class SinkLive(Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "inverted", "granted", "dc_block", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index"
+        "inverted", "granted", "dc_block", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed"
     )
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
@@ -60,18 +60,27 @@ class SinkLive(Sink):
         self.hw_time = None   # the radio's own clock at the last block's first sample, for radios that keep one
         self.recorder = None  # pysdrlib FileSink while recording
         self.record_error = "" # why the last recording stopped by itself
+        self._resumed = False # playback just resumed: the next block's overflow happened while paused
         self._next_index = None # stream index after the last block shown, to tell whether the next one follows it
         self.set_device(device) # type: ignore
 
     def show(self, ind=2):
-        print(" "*ind + f"{type(self.dev).__name__}")
+        print(" "*ind + self.name)
 
     def ready(self):
         return self.dev is not None
 
+    def resume(self):
+        """The radio kept streaming while playback was paused (no browser, or Stop) and overflowed: those samples were not
+        wanted, so the counts say what was lost or skipped since playback resumed"""
+        self.dropped = self.skipped = 0
+        self._resumed = True # the first block read after it carries that overflow
+
     @property
-    def name(self):
-        return f"{type(self.dev).__name__}"
+    def name(self) -> str:
+        """What the radio is called: its id on a server (`b210-0`), else its driver's class (`HackRF`); not the proxy's class"""
+        dev_id = getattr(self.dev, "id", None)
+        return str(dev_id) if self.remote and dev_id else type(self.dev).__name__
     @property
     def id(self):
         return None
@@ -175,7 +184,7 @@ class SinkLive(Sink):
         if name in (None, "", "auto"):
             found = pysdrlib.find()
             if not found:
-                raise _err.NoDevice("no radios found on this machine, name a driver with -d, or a server with -d radiohost (--list shows what there is)")
+                raise _err.NoDevice("no radios found on this machine, name a driver with -d, or a server with -d radiohost/ (--list shows what there is)")
             info = found[0]
             print(f"using {info.label}" + (f" ({len(found) - 1} more, see --list)" if len(found) > 1 else ""), flush=True)
             return info.open()
@@ -262,6 +271,9 @@ class SinkLive(Sink):
             self.stalls = 0
             self.dropped += meta.dropped
             self.skipped += meta.discarded
+            if self._resumed:
+                self._resumed = False
+                self.dropped = self.skipped = 0
             if self.inverted:
                 x = x.conj() # conjugating the IQ mirrors the spectrum back (a recording is stored the right way round)
             if recording:

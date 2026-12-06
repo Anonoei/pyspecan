@@ -64,7 +64,7 @@ class Decode(Plot):
              'Check an LTE or NR cell to its MIB and SIB1', 'See whether a link decodes, and how often a check fails'),
         # decoding ax25/afsk1200 (tools/benchmark.py's choice); other profiles cost what their decoding does, which the
         # "Load" readout says (LTE / NR to SIB1 near real time on their own). No profile costs nothing
-        cost=7, # (its work comes in bursts: the median runs 5-10)
+        cost=1, # (its work comes in bursts: the median runs 0.5-0.8, a block that decodes costs up to 18)
     )
     SETTINGS = (
         Setting("profile", "Profile", "text", default="", coerce=_profile, hint="none: list them", reset=True,

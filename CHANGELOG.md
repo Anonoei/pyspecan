@@ -1,0 +1,69 @@
+# Changelog
+
+What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
+PyPI.
+
+## Unreleased
+
+## 0.8.0 (2026-12-06)
+
+### Upgrading
+
+- Install pysdrlib 0.8.0 or later and, for the DSP plots, rpps 0.10.0 or later (`pip install "pyspecan[dsp]"`).
+- A pyspecan on a machine that reaches a radio on a pysdrlib server needs the server upgraded too: pysdrlib 0.8.0's
+  remote protocol does not talk to an older one. A USRP B2xx on a server is now `b210-0`, not `uhd-0` (`-d
+  radiohost/uhd` still works).
+
+### Breaking
+
+- Frequencies and rates are floats in Hz, parsed and printed by `pysdrlib.units`. `pyspecan.obj` (`Frequency`) is
+  removed: `Model.get_fs()` and `get_cf()` return floats.
+- `-st` / `--sweep_time` takes a time with a unit (`50`, `0.1s`); a bare number is still milliseconds.
+- `--Fs` and `--cf` given on the command line win over the sink's defaults (a given `--Fs 1` was taken for "not
+  given"), and a file or radio's own values apply only when you give none.
+- FFT sizes are a power of two from 2**2 to 2**20; `-n` refuses others.
+- `pyspecan.plots.markers` is a package (one module per kind family) and `pyspecan.plots.dsp.structure` too; import
+  from `pyspecan.plots.markers` as before, but the modules inside moved. `Controller.model`, `source` and `plots`,
+  `PlotSet.plots`, `tabs` and `globals` and `Sink.samples` are read-only.
+- The sinks and Frame Raster follow pysdrlib 0.8.0 (`open()` for `connect()`, `File.read` for `next`) and rpps 0.10.0
+  (`survey` for `find_signals`, `identify.signals` for `profile`).
+
+### Added
+
+- Radio options matching pysdrlib's: `--remote SERVER`, `--label`, `--init KEY=VALUE` and `--arg KEY=VALUE`; `-d`
+  takes a pysdrlib target (`radiohost`, `radiohost/hackrf-0`, `radiohost:5556/hackrf@SERIAL`, `tcp://host:port`).
+- Running as a service (`docs/guide/server.md`): `--autoplay`, systemd `Type=notify` (READY and STOPPING), a clean stop
+  on SIGTERM that releases the radio, `--no-log_time`, and a unit file in the guide.
+- A live status line on the terminal while the web and tk views play (pysdrlib's `Status`); `--no-status` turns it off.
+- A job that finds the oldest supported pysdrlib and rpps in CI, and the browser tests in the Linux jobs.
+- Contributing checklists for adding a plot, marker kind, setting and command.
+
+### Changed
+
+- Faster ticks: the spectrogram computes only the row it shows (1.26 to 0.44 ms), PSD 3.4 to 1.9 ms, Power vs Time
+  4.3 to 1.9 ms, Persistence 12.4 to 5 ms, Scalogram 14 to 12 ms; the web view handles messages off the event loop,
+  encodes no frame when no client can take one and deflates once for full and lean variants; Cyclic Spectrum runs on a
+  background job.
+- The web page is tighter: a smaller base font and less padding and margin in the toolbar, panels, plot headers, tables
+  and menus, so more fits on screen.
+- Failures are reported to the view's status and stderr (`Controller.report_error`) instead of printed or swallowed.
+- The trace logger is pysdrlib's.
+
+### Fixed
+
+- Persistence with `every` above 1 crashed: its update counters collided with the histogram state.
+- A DSP background job published its result, error and time separately, and a reset orphaned a running thread; it
+  publishes one tuple and is reused. Signal Profile keeps its capture while its job is busy.
+- A failed signal search was tried once per plot per block; it is tried once per block.
+- FFT sizes that are not a power of two got a wrong exponent.
+- `--list` ignored `--remote`, and `-d radiohost` (a bare host name) was documented as picking a radio on that server,
+  but pysdrlib reads a bare name as a driver: write `-d radiohost/` (the help and guides say so).
+- The web and tk Source panel named a radio on a server `RemoteDevice`; it says its id (`b210-0`).
+- Samples lost while playback was paused (no browser connected, or Stop) were counted as lost by the radio: the count
+  starts when playback resumes.
+- Decode's declared cost (7 PSDs) was far above its measured median (0.5 to 0.8).
+- A duplicate `finish_cl()` and a dead `stop` branch are gone.
+
+## 0.7.1
+
+The release before this changelog: see the [GitHub releases](https://github.com/Anonoei/pyspecan/releases).

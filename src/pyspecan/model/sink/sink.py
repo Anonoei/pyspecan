@@ -39,6 +39,9 @@ class Sink:
     def reset(self):
         self._samples = np.empty(self.model.get_block_size(), dtype=np.complex64)
 
+    def resume(self):
+        """Playback starts again after a pause: a live sink forgets what was lost while nobody was reading"""
+
     @property
     def samples(self):
         """The last block read, read-only: what plots and views get is the sink's own array"""

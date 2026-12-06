@@ -65,12 +65,18 @@ class PlaybackMixin:
         self.message = f"ERROR: {type(error).__name__}: {error}"
 
     def _stream(self):
+        paused = False
         while self.running:
             if not self.playing or not self.can_stream():
+                paused = True
                 if self.console is not None:
                     self.console.update()
                 time.sleep(0.05)
                 continue
+            if paused:
+                paused = False
+                with self.lock:
+                    self.sink.resume()
             self.tick()
 
     def can_stream(self) -> bool:

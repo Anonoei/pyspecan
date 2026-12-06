@@ -97,4 +97,6 @@ GUI library; only `plots/dsp/` imports rpps, inside the calls (`plots.settings.H
 - **Docs live with what they describe:** concepts in the package / module docstring, usage in a guide that embeds an
   example script. Python blocks in README.md and `docs/` run in `tests/test_docs.py` (mark untestable ones
   `# docs: skip`).
+- **User-facing changes go in `CHANGELOG.md`** (the site's Changelog page) under Unreleased; renames and removals under
+  **Breaking**.
 - Branch from `dev`; `main` is released.

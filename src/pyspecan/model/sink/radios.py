@@ -140,7 +140,7 @@ def list_devices(address: str | list[str] | None = None) -> list[str]:
             else:
                 lines.append(f"  {r.driver:<12} (opens a new one)  -s live -d {r.target}")
     if not servers:
-        lines.append(f"a pysdrlib server's radios: --list -d radiohost, or name servers with --servers / ${SERVERS_ENV} / ${_targets.SERVERS_ENV}")
+        lines.append(f"a pysdrlib server's radios: --list -d radiohost/, or name servers with --servers / ${SERVERS_ENV} / ${_targets.SERVERS_ENV}")
     return lines
 
 def radio_choices(address: str | list[str] | None = None) -> list[dict]:

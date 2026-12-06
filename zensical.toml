@@ -34,6 +34,7 @@ nav = [
     "api/utils.md",
   ] },
   { "Contributing" = "contributing.md" },
+  { "Changelog" = "changelog.md" },
 ]
 
 [project.theme]

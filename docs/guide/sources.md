@@ -44,7 +44,7 @@ Files are seekable: the views step back and forward, jump, and play from any poi
 Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstractions.
 
 - `-d` picks the radio by pysdrlib's target: a driver (`uhd`, `hackrf@<serial>`), or on a pysdrlib server
-  `radiohost` (it picks), `radiohost/hackrf-0` (one it hosts), `radiohost/hackrf` (open a new one) or
+  `radiohost/` (it picks), `radiohost/hackrf-0` (one it hosts), `radiohost/hackrf` (open a new one) or
   `radiohost:5556/hackrf@<serial>` (one attached to it); `tcp://host:port/...` works too. With no `-d` it uses the
   first radio attached to this machine.
 - `--remote radiohost -d hackrf` is `-d radiohost/hackrf`; `--label` chooses a radio by part of its label, and `--init KEY=VALUE` / `--arg KEY=VALUE`

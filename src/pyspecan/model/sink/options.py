@@ -13,7 +13,7 @@ from pysdrlib import options as _options
 from pysdrlib import targets as _targets
 
 DEVICE_HELP = ("radio to use, as --list shows: a driver (uhd, hackrf@<serial>), 'auto' or nothing for the first one found, or "
-               "one on a pysdrlib server: radiohost (it picks), radiohost/hackrf-0 (one it hosts), radiohost/hackrf (open a "
+               "one on a pysdrlib server: radiohost/ (it picks), radiohost/hackrf-0 (one it hosts), radiohost/hackrf (open a "
                "new one), radiohost:5556/hackrf@<serial> (one attached to it); tcp://host:port works too")
 
 def add_device_args(parser):
