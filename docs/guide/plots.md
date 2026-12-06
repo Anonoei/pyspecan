@@ -13,7 +13,7 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Spectrum | PSD, Persistence, FFT, Sweep |
 | Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
-| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span |
+| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse |
 | Analog demodulation | Frequency vs Time, *Analog Demod* |
 | Digital demodulation | *Constellation*, *Vector Diagram*, *Constellation Density*, *3D Constellation*, *Eye Diagram*, *Symbol Table* |
 | Modulation quality | *Error Vector*, *Error Vector Spectrum* |
@@ -57,7 +57,7 @@ length Tu, a preamble or frame at its period, a pulse train at its repetition in
 ## Measurements and analog demodulation
 
 - Measurements: CCDF, Power vs Time, Occupancy, Marker Trend (see below), Phase Noise (L(f) on a log offset axis,
-  integrated phase noise and jitter), Zero Span (see below).
+  integrated phase noise and jitter), Zero Span and Pulse (see below).
 - Analog demodulation: Frequency vs Time; with RPPS, Analog Demod (`mode` AM / FM / PM / USB / LSB against time and its
   spectrum, depth / deviation, the carrier offset, and the modulating tone and SINAD when one tone carries it).
 - Digital demodulation, modulation quality, channel and signal analysis: with RPPS, see [DSP plots](dsp.md).
@@ -73,6 +73,16 @@ power of the samples before the filter, whatever the frequency); the screen star
 level is a line to drag. With no crossing that leaves room for a screen it holds the last one and says it is waiting. The
 filter takes the block's ends to settle, so an RBW so narrow it settles over more than the block says to widen it or
 raise the sweep time (`-st`).
+
+## Pulse
+
+Pulse measures the pulses in each block: the samples' power through a short average (`average`, samples), a base and a
+top level from the two most common levels of the envelope, and every pulse with both edges in the block, found at the
+50% crossings. The table gives each one's start, width (50 to 50%), rise and fall (10 to 90%), period to the next, duty,
+top and peak level in the plot's unit, droop (the sag from the first to the last quarter of the top) and overshoot; the
+readout their means and the repetition rate and jitter. A step smaller than `min_depth` dB is not a pulse, so a steady
+carrier or noise reads none. The edges are measured through the average, so keep it shorter than the rise time you want
+to read (`average` 0 uses a two-thousandth of the block).
 
 ## Gated spectrum and Marker Trend
 

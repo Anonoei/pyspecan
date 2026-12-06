@@ -1957,3 +1957,32 @@ def test_marker_lines_serialize_for_the_web_with_their_color():
         assert lines and all(t.z is None and t.color.startswith("#") for t in lines), kind
         sent = json.loads(json.dumps(frame.to_dict()))
         assert any(t["name"].startswith("M1 ") for t in sent["axes"][0]["traces"]), kind
+
+def _pulses(**kw):
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Pulse")(src, **kw)
+    n, x = 60_000, np.zeros(60_000, dtype=np.complex64)
+    for s in range(5_000, 55_000, 10_000):
+        x[s:s + 2_000] = 0.1 * np.exp(2j * np.pi * 0.05 * np.arange(2_000))
+    model.samples = x + (1e-4 * np.random.default_rng(0).standard_normal(n)).astype(np.complex64)
+    src.tick()
+    return model, src, p
+
+def test_pulse_plot_measures_the_train_in_the_plots_unit():
+    model, src, p = _pulses(unit="dBFS")
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Pulses"] == "5" and float(r["Top"].split()[0]) == pytest.approx(-20.0, abs=0.3)
+    assert r["Rate"] == "100 Hz" and r["Width"].startswith("2") and r["Width"].endswith("ms")
+    assert len(frame.axes[0].bands) == 5 and len(frame.table.rows) == 5
+    p2 = PLOTS.get("Pulse")(src, unit="dBm", cal_db=-10.0)
+    assert float(dict(p2.update().readout)["Top"].split()[0]) == pytest.approx(-30.0, abs=0.3)
+    frame.to_dict()
+
+def test_pulse_plot_with_no_pulses_says_so():
+    model, src, p = _pulses(unit="dBFS")
+    model.samples = np.full(60_000, 0.1 + 0j, dtype=np.complex64)
+    src.tick()
+    r = dict(p.update().readout)
+    assert r["Pulses"].startswith("none")

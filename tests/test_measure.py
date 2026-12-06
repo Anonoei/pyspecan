@@ -303,3 +303,42 @@ def test_level_offset_calibrates_and_divides_a_density_by_the_noise_bandwidth():
         units.level_offset("dB/Hz")
     with pytest.raises(ValueError):
         units.level_offset("furlongs")
+
+
+def _pulse_train(fs=1e6, n=20000, width=1000, period=4000, first=500, rise=40, droop=0.0, noise=0.0, seed=0):
+    t = np.zeros(n)
+    for s in range(first, n - period, period):
+        ramp = np.clip(np.arange(width + 2 * rise) / rise, 0, 1) * np.clip((width + 2 * rise - np.arange(width + 2 * rise)) / rise, 0, 1)
+        ramp = ramp * (1 - droop * np.linspace(0, 1, len(ramp)))
+        t[s:s + len(ramp)] = ramp
+    t = 0.05 + 0.95 * t
+    return t + noise * np.random.default_rng(seed).standard_normal(n)
+
+def test_pulse_measure_finds_width_period_and_edges():
+    from pyspecan.measure import pulse
+    fs = 1e6
+    env = _pulse_train(fs)
+    ps, base, top = pulse.measure(env, fs)
+    assert len(ps) >= 4
+    assert base == pytest.approx(0.05, abs=0.03) and top == pytest.approx(1.0, abs=0.03)
+    p = ps[0]
+    assert p.start == pytest.approx(520 / fs, abs=3e-6) # the 50% point of a 40 sample ramp
+    assert p.width == pytest.approx(1040 / fs, rel=0.03)
+    assert p.rise == pytest.approx(0.8 * 40 / fs, rel=0.15)
+    assert p.fall == pytest.approx(0.8 * 40 / fs, rel=0.15)
+    assert p.period == pytest.approx(4000 / fs, rel=1e-3) and p.duty == pytest.approx(0.26, abs=0.02)
+    assert ps[-1].period is None
+    assert p.droop == pytest.approx(0.0, abs=0.03)
+
+def test_pulse_measure_droop_and_nothing_in_a_steady_carrier():
+    from pyspecan.measure import pulse
+    ps, _, _ = pulse.measure(_pulse_train(droop=0.2), 1e6)
+    assert ps[0].droop == pytest.approx(0.12, abs=0.05) # the first to the last quarter of a 20% sag
+    assert pulse.measure(np.ones(5000) + 0.01 * np.random.default_rng(1).standard_normal(5000), 1e6)[0] == []
+    assert pulse.measure(np.ones(2), 1e6)[0] == []
+
+def test_pulse_measure_skips_pulses_cut_by_the_record():
+    from pyspecan.measure import pulse
+    env = _pulse_train()[700:20000 - 2500] # cut inside the first pulse and inside the last
+    ps, _, _ = pulse.measure(env, 1e6)
+    assert len(ps) == 3 and all(p.start > 1e-3 for p in ps)
