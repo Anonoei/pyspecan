@@ -29,6 +29,9 @@ PyPI.
 
 ### Added
 
+- Marker kinds **sem** (spectrum emission mask: segments of offset from the channel edge, dBc or absolute, margin per
+  segment, pass / fail in the log) and **spurs** (peaks outside the carrier against a limit), and channel presets
+  (LTE, Wi-Fi 20 MHz, FM) for the channel and ACPR markers.
 - SCPI over TCP (`--scpi [HOST:]PORT`, 127.0.0.1 by default, no login): IEEE 488.2 basics and the error queue, the
   tuning, FFT size, sweep time, a plot's RBW, VBW, detector, window, unit and reference level, any plot setting, trace
   data, markers and state store / recall (`pyspecan.controller.scpi`).

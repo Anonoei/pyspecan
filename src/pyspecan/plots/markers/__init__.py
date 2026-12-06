@@ -11,9 +11,9 @@ build their editors from them) and register it with `@marker_kind("name")`.
 from .core import COLUMNS, MARKER_KINDS, SETTING_BW, SETTING_FREQ, SETTING_NOISE, Context, MarkerKind, Result, marker_kind
 from .set import MarkerSet
 
-# registering the kinds is importing them, and the order is the one views list them in: basic, band, distortion
+# registering the kinds is importing them, and the order is the one views list them in: basic, band, distortion, emission
 # isort: off
-from . import basic, band, distortion  # noqa: F401
+from . import basic, band, distortion, emission  # noqa: F401
 # isort: on
 
 __all__ = ["COLUMNS", "MARKER_KINDS", "SETTING_BW", "SETTING_FREQ", "SETTING_NOISE", "Context", "MarkerKind", "MarkerSet", "Result", "marker_kind"]

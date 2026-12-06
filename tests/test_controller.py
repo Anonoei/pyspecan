@@ -266,11 +266,11 @@ def test_marker_set_many_is_all_or_nothing():
     psd = PLOTS.get("PSD")(Source(FakeModel()))
     mid = psd.markers.add("channel", freq="100", bw="50")
     psd.markers.set_many(mid, {"freq": "200.5", "bw": "10"})
-    assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10"}
+    assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": ""}
     for bad in ({"freq": "300", "bw": "abc"}, {"freq": "300", "nope": "1"}):
         with pytest.raises(ValueError):
             psd.markers.set_many(mid, bad)
-        assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10"}
+        assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": ""}
 
 def test_frames_say_which_markers_the_mouse_can_edit():
     import json

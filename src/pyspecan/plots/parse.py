@@ -79,6 +79,33 @@ def limit_points(value) -> list[tuple[float, float]]:
         raise ValueError("a limit line needs at least two points")
     return out
 
+def mask_segments(value) -> list[tuple[float, float, float]]:
+    """An emission mask as 'start:stop:level' segments, '0:1M:-30, 1M:5M:-45': [(start Hz, stop Hz, level)], offsets from
+    the channel's edge, rising and not overlapping"""
+    out = []
+    for part in str(value).split(","):
+        if not part.strip():
+            continue
+        bits = part.split(":")
+        try:
+            if len(bits) != 3:
+                raise ValueError
+            a, b, level = units.parse_hz(bits[0].strip()), units.parse_hz(bits[1].strip()), float(bits[2])
+        except ValueError:
+            raise ValueError(f"a mask segment is start:stop:level, like 0:1M:-30, not {part.strip()!r}") from None
+        if not 0 <= a < b:
+            raise ValueError(f"a mask segment runs from a smaller offset to a larger one, not {part.strip()!r}")
+        if out and a < out[-1][1]:
+            raise ValueError(f"mask segments go in rising offsets and do not overlap, at {part.strip()!r}")
+        out.append((a, b, level))
+    return out
+
+def mask_text(value) -> str:
+    """coerce for the text setting holding an emission mask, blank stays blank"""
+    s = str(value).strip()
+    mask_segments(s)
+    return s
+
 def limit_text(value) -> str:
     """coerce for the text setting holding a limit line, blank stays blank"""
     s = str(value).strip()

@@ -9,17 +9,31 @@ from ..parse import fmt_hz, freq_list_text, freq_text, hz, hz_list
 from ..settings import Setting
 from .core import SETTING_BW, SETTING_FREQ, MarkerKind, Result, marker_kind
 
+# channel presets: (occupied bandwidth, channel spacing) in Hz, what a standard's channel is measured over. A bandwidth
+# or offsets given by hand win over them
+PRESETS = {
+    "LTE 1.4 MHz": (1.08e6, 1.4e6), "LTE 3 MHz": (2.7e6, 3e6), "LTE 5 MHz": (4.5e6, 5e6), "LTE 10 MHz": (9e6, 10e6),
+    "LTE 15 MHz": (13.5e6, 15e6), "LTE 20 MHz": (18e6, 20e6), "Wi-Fi 20 MHz": (16.6e6, 20e6), "FM broadcast": (180e3, 200e3),
+}
+SETTING_PRESET = Setting("preset", "Preset", "select", default="", options=("", *PRESETS),
+                         help="a standard's channel: sets the bandwidth and, for ACPR, the adjacent channel offset (what is typed wins)")
 
 class _Band(MarkerKind):
     """Measurements over a frequency span"""
     def span(self, ctx, p, key="bw") -> float:
+        if p[key] == "" and p.get("preset"):
+            return PRESETS[p["preset"]][0]
         return hz(p[key], ctx.fs / 10)
+
+    @staticmethod
+    def spacing(p) -> float | None:
+        return PRESETS[p["preset"]][1] if p.get("preset") else None
 
 @marker_kind("channel")
 class ChannelPower(_Band):
     """Power and mean density in a channel"""
     COLOR = GREEN
-    PARAMS = (SETTING_FREQ, SETTING_BW)
+    PARAMS = (SETTING_FREQ, SETTING_BW, SETTING_PRESET)
 
     def evaluate(self, ctx, mid, p):
         c, bw = hz(p["freq"], ctx.cf), self.span(ctx, p)
@@ -41,6 +55,7 @@ class ACPR(_Band):
         SETTING_FREQ, SETTING_BW,
         Setting("adj_bw", "Adjacent BW", "text", default="", coerce=freq_text, hint="= bandwidth"),
         Setting("offsets", "Offsets", "text", default="", coerce=freq_list_text, hint="= bandwidth", help="adjacent channel center offsets, like '1M, 2M'"),
+        SETTING_PRESET,
     )
 
     def evaluate(self, ctx, mid, p):
@@ -48,7 +63,7 @@ class ACPR(_Band):
         adj = hz(p["adj_bw"], bw)
         if ctx.outside(c - bw/2, c + bw/2):
             return Result([[f"{fmt_hz(c)} / {fmt_hz(bw)}", "outside span"]])
-        offsets = [abs(o) for o in hz_list(p["offsets"])] or [bw]
+        offsets = [abs(o) for o in hz_list(p["offsets"])] or [self.spacing(p) or bw]
         main, lower, upper = channel.acpr(ctx.density(), ctx.freqs, c, bw, offsets, adj)
         lo, hi = ctx.edges
         bands = [Band(c - bw/2, c + bw/2, self.COLOR, label=mid, owner=mid, edit=("freq", "bw"))]

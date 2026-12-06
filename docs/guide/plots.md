@@ -101,10 +101,12 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | peak | lands on the highest peak and stays there; ▲ prev / ▼ next step up / down the peaks by level, ◀ left / ▶ right to the nearest peak in frequency (console: `marker <id> act <marker> next`); `track` follows the peak instead; a threshold line to drag |
 | delta | the difference to another marker |
 | peaks | a peak table |
-| channel power, ACPR | the power in a band, and in its adjacent channels |
+| channel power, ACPR | the power in a band, and in its adjacent channels; `preset` fills in an LTE (1.4 to 20 MHz), Wi-Fi 20 MHz or FM channel's bandwidth and spacing |
 | OBW | occupied bandwidth, and the -x dB bandwidth |
 | harmonics | dBc of each harmonic, and THD |
 | TOI | third order intercept from two tones |
+| sem | spectrum emission mask: a stepped limit given as offsets from a channel's edge (`0:1M:-30, 1M:5M:-45`), in dBc below the carrier's peak or absolute, with each segment's margin and a pass / fail |
+| spurs | the strongest peaks outside the carrier's channel against a limit (dBc or absolute), which are over it |
 | limit | a line to drag, or a line through `freq:level` points (`1M:-40, 2M:-50`; the same frequency twice is a step), pass / fail with the margin, and a log of every change of verdict (`export <id> limits <file>`) |
 | signals | with RPPS: every signal found, see [DSP plots](dsp.md) |
 

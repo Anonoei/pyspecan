@@ -441,7 +441,7 @@ def test_marker_set_add_edit_remove():
     assert [m["id"] for m in psd.markers.describe()] == ["M2"]
     assert psd.markers.add("point") == "M3" # ids are not reused
     d = psd.markers.describe()[0]
-    assert d["kind"] == "channel" and {f["key"] for f in d["fields"]} == {"freq", "bw"}
+    assert d["kind"] == "channel" and {f["key"] for f in d["fields"]} == {"freq", "bw", "preset"}
     assert not PLOTS.get("FFT")(Source(FakeModel())).MARKERS
 
 def test_delta_fixed_and_per_hz():
@@ -1883,3 +1883,77 @@ def test_zero_span_holds_the_last_screen_while_the_trigger_waits():
     assert dict(held.readout)["Trigger"] == "waiting"
     assert np.array_equal(held.axes[0].traces[0].y, first.axes[0].traces[0].y) # the screen of the last trigger
     assert dict(first.readout)["Trigger"].startswith("video at") # the earlier frame is not changed
+
+def _carrier_psd(spur_db, **markers):
+    fs, n = 1e6, 65536
+    t = np.arange(n) / fs
+    x = (np.exp(2j * np.pi * 100e3 * t) + 10 ** (spur_db / 20) * np.exp(2j * np.pi * 400e3 * t)
+         + 1e-5 * np.random.default_rng(0).standard_normal(n)).astype(np.complex64)
+    model = FakeModel(fs=fs, nfft=4096)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, window="flattop")
+    for kind, params in markers.items():
+        p.markers.add(kind, **params)
+    feed(src, model, x)
+    return p, p.update()
+
+def test_emission_mask_passes_and_fails_by_segment():
+    mask = "50k:200k:-30, 200k:600k:-45" # the spur is 300 kHz from the 100 kHz carrier's edge (50k)
+    p, ok = _carrier_psd(-60.0, sem={"freq": "100k", "bw": "100k", "mask": mask})
+    rows = _rows(ok, "M1")
+    assert rows[0][1].startswith("PASS") and len(rows) == 1 + 4 # the verdict and each segment on both sides
+    assert any(r[0] == "+200 kHz-600 kHz" and r[1].startswith("+") for r in rows)
+    assert [t.name for t in ok.axes[0].traces if t.name.startswith("M1 mask")] == ["M1 mask0-", "M1 mask0+", "M1 mask1-", "M1 mask1+"]
+    assert p.markers.log[-1][2] == "PASS"
+    p, bad = _carrier_psd(-40.0, sem={"freq": "100k", "bw": "100k", "mask": mask}) # 5 dB over the -45 dBc segment
+    head = _rows(bad, "M1")[0][1]
+    assert head.startswith("FAIL by") and abs(float(head.split()[2]) - 5.0) < 0.5
+    assert any(r[1].startswith("-") for r in _rows(bad, "M1")[1:]) # the segment that failed has a negative margin
+    assert p.markers.log[-1][2] == "FAIL"
+    _, absolute = _carrier_psd(-60.0, sem={"freq": "100k", "bw": "100k", "mask": "50k:600k:-50", "ref": "abs"})
+    assert _rows(absolute, "M1")[0][1].startswith("PASS") # the spur at -60 dBFS under -50 dBFS
+    _, off = _carrier_psd(-60.0, sem={"freq": "900k", "bw": "10k"})
+    assert _rows(off, "M1")[0][1] == "carrier outside span"
+    with pytest.raises(ValueError):
+        _carrier_psd(-60.0, sem={"mask": "1M:0:-30"})
+
+def test_spurious_emissions_list_peaks_outside_the_carrier_against_a_limit():
+    _, ok = _carrier_psd(-60.0, spurs={"freq": "100k", "bw": "100k", "limit": -50.0})
+    rows = _rows(ok, "M1")
+    assert "PASS" in rows[0][1] and rows[1][0].startswith("S1 ") and abs(float(rows[1][0].split()[1]) - 400) < 5
+    assert not any("OVER" in r[1] for r in rows) and len(rows) == 2 # only the spur, not the noise's own peaks
+    _, bad = _carrier_psd(-40.0, spurs={"freq": "100k", "bw": "100k", "limit": -50.0})
+    rows = _rows(bad, "M1")
+    assert "FAIL" in rows[0][1] and "OVER" in rows[1][1] # 10 dB over
+    assert all(abs(float(r[0].split()[1]) - 100) > 40 for r in rows[1:]) # not the carrier
+    assert any(t.name == "M1 limit" for t in bad.axes[0].traces)
+
+def test_channel_presets_set_the_bandwidth_and_spacing_unless_typed():
+    from pyspecan.plots.markers.band import PRESETS
+    assert PRESETS["LTE 5 MHz"] == (4.5e6, 5e6)
+    fs, n = 20e6, 65536
+    x = (np.random.default_rng(0).standard_normal(n) + 0j).astype(np.complex64)
+    def run(channel, acpr):
+        model = FakeModel(fs=fs, nfft=4096)
+        src = Source(model)
+        p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0)
+        p.markers.add("channel", **channel)
+        p.markers.add("acpr", **acpr)
+        feed(src, model, x)
+        return p.update()
+    f = run({"freq": "0", "preset": "LTE 5 MHz"}, {"freq": "0", "preset": "LTE 5 MHz"})
+    assert _rows(f, "M1")[0][0] == "0 Hz / 4.5 MHz" and _rows(f, "M2")[0][0] == "0 Hz / 4.5 MHz"
+    assert [r[0] for r in _rows(f, "M2")[1:]] == ["-5 MHz", "+5 MHz"] # the adjacent channels are a channel spacing away
+    g = run({"freq": "0", "preset": "LTE 5 MHz", "bw": "3M"}, {"freq": "0", "preset": "LTE 5 MHz", "bw": "3M", "offsets": "4M"})
+    assert _rows(g, "M1")[0][0] == "0 Hz / 3 MHz" and _rows(g, "M2")[0][0] == "0 Hz / 3 MHz" # a bandwidth typed wins
+    assert [r[0] for r in _rows(g, "M2")[1:]] == ["-4 MHz", "+4 MHz"] # and so does an offset
+
+def test_marker_lines_serialize_for_the_web_with_their_color():
+    import json
+    for kind, params in (("limit", {"points": "50:10, 150:10, 150:-35"}), ("sem", {"freq": "100k", "bw": "100k"}),
+                         ("spurs", {"freq": "100k", "bw": "100k"})):
+        _, frame = _carrier_psd(-40.0, **{kind: params})
+        lines = [t for t in frame.axes[0].traces if t.name.startswith("M1 ")]
+        assert lines and all(t.z is None and t.color.startswith("#") for t in lines), kind
+        sent = json.loads(json.dumps(frame.to_dict()))
+        assert any(t["name"].startswith("M1 ") for t in sent["axes"][0]["traces"]), kind

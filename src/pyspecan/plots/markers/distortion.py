@@ -158,7 +158,7 @@ class Limit(MarkerKind):
         if pts:
             fx, fy = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
             sel &= (ctx.freqs >= fx[0]) & (ctx.freqs <= fx[-1])
-            line, traces = [], [Trace(fy, fx, self.COLOR, name=f"{mid} limit")]
+            line, traces = [], [Trace(fy, fx, color=self.COLOR, name=f"{mid} limit")]
         else:
             line, traces = [Marker(0.0, p["level"], f"{mid} {p['side']}", self.COLOR, kind="hline", owner=mid, edit="level")], []
         if not sel.any():
