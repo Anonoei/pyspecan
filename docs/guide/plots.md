@@ -13,7 +13,7 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Spectrum | PSD, Persistence, FFT, Sweep |
 | Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
-| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure |
+| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure, Frequency Stability |
 | Analog demodulation | Frequency vs Time, *Analog Demod* |
 | Digital demodulation | *Constellation*, *Vector Diagram*, *Constellation Density*, *3D Constellation*, *Eye Diagram*, *Symbol Table* |
 | Modulation quality | *Error Vector*, *Error Vector Spectrum* |
@@ -57,7 +57,7 @@ length Tu, a preamble or frame at its period, a pulse train at its repetition in
 ## Measurements and analog demodulation
 
 - Measurements: CCDF, Power vs Time, Occupancy, Marker Trend (see below), Phase Noise (L(f) on a log offset axis,
-  integrated phase noise and jitter), Zero Span, Pulse and Noise Figure (see below).
+  integrated phase noise and jitter), Zero Span, Pulse, Noise Figure and Frequency Stability (see below).
 - Analog demodulation: Frequency vs Time; with RPPS, Analog Demod (`mode` AM / FM / PM / USB / LSB against time and its
   spectrum, depth / deviation, the carrier offset, and the modulating tone and SINAD when one tone carries it).
 - Digital demodulation, modulation quality, channel and signal analysis: with RPPS, see [DSP plots](dsp.md).
@@ -101,6 +101,15 @@ An **external trigger** is a software event: SCPI `*TRG` or `TRIGger:IMMediate`,
 script watching a pin, a lab sequencer) sends the event and the plot shows the next block read, from its first sample.
 While playing that block is the next one; stopped, a trigger reads one. Until then the last screen is held and says it is
 waiting.
+
+## Frequency stability
+
+Frequency Stability follows one carrier (`freq`, the strongest tone when blank) through the block: it is mixed to the carrier,
+filtered to `bw` and its phase unwrapped. The top axis is the frequency about its mean against time, with the drift in Hz/s
+(a straight line through it) and the rms deviation in the readout. The lower axis is the overlapping Allan deviation of the
+time error, a fraction of the carrier's frequency, against averaging time on log axes, at octave times up to a third of the
+block: raise the sweep time (`-st`) for longer ones. What it measures includes the radio's own reference clock, so it reads a
+source's stability only against a reference better than the source; a free-running radio's clock shows as offset and drift.
 
 ## Gated spectrum and Marker Trend
 

@@ -671,3 +671,37 @@ def test_record_on_trigger_that_fails_is_reported_and_stops(capture, tmp_path, c
     c.step()
     assert c.trigrec is None and c.message.startswith("ERROR")
     assert "trigger recording stopped" in capsys.readouterr().err or "million samples" in c.message
+
+
+def test_console_runs_a_script_and_stops_at_the_first_failure(capture, tmp_path, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder):
+        cmd_run = Console.cmd_run
+        cmd_wait = Console.cmd_wait
+        cmd_trigrec = Console.cmd_trigrec
+        cmd_calibrate = Console.cmd_calibrate
+        cmd_report = Console.cmd_report
+        execute = Console.execute
+        _need = Console._need
+        def __init__(self, model, **kw):
+            super().__init__(model, **kw)
+            self.commands = {"wait": ("", "", self.cmd_wait), "trigrec": ("", "", self.cmd_trigrec), "report": ("", "", self.cmd_report),
+                             "calibrate": ("", "", self.cmd_calibrate), "next": ("", "", lambda a: self.command("next"))}
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    page = tmp_path / "out.html"
+    ok = tmp_path / "ok.txt"
+    ok.write_text(f"# a measurement\nnext\n\nwait 0   # settle\nreport {page}\n")
+    c.cmd_run([str(ok)])
+    assert page.read_text().startswith("<!DOCTYPE html>") and "ran 5 lines" in capsys.readouterr().out
+    bad = tmp_path / "bad.txt"
+    bad.write_text(f"next\ncalibrate {pid} abc\nreport {tmp_path / 'never.html'}\n")
+    with pytest.raises(ValueError, match="line 2 failed, stopped there"):
+        c.cmd_run([str(bad)])
+    assert not (tmp_path / "never.html").exists() # nothing after the failure ran
+    assert not c.execute("bogus") and c.execute("   ") and c.execute("# only a comment")
+    with pytest.raises(ValueError):
+        c.cmd_wait(["abc"])
+    with pytest.raises(ValueError):
+        c.cmd_wait(["99999"])

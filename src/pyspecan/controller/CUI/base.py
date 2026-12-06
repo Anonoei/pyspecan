@@ -76,6 +76,8 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("save",), "save <file>", "save the tabs, plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
             (("trigrec",), "trigrec <dir>|off [before] [after]", "record a SigMF file around each trigger event: the time before (like 50m) and after it", self.cmd_trigrec),
             (("calibrate",), "calibrate <id> <dBm>", "read the strongest peak of plot <id> as a known power (a calibrated source): sets Cal", self.cmd_calibrate),
+            (("run",), "run <file>", "run the commands in a file, one a line (# comments), and stop at the first that fails", self.cmd_run),
+            (("wait",), "wait <seconds>", "pause (in a script, between commands)", self.cmd_wait),
             (("report",), "report <file> [title]", "write the plots as an HTML report: drawings, readouts, tables, limit logs", self.cmd_report),
             (("savestate",), "savestate <file>", "save the layout, tuning, FFT size and what the traces and references hold", self.cmd_savestate),
             (("recall",), "recall <file>", "recall a saved state: layout, tuning, FFT size, traces and references", self.cmd_recall),
@@ -115,21 +117,27 @@ class Controller(SourceCommands, PlotCommands, _Controller):
         except EOFError:
             self.view.quit()
             raise
+        self.execute(line)
+
+    def execute(self, line: str) -> bool:
+        """Run one console command line, False (after saying why) when it failed. A blank line or a # comment does nothing"""
         try:
-            argv = shlex.split(line)
+            argv = shlex.split(line, comments=True)
         except ValueError as e:
             print(f"error: {e}")
-            return
+            return False
         if not argv:
-            return
+            return True
         cmd, args = argv[0].lower(), argv[1:]
         if cmd not in self.commands:
             print(f"unknown command {cmd!r}, try help")
-            return
+            return False
         try:
             self.commands[cmd][2](args)
         except Exception as e: # also what the radio library raises (Busy, NotController...)
             print(f"error: {type(e).__name__}: {e}" if not isinstance(e, ValueError) else f"error: {e}")
+            return False
+        return True
 
     def _need(self, args, n, usage):
         if len(args) < n:

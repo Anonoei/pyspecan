@@ -408,3 +408,32 @@ def test_raised_cosine_power_through_a_root_raised_cosine_filter():
     rect = channel.acpr(dens, f, 0.0, 3.84e6, [5e6])
     rrc = channel.acpr(dens, f, 0.0, 3.84e6, [5e6], alpha=0.22)
     assert rrc[1][0] == pytest.approx(rect[1][0], abs=1.5)
+
+
+def test_allan_deviation_of_white_frequency_noise_falls_as_one_over_root_tau():
+    from pyspecan.measure import stability
+    rng = np.random.default_rng(4)
+    tau0, n = 1e-3, 1 << 15
+    y = 1e-9 * rng.standard_normal(n) # fractional frequency: white
+    x = np.cumsum(y) * tau0           # the time error it integrates to
+    tau, adev = stability.allan(x, tau0)
+    assert tau[0] == tau0 and len(tau) >= 8
+    assert adev[0] == pytest.approx(1e-9, rel=0.1) # one sample averages nothing: the noise's own deviation
+    slope = np.polyfit(np.log10(tau[:8]), np.log10(adev[:8]), 1)[0]
+    assert slope == pytest.approx(-0.5, abs=0.08)
+    assert len(stability.allan(np.zeros(3), 1.0)[0]) == 0 # too short to difference
+
+def test_stability_reads_the_drift_and_the_allan_deviation_of_a_carrier():
+    from pyspecan.measure import stability
+    fs, n = 100e3, 200_000
+    t = np.arange(n) / fs
+    drift = 50.0 # Hz per second
+    x = np.exp(2j * np.pi * (10e3 * t + 0.5 * drift * t ** 2))
+    s = stability.analyze(x, fs, 5e3, 100e6)
+    assert s.drift == pytest.approx(drift, rel=0.05)
+    assert s.carrier_hz == pytest.approx(10e3 + drift * t[-1] / 2, abs=5)
+    assert s.adev[0] > 0 and s.adev[-1] > s.adev[0] # a pure drift grows with tau
+    with pytest.raises(ValueError):
+        stability.analyze(x[:100], fs, 5e3, 100e6)
+    with pytest.raises(ValueError):
+        stability.analyze(x, fs, 0, 100e6)

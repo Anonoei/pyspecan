@@ -2244,3 +2244,21 @@ def test_emc_limit_presets_draw_the_standards_line_in_its_unit():
     wrong = PLOTS.get("PSD")(src, unit="dBm", vbw=0)
     wrong.markers.add("limit", preset="CISPR 32 B conducted QP")
     assert "needs the unit dBuV" in wrong.update().table.rows[0].cells[-1]
+
+
+def test_frequency_stability_reads_drift_and_the_allan_deviation():
+    model = FakeModel(fs=100e3, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Frequency Stability")(src)
+    t = np.arange(200_000) / 100e3
+    model.samples = np.exp(2j * np.pi * (10e3 * t + 0.5 * 50.0 * t ** 2)).astype(np.complex64)
+    src.tick()
+    frame = p.update()
+    r = dict(frame.readout)
+    assert float(r["Drift"].split()[0]) == pytest.approx(50.0, rel=0.1) and r["Carrier"].startswith("10")
+    assert [a.ylabel for a in frame.axes][1] == "Allan deviation" and frame.axes[1].xlog and frame.axes[1].yfmt == "log10"
+    assert "Best" in r
+    frame.to_dict()
+    short = PLOTS.get("Frequency Stability")(src, bw="0")
+    with pytest.raises(ValueError):
+        short.update()

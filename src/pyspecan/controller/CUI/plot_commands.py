@@ -201,6 +201,26 @@ class PlotCommands:
         path.write_text(text, encoding="utf-8")
         print(f"  saved {path}")
 
+    def cmd_run(self, args):
+        self._need(args, 1, "run <file>")
+        path = pathlib.Path(" ".join(args)).expanduser()
+        lines = path.read_text().splitlines()
+        for no, line in enumerate(lines, 1):
+            if not self.execute(line):
+                raise ValueError(f"{path.name} line {no} failed, stopped there: {line.strip()}")
+        print(f"  ran {len(lines)} lines of {path.name}")
+
+    def cmd_wait(self, args):
+        import time
+        self._need(args, 1, "wait <seconds>")
+        try:
+            seconds = float(args[0])
+        except ValueError:
+            raise ValueError(f"wait <seconds>: {args[0]!r} is not a number") from None
+        if not 0 <= seconds <= 3600:
+            raise ValueError("wait between 0 and 3600 seconds")
+        time.sleep(seconds)
+
     def cmd_trigrec(self, args):
         from ..plots.settings import parse_time
         self._need(args, 1, "trigrec <directory>|off [before] [after]")

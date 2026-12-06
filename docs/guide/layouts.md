@@ -71,6 +71,21 @@ that is not valid changes nothing. A setting the source will not take (a radio c
 rest is in. Traces are kept for the FFT size they were measured with: a plot that comes back with another size drops
 them on its first block.
 
+## Scripts
+
+The console's `run <file>` runs the commands in a file, one a line (`#` comments, blank lines skipped), and stops at the
+first that fails, saying which line. With `wait <seconds>`, `start <ticks>`, `savestate`, `calibrate`, `report` and `export`
+that is a measurement sequence: load a state, play a number of blocks, write a report. From another program, SCPI
+(`--scpi`) does the same.
+
+```
+recall emc-setup.json
+start 40
+calibrate p1 -30
+start 40
+report run1.html "Run 1"
+```
+
 ## From Python
 
 The same layout from the file and from `--plot` / `--row` / `--tab` items, applied to a `PlotSet`, rearranged and saved
