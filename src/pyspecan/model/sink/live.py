@@ -137,12 +137,12 @@ class SinkLive(Sink):
         who = {"program": PROGRAM}
         if device is None: # nothing hosted to use: the server chooses the radio to open, for what was asked
             try:
-                dev = pysdrlib.connect(address, **who, **self._wanted())
+                dev = pysdrlib.open(_targets.format_target(address, None), **who, **self._wanted())
             except _err.NoDevice as e: # it chooses among the radios attached to it: with none attached, open the first type it has
                 types = [r.driver for r in _discover([address], local=False, raise_errors=True) if r.state == "openable"]
                 if not types or e.reason != "none_attached": # attached radios that do not fit are an answer
                     raise
-                dev = pysdrlib.connect(address, types[0], **who)
+                dev = pysdrlib.open(_targets.format_target(address, types[0]), **who)
             self.granted = dev.granted
             print(f"using {dev.id} on {where}" + self._granted_note(), flush=True)
         else: # hosted (attach), a driver (open a new one), or driver@serial (one attached to it)

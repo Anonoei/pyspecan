@@ -101,10 +101,10 @@ class SinkFile(Sink):
 
     def next(self, count: int):
         at = self.dev.cur_samp
-        try:
-            self._samples = self.dev.next(count) # opens the file on the first read
-        except _err.Overflow: # the end
+        samples = self.dev.read(count) # opens the file on the first read; at the end what is left, then nothing
+        if not len(samples):
             return False
+        self._samples = samples
         self._placed(at)
         return True
 

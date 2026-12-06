@@ -16,8 +16,9 @@ SPECTRUM_BINS = 512
 def identify(x: np.ndarray, Fs: float, syms: np.ndarray | None):
     """rpps' waveform tests on the baseband x, then what fits its kind: the constellation by its cumulants (a single
     carrier, from the locked symbols) or the FSK parameters (a constant envelope). Runs on a Job's thread"""
-    from rpps.analysis.modulation import cumulants, fsk
+    from rpps.analysis.modulation import fsk
     from rpps.analysis.spectrum import waveform
+    from rpps.sync import cumulants
     w = waveform.classify(x, Fs)
     cm = cumulants.classify(syms)[:3] if syms is not None and len(syms) >= 256 and w.kind is None else None
     fk = fsk.analyze(x, Fs) if w.kind == "constant envelope" else None
@@ -145,17 +146,16 @@ MAX_CAPTURE = 1 << 24 # samples a profile's capture holds at most (128 MB)
 MARK = {"found": "", "guess": "?", "unsolved": "!"}
 
 def run_profile(x: np.ndarray, fs: float, cf: float, signals, blind: bool):
-    """rpps' profiles of the capture x (rpps.analysis.profile), signals: a list of rpps Signal or None for every
+    """rpps' profiles of the capture x (rpps.analysis.identify.signals), signals: a list of rpps Signal or None for every
     signal it finds. Runs on a Job's thread"""
-    from rpps.analysis import profile
+    from rpps.analysis.identify import signals as identify
     from rpps.source import Memory
-    block = 16384
-    return profile(Memory(x, Fs=fs, cf=cf), signals=signals, blocks=len(x) // block + 1, block=block, blind=blind)
+    return identify(Memory(x, Fs=fs, cf=cf), signals=signals, seconds=len(x) / fs, blind=blind)
 
 
 @plot("Signal Profile")
 class SignalProfile(DSPPlot):
-    """Every step that processes a signal, as far as rpps' analysis tells (rpps.analysis.profile): its channel, rate and
+    """Every step that processes a signal, as far as rpps' analysis tells (rpps.analysis.identify.signals): its channel, rate and
     modulation, timing, carrier, then the code, its bit map and framing, or a profile that decodes it. A step is found
     (a definition covers it), a guess (?, a blind find) or unsolved (!), which ends the list with its likeliest
     candidates. It captures `capture` seconds of contiguous blocks, then profiles them in the background (seconds; the
@@ -166,7 +166,7 @@ class SignalProfile(DSPPlot):
     ACTIONS = ("run",)
     ABOUT = About(
         data="Contiguous blocks captured, then each signal's chain (channel, acquisition, matched filter, carrier, FEC "
-             "acquisition) run over the capture by rpps.analysis.profile, in the background",
+             "acquisition) run over the capture by rpps.analysis.identify.signals, in the background",
         shows="The steps that process the selection (or every signal found), numbered, with what is left unsolved and "
               "its likeliest candidates; the capture's spectrum with the profiled signals boxed",
         use=("Work out how to receive an unknown signal: rate, modulation, code, framing",

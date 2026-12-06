@@ -49,10 +49,20 @@ def modulated(points, n, baud, f0, beta=0.35, seed=0, channel=None):
 
 QPSK = np.array([1 + 1j, -1 + 1j, -1 - 1j, 1 - 1j]) / np.sqrt(2)
 
+def narrowband(n, f0, bw, power, seed):
+    """Noise `bw` wide at `f0`, `power` as mean |x|^2 (a tone rpps does not find)"""
+    rng = np.random.default_rng(seed)
+    spec = np.fft.fft(rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    f = np.fft.fftfreq(n, 1 / FS)
+    spec[np.abs(f) > bw / 2] = 0
+    x = np.fft.ifft(spec)
+    x *= np.sqrt(power / np.mean(np.abs(x) ** 2)) * np.exp(2j * np.pi * f0 * np.arange(n) / FS)
+    return x
+
 def capture(sig_points=QPSK, n=BLOCK * 8, baud=50e3, f0=150e3, channel=None, tone=True, seed=0):
     x = modulated(sig_points, n, baud, f0, channel=channel, seed=seed)
     if tone:
-        x = x + 0.3 * np.exp(2j * np.pi * -200e3 * np.arange(n) / FS)
+        x = x + narrowband(n, -200e3, 20e3, 0.3, seed + 2) # a band: rpps' finder takes a bare tone for a spur, not a signal
     rng = np.random.default_rng(seed + 1)
     return (x + 0.02 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)
 

@@ -50,7 +50,7 @@ class SinkTcpIq(Sink):
         # the stream's rate and frequency can't be set from here, they're what we say it is
         cf = None if int(self._cf.raw) == int(SinkConfig.cf) else self._cf.raw
         Fs = None if int(self._Fs.raw) == int(SinkConfig.Fs) else self._Fs.raw
-        self.dev.initialize(cf=cf, Fs=Fs)
+        self.dev.initialize(freq=cf, rate=Fs)
         self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
         self._cf = Frequency.get(self.dev.get_rx_freq())
         self.dev.start_rx()

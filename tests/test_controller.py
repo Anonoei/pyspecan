@@ -175,7 +175,7 @@ def test_file_chosen_after_launch_plays(capture, tmp_path):
 
 def test_playback_failures_say_why(capture, capsys):
     c = make(capture)
-    c.sink.dev.next = lambda count: (_ for _ in ()).throw(RuntimeError("disk on fire"))
+    c.sink.dev.read = lambda count: (_ for _ in ()).throw(RuntimeError("disk on fire"))
     c.command("start")
     assert c.tick() is False
     assert "disk on fire" in c.message and "disk on fire" in capsys.readouterr().err

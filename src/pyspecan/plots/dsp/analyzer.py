@@ -3,7 +3,7 @@ baseband, and its symbols
 
 Every plot of a source asks the same `Analyzer` (`analyzer(source)`), which works each thing out once per block:
 
-- `survey()`: rpps' signal search over the block (`rpps.analysis.find_signals`), each signal keeping its id from block
+- `survey()`: rpps' signal search over the block (`rpps.analysis.survey`), each signal keeping its id from block
   to block (`Survey.match`: a signal missed for a few blocks gets its id back, a new one an id never used)
 - `signals()`: the survey's signals to show (`Shown`), with those it missed in the last HOLD blocks
 - `selection(freq, bw)`: the signal the "Analysis" globals name (`rpps.analysis.measure_band`), or the strongest one
@@ -123,8 +123,8 @@ class Analyzer:
             samps = np.asarray(self.source.samples)
             if len(samps) < 256:
                 return None
-            from rpps.analysis import find_signals
-            sv = find_signals(samps, self.source.fs, cf=self.source.cf, nested=False)
+            from rpps.analysis import survey
+            sv = survey(samps, self.source.fs, cf=self.source.cf, baud=False, nested=False)
             epoch, last = self._last_survey
             if last is not None and epoch == self.source.epoch: # a reset (another recording, a retune) starts over
                 sv.match(last)

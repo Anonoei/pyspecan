@@ -315,7 +315,7 @@ def test_a_retune_starts_the_plots_over_and_blocks_come_from_the_new_tuning(serv
 def test_a_radio_retuned_by_its_controller_is_followed_by_a_viewer(server):
     ctrl = Recorder(make(server))
     try:
-        owner = pysdrlib.connect(server, "sim-0", claim=True) # the controller, somewhere else
+        owner = pysdrlib.open(f"{server}/sim-0", claim=True) # the controller, somewhere else
         try:
             if not owner.state["rx"]:
                 owner.start_rx()

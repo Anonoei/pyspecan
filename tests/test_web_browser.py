@@ -10,6 +10,8 @@ import time
 import numpy as np
 import pytest
 
+from conftest import with_band
+
 sync_api = pytest.importorskip("playwright.sync_api")
 httpx = pytest.importorskip("httpx")
 pytest.importorskip("fastapi")
@@ -28,7 +30,7 @@ def _browser(p):
 def page(tmp_path_factory):
     capture = tmp_path_factory.mktemp("data") / "capture.cf32"
     t = np.arange(250_000) / 250_000
-    (np.exp(2j*np.pi*20_000*t) + 0.1*np.random.default_rng(0).standard_normal(t.size)).astype(np.complex64).tofile(capture)
+    with_band(np.exp(2j*np.pi*20_000*t) + 0.1*np.random.default_rng(0).standard_normal(t.size), 250_000, 20_000, 10_000).astype(np.complex64).tofile(capture)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]

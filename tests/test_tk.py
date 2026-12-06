@@ -8,6 +8,7 @@ import pytest
 tk = pytest.importorskip("tkinter")
 pytest.importorskip("matplotlib")
 
+from conftest import with_band
 from pyspecan.config import Sink, View
 from pyspecan.controller.controller import GetController
 from pyspecan.model.model import GetModel
@@ -18,7 +19,7 @@ from pyspecan.view.view import GetView
 def app(tmp_path):
     path = tmp_path / "capture.cf32"
     t = np.arange(20000) / 10000
-    np.exp(2j*np.pi*1000*t).astype(np.complex64).tofile(path)
+    with_band(np.exp(2j*np.pi*1000*t), 10000, 1000, 1500).astype(np.complex64).tofile(path)
     kw = dict(path=str(path), fmt="cf32", Fs="10k", nfft=256)
     model = GetModel(Sink.FILE)(**kw)
     try:
