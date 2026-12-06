@@ -1796,3 +1796,28 @@ def test_linked_plots_with_different_rbws_find_their_own_auto_ref_level():
     src.tick()
     frames = plots.update()
     assert frames[a].axes[0].ymax == frames[b].axes[0].ymax
+
+def test_psd_quasi_peak_and_cispr_average_traces_weigh_over_blocks():
+    model, src, plots, (a,) = _linked("PSD")
+    model.fs = 1e6
+    plots.set(a, "unit", "dBFS")
+    plots.set(a, "vbw", 0)
+    plots.set(a, "t1_mode", "quasi-peak")
+    plots.set(a, "t2_mode", "cispr average")
+    p = plots.get(a)
+    assert p.cispr().name == "A" and p.row_dt() == pytest.approx(1024 / 1e6) # cf 0 is under the bands: A
+    n = 1024
+    for k in range(40):
+        x = np.zeros(n * 4, dtype=np.complex64)
+        if k % 8 == 0:
+            x[:] = np.exp(2j * np.pi * 100e3 * np.arange(n * 4) / 1e6) # a burst in every eighth block
+        model.samples = x
+        src.tick()
+        frame = plots.update()[a]
+    names = {t.name: t for t in frame.axes[0].traces}
+    qp, av = names["t1"], names["t2"]
+    assert qp.y.max() > av.y.max() # quasi-peak over the cispr average of a bursty tone
+    assert "CISPR" in dict(frame.readout) and dict(frame.readout)["CISPR"].startswith("band ")
+    assert "RBW is" in dict(frame.readout)["CISPR"] # about 1.7 kHz, not the band's
+    plots.set(a, "cispr_band", "B")
+    assert p.cispr().name == "B" and p._traces[0].data is None # a new band starts the weighted traces over

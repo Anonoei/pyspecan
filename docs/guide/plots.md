@@ -107,6 +107,17 @@ while a block grows to hold a frame. **VBW** is a number of bins (`vbw=5`, as be
 each plot turns into bins of its own FFT, so linked plots with different RBWs smooth by the same bandwidth. Plots linked
 with different RBWs each find their own `auto` reference level: a power reads higher through a wider RBW.
 
+## Detectors and CISPR weighting
+
+The display **Detector** reduces the bins to the points drawn: peak, negative peak, sample, rms (the mean power of the
+group) and average (the mean of its envelope, which reads a dB or two under rms on noise). Two trace modes weigh each
+bin over time instead, as an EMC receiver does: **quasi-peak** charges towards a stronger bin and discharges when it is
+weaker, so a slow pulse train reads under its peak and a steady carrier at it, and **cispr average** is the meter's
+smoothing of the envelope. Their time constants are the CISPR band's (`cispr_band`: A for 9 to 150 kHz, B up to 30 MHz,
+C/D above, `auto` from the center frequency) and the readout says when the plot's RBW is not the one the band measures
+with (200 Hz, 9 kHz, 120 kHz). These are the detectors' time constants, not a calibrated receiver: it is checked against
+the standard's pulse response curves, and this is not.
+
 ## Levels, units and calibration
 
 Besides dB/Hz and dBFS, levels read in dBm, dBm/Hz, dBmV and dBuV (a voltage across 50 ohm: dBuV = dBm + 107). The

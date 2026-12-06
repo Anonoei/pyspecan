@@ -85,6 +85,12 @@ class Sweep(TraceMixin, FreqPlot):
         n = self.plot_nfft()
         return units.rbw(self.source.fs, n, windows.window(self.window, n))
 
+    def row_dt(self) -> float:
+        """A row is a whole sweep: the time the radio listens across all its steps"""
+        start, stop = self.span()
+        n = self.plot_nfft()
+        return len(plan(start, stop, self.source.fs, n)[0]) * int(self.frames) * n / self.source.fs # type: ignore
+
     def measure(self) -> tuple[np.ndarray, np.ndarray]:
         """One sweep: (frequencies, level in the plot's unit)"""
         if not self.source.can_sweep():
@@ -124,6 +130,6 @@ class Sweep(TraceMixin, FreqPlot):
         frame = Frame([Axis(
             xmin=start, xmax=stop, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
             traces=self.shrink(self.trace_list()),
-        )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.avg_readout())
+        )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.avg_readout() + self.weight_readout())
         self.apply_markers(frame)
         return frame

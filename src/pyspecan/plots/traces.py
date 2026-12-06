@@ -3,8 +3,9 @@ reference to compare against"""
 
 import numpy as np
 
-from ..measure import Averager, detector
+from ..measure import Averager, detector, quasipeak
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace
+from .parse import fmt_hz
 from .settings import Setting
 
 
@@ -49,7 +50,9 @@ class HoldMixin:
 
 
 WRITE, AVERAGE, MAX_HOLD, MIN_HOLD, VIEW, BLANK = "clear/write", "average", "max hold", "min hold", "view", "blank"
-TRACE_MODES = (WRITE, AVERAGE, MAX_HOLD, MIN_HOLD, VIEW, BLANK)
+QUASI_PEAK, CISPR_AVG = "quasi-peak", "cispr average"
+TRACE_MODES = (WRITE, AVERAGE, MAX_HOLD, MIN_HOLD, VIEW, BLANK, QUASI_PEAK, CISPR_AVG)
+WEIGHTED = {QUASI_PEAK: "quasi-peak", CISPR_AVG: "average"} # the modes that weigh the rows over time (measure.quasipeak)
 TRACE_COLORS = (YELLOW, RED, BLUE, GREEN)
 TRACE_DEFAULTS = (WRITE, MAX_HOLD, MIN_HOLD, BLANK) # what the PSD had before traces: live, max hold, min hold
 
@@ -60,12 +63,15 @@ class _TraceState:
         self.data: np.ndarray | None = None
         self.smoothed = False
         self.avg: Averager | None = None
+        self.weight: quasipeak.Weighting | None = None
 
 class TraceMixin:
     """Spectrum analyzer style traces: N_TRACES of them, each in a mode of its own and a color of its own
 
     clear/write: the newest row. average: the rows averaged (the "avg" kind over "avg_count" rows). max / min hold:
-    the highest / lowest of every row since the mode was picked. view: frozen, keeps showing what it had.
+    the highest / lowest of every row since the mode was picked. quasi-peak and cispr average: each bin weighed over the
+    rows' time with a CISPR band's time constants (`measure.quasipeak`; the band is "cispr_band"). view: frozen, keeps
+    showing what it had.
     blank: not shown (what it had is kept, "view" shows it again). Picking a mode other than view / blank starts
     the trace over.
 
@@ -82,6 +88,10 @@ class TraceMixin:
         Setting("avg", "Average", "select", default="power", options=("power", "log", "exp"), group="Trace",
                 help="how the average traces average: power (mean in linear power), log (mean of dB), exp (exponential)"),
         Setting("avg_count", "Avg count", "int", default=10, min=1, max=10000, help="rows the average traces average", group="Trace"),
+        Setting("cispr_band", "CISPR band", "select", default="auto", options=("auto", *quasipeak.NAMES), group="Trace",
+                advanced=True, reset=True,
+                help="the time constants of the quasi-peak and cispr average traces: A (9-150 kHz), B (0.15-30 MHz), C/D (30 MHz up), "
+                     "auto from the center frequency"),
         Setting("detector", "Detector", "select", default="peak", options=detector.MODES, help="how bins are reduced to display points",
                 group="Trace", advanced=True),
         Setting("points", "Points", "int", default=1001, min=0, max=65536, step=100, hint="0 = all bins", help="display points, 0 for every bin",
@@ -120,6 +130,10 @@ class TraceMixin:
             for i, t in enumerate(self._traces):
                 if self.mode(i) == AVERAGE:
                     self._traces[i] = _TraceState()
+        elif key == "cispr_band":
+            for i, t in enumerate(self._traces):
+                if self.mode(i) in WEIGHTED:
+                    self._traces[i] = _TraceState()
 
     def fold(self, raw: np.ndarray):
         """Fold the block's (k, n) unsmoothed rows into the traces"""
@@ -139,6 +153,10 @@ class TraceMixin:
                 if t.avg is None:
                     t.avg = Averager(self.avg, self.avg_count) # type: ignore
                 t.data, t.smoothed = t.avg.update(raw), False
+            elif mode in WEIGHTED:
+                if t.weight is None or t.weight.dt != self.row_dt() or t.weight.band != self.cispr():
+                    t.weight = quasipeak.Weighting(WEIGHTED[mode], self.cispr(), self.row_dt())
+                t.data, t.smoothed = t.weight.update(raw), False
             else:
                 if smoothed is None:
                     smoothed = self.smooth(raw) # type: ignore
@@ -148,6 +166,23 @@ class TraceMixin:
                 else:
                     (np.maximum if mode == MAX_HOLD else np.minimum)(t.data, row, out=t.data)
                 t.smoothed = True
+
+    def row_dt(self) -> float:
+        """Seconds between the rows folded into the traces: the frames of a block are back to back"""
+        return self.plot_nfft() / self.source.fs # type: ignore
+
+    def cispr(self) -> quasipeak.Band:
+        """The CISPR band the weighted traces use (the one the center frequency is in, with "auto")"""
+        return quasipeak.band_for(self.source.cf, self.cispr_band) # type: ignore
+
+    def weight_readout(self) -> list[tuple[str, str]]:
+        """The band the quasi-peak and cispr average traces use, and a note when the RBW is not the one it asks for"""
+        if not any(self.mode(i) in WEIGHTED for i in range(self.N_TRACES)):
+            return []
+        band = self.cispr()
+        ratio = self.bin_rbw() / band.rbw # type: ignore
+        note = "" if 0.5 <= ratio <= 2 else f", RBW is {fmt_hz(self.bin_rbw())} not {fmt_hz(band.rbw)}" # type: ignore
+        return [("CISPR", f"band {band.name}{note}")]
 
     def trace_data(self, i: int) -> np.ndarray | None:
         """Trace i at full resolution, as measured (unsmoothed for clear/write and average), None when it has nothing"""

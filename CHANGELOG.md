@@ -29,6 +29,9 @@ PyPI.
 
 ### Added
 
+- An `average` display detector (the mean of the envelope), and the **quasi-peak** and **cispr average** trace modes with
+  the time constants of CISPR band A, B or C/D (`cispr_band`, `auto` from the center frequency); the readout warns when
+  the RBW is not the band's.
 - A spectrum plot has its own **RBW** (`rbw=3k`; `auto`, the default, follows the model's FFT size): it transforms
   with the power of two nearest it for its window, and the model reads blocks long enough for the biggest. **VBW**
   takes a bandwidth too (`vbw=3k`; a bare number is still bins), and linked plots with different RBWs each find their

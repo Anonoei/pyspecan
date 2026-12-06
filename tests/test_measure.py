@@ -230,3 +230,45 @@ def test_nfft_for_rbw_is_the_power_of_two_nearest_in_ratio():
         assert 0.7 < got / target < 1.42, (target, n, got) # nearest power of two: within a factor of sqrt 2
     assert units.nfft_for_rbw(1e6, 1e-3) == 2**20 and units.nfft_for_rbw(1e6, 1e9) == 4 # clamped to 2**20 .. 2**2
     assert units.nfft_for_rbw(1e6, 3e3, "rect") < units.nfft_for_rbw(1e6, 3e3, "flattop") # a wider window needs more bins
+
+def test_average_detector_reads_under_rms_on_noise():
+    from pyspecan.measure import detector
+    rng = np.random.default_rng(0)
+    y = 10 * np.log10(rng.exponential(1.0, 6000)) # noise power bins in dB
+    _, avg = detector.reduce(y, 3, "average")
+    _, rms = detector.reduce(y, 3, "rms")
+    assert np.all(avg < rms) and 0.5 < float(np.mean(rms - avg)) < 3.0 # the mean envelope is under the rms (about 1 dB on noise)
+    tone = np.full(10, -20.0)
+    assert detector.reduce(tone, 2, "average")[1] == pytest.approx([-20.0, -20.0])
+
+def _pulses(n_rows, every, dt_amp=1.0):
+    rows = np.full((n_rows, 1), -120.0) # dB
+    rows[::every] = 20 * np.log10(dt_amp)
+    return rows
+
+def test_quasi_peak_reads_a_carrier_at_its_peak_and_a_slow_pulse_train_under_it():
+    from pyspecan.measure import quasipeak as qp
+    band = qp.band_for(1e6) # band B: charge 1 ms, discharge 160 ms, meter 160 ms
+    assert band.name == "B" and qp.band_for(50e3).name == "A" and qp.band_for(100e6).name == "C/D" and qp.band_for(1e6, "A").name == "A"
+    dt = 1e-3
+    cw = qp.Weighting("quasi-peak", band, dt).update(np.zeros((3000, 1))) # a steady 0 dB carrier
+    assert cw[0] == pytest.approx(0.0, abs=0.2)
+    fast = qp.Weighting("quasi-peak", band, dt).update(_pulses(3000, 2)) # a pulse every 2 ms
+    slow = qp.Weighting("quasi-peak", band, dt).update(_pulses(3000, 100)) # every 100 ms
+    assert slow[0] < fast[0] < cw[0] + 0.2 # the slower the pulses the lower the reading, none over the peak
+    slower = qp.Weighting("quasi-peak", band, dt).update(_pulses(6000, 1000)) # one a second
+    assert slow[0] < -3 and slower[0] < slow[0] - 5 # a 10 Hz train reads under its peak, a 1 Hz one well under that
+
+def test_cispr_average_is_the_mean_of_the_envelope_and_under_quasi_peak():
+    from pyspecan.measure import quasipeak as qp
+    band, dt = qp.band_for(1e6), 1e-3
+    rows = _pulses(3000, 10)
+    av = qp.Weighting("average", band, dt).update(rows)[0]
+    q = qp.Weighting("quasi-peak", band, dt).update(rows)[0]
+    mean_env_db = 20 * np.log10(0.1) # one row in ten is 1, the rest nothing
+    assert av == pytest.approx(mean_env_db, abs=1.5) and av < q < 0.2
+    with pytest.raises(ValueError):
+        qp.Weighting("peak", band, dt)
+    w = qp.Weighting("average", band, dt)
+    w.update(np.zeros((2, 4)))
+    assert w.update(np.zeros((1, 8))).shape == (8,) # another FFT size starts over
