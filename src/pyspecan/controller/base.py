@@ -280,6 +280,30 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             raise ValueError(f"{pid} has no {what} to export")
         return text
 
+    def report(self, title: str = "pyspecan report") -> str:
+        """The latest frames of the plots shown as an HTML page (`plots.report`): the instrument's tuning, and for each plot
+        its drawing, readout, table and the log of its limit verdicts"""
+        from .. import __version__
+        from ..plots import report
+        from ..plots.parse import fmt_hz
+        with self.lock:
+            if not self.latest:
+                raise ValueError("nothing has been drawn yet: step or play first")
+            m = self.model
+            fs = m.get_fs()
+            sink = getattr(self, "sink", None)
+            source = type(sink).__name__ if sink is None else f"{type(sink).__name__} {getattr(sink, 'path', '') or ''}".strip()
+            facts = [("Source", source), ("Center", fmt_hz(m.get_cf())), ("Sample rate", fmt_hz(fs)), ("FFT size", str(m.get_nfft())),
+                     ("Overlap", f"{m.get_overlap():g}"), ("pyspecan", __version__)]
+            sections = []
+            for pid in self.plots.order():
+                frame = self.latest.get(pid)
+                if frame is not None:
+                    plot = self.plots.get(pid)
+                    log = getattr(getattr(plot, "markers", None), "log", None)
+                    sections.append(report.plot_section(pid, plot.NAME, frame, list(log) if log else None))
+            return report.report_html(title, facts, sections)
+
     def plot_action(self, pid: str, action: str):
         """One of a plot's ACTIONS (a PSD's "store ref")"""
         with self.lock:

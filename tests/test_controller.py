@@ -567,3 +567,35 @@ def test_state_recalls_the_layout_model_and_traces(capture):
     with pytest.raises(ValueError, match="base64"):
         c.load_state(json.dumps(broken))
     assert c.plots.get(c.plots.visible()[0]) is back # nothing changed by the failed recall
+
+
+def test_report_is_a_page_with_the_drawing_readout_table_and_limit_log(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    with pytest.raises(ValueError, match="nothing has been drawn"):
+        c.report()
+    pid = c.plots.visible()[0]
+    c.plots.get(pid).markers.add("peak")
+    c.plots.get(pid).markers.add("limit", level=-300.0)
+    c.command("next")
+    page = c.report("Bench & test <1>")
+    assert page.startswith("<!DOCTYPE html>") and "<title>Bench &amp; test &lt;1&gt;</title>" in page
+    assert "<polyline" in page and "RBW" in page and "Sample rate" in page and "10 kHz" in page
+    assert "Limit verdicts" in page and 'class="fail"' in page # the FAIL is marked
+    assert "<script" not in page and "http://" not in page.replace("http://www.w3.org/2000/svg", "")
+
+def test_report_draws_images_and_leaves_out_what_a_page_cannot_show():
+    from pyspecan.plots import report
+    from pyspecan.plots.frame import Band, Marker
+    img = np.arange(64, dtype=np.uint8).reshape(8, 8) * 4
+    ax = Axis(xmin=0, xmax=1, ymin=0, ymax=1, image=Image(img, cmap="hot"), xfmt="time", markers=[Marker(0.5, 0.5, "<m>")],
+              bands=[Band(0.1, 0.2, "#ff0000")])
+    svg = report.axis_svg(ax)
+    assert "data:image/png;base64," in svg and "&lt;m&gt;" in svg and "<rect" in svg
+    assert "not drawn" in report.axis_svg(Axis(projection="3d"))
+    assert "not drawn" in report.axis_svg(Axis(image=Image(img, scroll=True, rows=8)))
+    raw = report.png(np.zeros((3, 2, 3), np.uint8))
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n" and raw.endswith(b"IEND\xaeB`\x82")
+    # a log axis, a log y and nan points must not break the drawing
+    ax = Axis(xmin=10, xmax=1e5, ymin=-9, ymax=-3, xlog=True, yfmt="log10", traces=[Trace(np.array([-5.0, np.nan, -7.0]), np.array([10.0, 100.0, 1e4]))])
+    assert "<polyline" in report.axis_svg(ax) and "1e-6" in report.axis_svg(ax)

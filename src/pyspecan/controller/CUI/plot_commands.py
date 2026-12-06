@@ -201,6 +201,12 @@ class PlotCommands:
         path.write_text(text, encoding="utf-8")
         print(f"  saved {path}")
 
+    def cmd_report(self, args):
+        self._need(args, 1, "report <file> [title]")
+        path = pathlib.Path(args[0]).expanduser()
+        path.write_text(self.report(" ".join(args[1:]) or "pyspecan report"), encoding="utf-8")
+        print(f"  saved {path}")
+
     def cmd_act(self, args):
         self._need(args, 2, "act <id> <action>")
         self.plot_action(args[0], " ".join(args[1:]))

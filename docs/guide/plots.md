@@ -200,6 +200,15 @@ table as CSV, all of it as JSON, or a picture.
 - Console: `export <id> csv|table|json|txt <file>` (txt is the drawing as text).
 - Python: `pyspecan.plots.export.FORMATS[what](frame)`, as [the quickstart](library.md) does.
 
+## Report
+
+A **report** is the shown plots' latest frames as one HTML page that needs nothing to open or print: the instrument's
+tuning, then for each plot its drawing (traces, markers, bands and images; 3D and scrolling histories are left out and
+say so), readout, table and the log of its limit verdicts, with a FAIL marked. The web page's Report button downloads it
+(`GET /api/report?title=...`), the console writes it with `report <file> [title]`, SCPI with `MMEMory:STORe:REPort "file"`,
+and Python with `Controller.report()` (`pyspecan.plots.report` builds the page from frames). It is a snapshot of the last
+frame, so stop where you want it.
+
 ## Update rate
 
 Every plot has "Update every" (blocks): a heavy one (see [Performance](performance.md)) set to 4 renders every 4th

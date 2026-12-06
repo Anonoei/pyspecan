@@ -107,3 +107,10 @@ def test_trg_is_an_external_trigger_the_next_block_carries(instrument):
     assert c.source.external is False # a block with no event
     s.execute("TRIG:IMM")
     assert c.source.external is True
+
+def test_report_is_stored_to_a_file(instrument, tmp_path):
+    c, s = instrument
+    s.execute("INIT")
+    out = tmp_path / "r.html"
+    s.execute(f'MMEM:STOR:REP "{out}"')
+    assert s.execute("SYST:ERR?") == '0,"No error"' and out.read_text().startswith("<!DOCTYPE html>")

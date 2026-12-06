@@ -43,6 +43,16 @@ class API:
             return Response(text, media_type=media,
                             headers={"Content-Disposition": f'attachment; filename="{export_filename(name, what, ext)}"'})
 
+        @self.router.get("/report")
+        def report(title: str = "pyspecan report"):
+            """The plots' latest frames as one HTML page: drawings, readouts, tables and limit logs"""
+            try:
+                html = self.parent.report(title)
+            except ValueError as e:
+                raise HTTPException(404, str(e)) from e
+            return Response(html, media_type="text/html",
+                            headers={"Content-Disposition": 'attachment; filename="pyspecan-report.html"'})
+
         @self.router.get("/radios")
         def radios():
             try:

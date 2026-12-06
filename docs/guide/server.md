@@ -109,7 +109,7 @@ $ printf '*IDN?\nSENS:FREQ:CENT 100M\nINIT\nTRAC:DATA? TRACE1\n' | nc 127.0.0.1 
 
 It sets and reads the tuning, FFT size, sweep time, a plot's RBW, VBW, detector, window, unit and reference level, any
 other plot setting, reads a trace's points, adds markers and reads what they measure, stores and recalls the instrument
-state, and takes `*TRG` as an external trigger event; the commands are listed in `pyspecan.controller.scpi`. Plots are picked by a number after a node (`SENS2:BAND:RES`),
+state, takes `*TRG` as an external trigger event, and writes an HTML report; the commands are listed in `pyspecan.controller.scpi`. Plots are picked by a number after a node (`SENS2:BAND:RES`),
 in layout order. **It has no login, like the page:** the default is `127.0.0.1`, and `--scpi 0.0.0.0:5025` lets anyone who
 can connect retune the radio and write the state files it is given paths for. Keep it on the machine or a private network
 and tunnel to it (`ssh -L 5025:127.0.0.1:5025 pi`).

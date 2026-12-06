@@ -1591,6 +1591,7 @@ function bindInputs() {
     $("btn-stop").onclick = () => cmd("stop");
     $("btn-reset").onclick = () => cmd("reset");
     $("btn-trigger").onclick = () => cmd("trigger");
+    $("btn-report").onclick = () => { window.location = "/api/report"; };
     $("btn-prev").onclick = () => cmd("prev");
     $("btn-next").onclick = () => cmd("next");
     $("btn-add-plot").onclick = (ev) => { ev.stopPropagation(); toggleAddMenu(); };
