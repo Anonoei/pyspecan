@@ -18,9 +18,9 @@ from ..frame import (
     fmt_time,
     time_unit,
 )
-from ..freq import SETTING_CMAP, fmt_hz
-from ..settings import Setting
-from .analyzer import analyzer
+from ..parse import fmt_hz
+from ..settings import SETTING_CMAP, Setting
+from .analyzer import analyzer, fmt_baud
 from .common import SETTING_DECAY, DSPPlot, Job, ResponseMixin
 
 
@@ -92,7 +92,7 @@ class NetworkAnalyzer(ResponseMixin, DSPPlot):
         ]
         delay = -slope / (2 * np.pi) # s, the linear phase taken out
         return Frame(axes, title=self.TITLE, readout=[
-            *self.sel_readout(sel), ("Mod", lk.mod), ("Baud", fmt_hz(lk.baud).replace("Hz", "Bd")),
+            *self.sel_readout(sel), ("Mod", lk.mod), ("Baud", fmt_baud(lk.baud)),
             ("Ripple", f"{np.ptp(mag):.2f} dB p-p"), ("Phase", f"{np.std(ph_dev):.2f}° rms"),
             ("GD", f"{np.ptp(gd_dev) / scale:.3g} {unit} p-p"), ("Delay", fmt_time(delay)),
             ("Es/N0", f"{lk.esn0:.1f} dB"),
@@ -252,7 +252,7 @@ class CyclicSpectrum(DSPPlot):
             readout.append(("Features", self.last["why"]))
         else:
             if feat.baud is not None:
-                readout.append(("Baud", f"{fmt_hz(feat.baud).replace('Hz', 'Bd')} ({feat.baud_from}, {feat.baud_line.db:.1f} dB)"))
+                readout.append(("Baud", f"{fmt_baud(feat.baud)} ({feat.baud_from}, {feat.baud_line.db:.1f} dB)"))
                 for m in (-1, 1):
                     marks.append(Marker(m * feat.baud, 0.0, "baud" if m > 0 else "", RED, kind="vline"))
             else:

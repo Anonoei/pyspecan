@@ -1,0 +1,80 @@
+"""What a controller tells its view: the state (everything shown), the status (what changes while streaming) and what
+plot types there are"""
+import datetime as dt
+
+from ..model.sink.file import FORMATS
+from ..plots import CATEGORIES, PLOTS
+from ..utils.time import strfmt_td
+
+
+class StateMixin:
+    """The state of a Controller as the views read it"""
+    @property
+    def sink(self):
+        return self.model.sink
+
+    def get_status(self) -> dict:
+        """The parts of the state that change while streaming"""
+        status = {"playing": self.playing, "message": self.message}
+        radio = self.sink.live_status()
+        if radio is not None: # what changes block to block, the rest of the radio is in the state
+            status["radio_live"] = radio
+        stream = self.sink.stream_status()
+        if stream is not None:
+            status["stream"] = stream
+        if self.sink.SEEKABLE:
+            status.update({
+                "cur_samp": self.sink.cur_samp,
+                "time_cur": strfmt_td(dt.timedelta(seconds=self.sink.cur_time())),
+            })
+        return status
+
+    def plot_info(self) -> dict:
+        """{plot type: its category and what it does} for the plot types this view draws, see plots.base.About"""
+        types = self.plot_types
+        if self._plot_info is None or self._plot_info[0] != types:
+            self._plot_info = (types, {name: PLOTS.get(name).about() for name in types})
+        return self._plot_info[1]
+
+    def plot_groups(self) -> list[tuple[str, list[str]]]:
+        """[(category, plot types)] in CATEGORIES order, only the ones that have any"""
+        info = self.plot_info()
+        return [(c, [n for n in self.plot_types if info[n]["category"] == c]) for c in CATEGORIES
+                if any(info[n]["category"] == c for n in self.plot_types)]
+
+    def get_state(self, radio: bool = True) -> dict:
+        """Everything a view shows. `radio` False: the radio's state as it was last asked for (it takes calls to the
+        device, and a plot edit does not change it)"""
+        with self.lock:
+            sink = self.sink
+            state = {
+                **self.get_status(),
+                "sink": type(sink).__name__,
+                "fs": str(sink.get_fs()),
+                "cf": str(sink.get_cf()),
+                "nfft": self.model.get_nfft(),
+                "nfft_exp": self.model.get_nfft().bit_length() - 1,
+                "overlap": self.model.get_overlap(),
+                "block_size": self.model.get_block_size(),
+                "sweep": round(self.model.get_sweep_time(), 3),
+                "sweep_samples": self.model.get_sweep_samples(),
+                "show": self.time_show,
+                "plot_types": self.plot_types,
+                "plot_info": self.plot_info(),
+                "categories": list(CATEGORIES),
+                **self.plots.describe(),
+            }
+            if sink.RADIO:
+                if radio or self._radio is None:
+                    self._radio = sink.status()
+                state["radio"] = self._radio
+            if sink.SEEKABLE:
+                state.update({
+                    "path": str(sink.get_path() or ""),
+                    "fmt": sink.get_fmt().name,
+                    "formats": FORMATS,
+                    "max_samp": sink.max_samp,
+                    "time_tot": strfmt_td(dt.timedelta(seconds=sink.tot_time())),
+                })
+            return state
+

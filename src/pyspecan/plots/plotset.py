@@ -3,30 +3,18 @@ import itertools
 import threading
 import time
 import traceback
-from dataclasses import dataclass
 
 from . import tree
 from .base import PLOTS, Plot, default_globals
-from .layout import LayoutSpec, PlotSpec, TabSpec, tab_name, validate
+from .layout import LayoutSpec, PlotSpec, TabSpec, validate
+from .links import Link, LinksMixin
 from .settings import GLOBAL_SETTINGS, by_key
 from .source import Source
+from .tabs import Tab, TabsMixin
 
 WHERE = ("left", "right", "above", "below", "end", "tab")
 
-@dataclass
-class Tab:
-    """A view tab: its name and its split tree of plot ids (None while empty)"""
-    name: str
-    root: "tree.Split | str | None" = None
 
-class Link:
-    """Plots sharing their "link" scope settings, one resolved auto ref level and one marker set"""
-    def __init__(self, lid: str, values: dict, markers=None):
-        self.id = lid
-        self.members: list[str] = []
-        self.values = values  # link scope key -> value
-        self.auto = None      # the ref level "auto" resolved to, shared by the members
-        self.markers = markers
 
 def _changed(settings, values: dict) -> dict:
     """The values of `settings` that differ from their defaults"""
@@ -36,7 +24,7 @@ def _marker_spec(m: dict) -> dict:
     from .markers import MARKER_KINDS  # markers import the plots
     return {"kind": m["kind"], **_changed(MARKER_KINDS.get(m["kind"]).PARAMS, m["params"])}
 
-class PlotSet:
+class PlotSet(TabsMixin, LinksMixin):
     """Owns plot instances by id. Views mirror it in their own widgets.
 
     `tabs` are the view tabs, each a split tree of plot ids; `active` is the one shown, the only one whose plots
@@ -133,54 +121,12 @@ class PlotSet:
             node.sizes = tree.check_sizes(sizes, len(node.children))
 
     # --- tabs --- #
-    def _tab(self, i) -> Tab:
-        if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(self.tabs):
-            raise ValueError(f"unknown tab {i!r}, there are {len(self.tabs)}")
-        return self.tabs[i]
 
-    def visible(self) -> list[str]:
-        """The plot ids of the active tab, in tree order"""
-        return tree.leaves(self.tabs[self.active].root)
 
-    def add_tab(self, name: str | None = None) -> int:
-        """Add an empty tab at the end, returns its index"""
-        with self.lock:
-            names = {t.name for t in self.tabs}
-            if name is None:
-                name = next(f"Tab {n}" for n in itertools.count(len(self.tabs) + 1) if f"Tab {n}" not in names)
-            self.tabs.append(Tab(tab_name(name)))
-            return len(self.tabs) - 1
 
-    def rename_tab(self, i: int, name: str):
-        with self.lock:
-            self._tab(i).name = tab_name(name)
 
-    def remove_tab(self, i: int):
-        """Remove a tab and its plots. The last tab stays"""
-        with self.lock:
-            t = self._tab(i)
-            if len(self.tabs) == 1:
-                raise ValueError("the last tab can not be removed")
-            for pid in tree.leaves(t.root):
-                self.remove(pid)
-            del self.tabs[i]
-            if self.active > i or self.active == len(self.tabs):
-                self.active -= 1
 
-    def move_tab(self, i: int, to: int):
-        """Move tab `i` to index `to`, the active tab stays the active one"""
-        with self.lock:
-            shown = self.tabs[self.active]
-            t = self._tab(i)
-            self._tab(to)
-            del self.tabs[i]
-            self.tabs.insert(to, t)
-            self.active = self.tabs.index(shown)
 
-    def show_tab(self, i: int):
-        with self.lock:
-            self._tab(i)
-            self.active = i
 
     def retype(self, pid: str, name: str):
         """Replace a plot by another type, keeping its place, paused state, link (when the new type can share it)
@@ -195,7 +141,7 @@ class PlotSet:
             new.enabled = old.enabled
             if peer is not None and cls.LINK_DOMAIN is not None and cls.LINK_DOMAIN == self.plots[peer].LINK_DOMAIN:
                 self.link(pid, peer) # the link's markers come back with it, carrying ours too would duplicate them
-            elif cls.MARKERS and getattr(old, "own_markers", None) is not None:
+            elif cls.MARKERS and old.own_markers is not None:
                 new.own_markers = old.own_markers
 
     # --- settings --- #
@@ -234,73 +180,9 @@ class PlotSet:
                 plot.apply(s)
 
     # --- links --- #
-    def linkable(self, pid: str) -> list[str]:
-        """Plots `pid` can be linked to"""
-        dom = self.get(pid).LINK_DOMAIN
-        if dom is None:
-            return []
-        return [o for o, p in self.plots.items() if o != pid and p.LINK_DOMAIN == dom]
 
-    def link(self, pid: str, target: str) -> str:
-        """Link `pid` to `target` (joining target's link if it has one), returns the link id.
-        `pid` takes on the link's values; its markers join the shared set"""
-        with self.lock:
-            plot, other = self.get(pid), self.get(target)
-            if pid == target:
-                raise ValueError("can not link a plot to itself")
-            if plot.LINK_DOMAIN is None or plot.LINK_DOMAIN != other.LINK_DOMAIN:
-                raise ValueError(f"{plot.NAME} can not be linked to {other.NAME}")
-            if plot.link is not None:
-                if plot.link is other.link:
-                    return plot.link.id
-                self.unlink(pid)
-            link = other.link
-            if link is None:
-                link = Link(f"L{next(self._link_ids)}", self._link_values(other), getattr(other, "own_markers", None))
-                self.links[link.id] = link
-                link.members.append(target)
-                other.link = link
-            for k, v in self._link_values(plot).items():
-                link.values.setdefault(k, v) # a key the link lacks keeps the joining plot's value
-            if link.markers is None:
-                link.markers = getattr(plot, "own_markers", None)
-            elif getattr(plot, "own_markers", None) is not None and plot.own_markers is not link.markers:
-                link.markers.merge(plot.own_markers)
-            link.members.append(pid)
-            plot.link = link
-            plot.reset()
-            return link.id
 
-    @staticmethod
-    def _link_values(plot: Plot) -> dict:
-        return {s.key: getattr(plot, s.key) for s in plot.SETTINGS if s.scope == "link"}
 
-    def unlink(self, pid: str):
-        """Take `pid` out of its link keeping the values and markers it had. A link left with one plot goes away"""
-        with self.lock:
-            plot = self.get(pid)
-            link = plot.link
-            if link is None:
-                return
-            self._leave(plot, link, last=False)
-            link.members.remove(pid)
-            if len(link.members) == 1:
-                last = self.plots[link.members[0]]
-                self._leave(last, link, last=True)
-                link.members.clear()
-            if not link.members:
-                del self.links[link.id]
-
-    @staticmethod
-    def _leave(plot: Plot, link: Link, last: bool):
-        for s in plot.SETTINGS:
-            if s.scope == "link" and s.key in link.values:
-                plot._cfg[s.key] = link.values[s.key]
-        if link.markers is not None and hasattr(plot, "own_markers"):
-            plot.own_markers = link.markers if last else link.markers.copy()
-        if link.auto is not None and hasattr(plot, "_auto"):
-            plot._auto = link.auto
-        plot.link = None
 
     # --- layouts --- #
     def clear(self):

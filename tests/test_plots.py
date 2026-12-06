@@ -1291,7 +1291,7 @@ def test_peak_marker_stays_and_steps():
     def at():
         f = p.update()
         return round(next(m.x for m in f.axes[0].markers if m.label == mid))
-    act = lambda a: p.markers.act(mid, a, p, p.last, p.bin_freqs(len(p.last)))
+    act = lambda a: p.marker_action(mid, a)
     assert at() == 100 # the highest
     act("next")
     assert at() == -200
@@ -1315,7 +1315,7 @@ def test_peak_marker_stays_and_steps():
     assert at() == 120 # tracking follows it
     assert p.markers.describe()[0]["actions"] == ["prev", "next", "left", "right"]
     with pytest.raises(ValueError, match="no action"):
-        p.markers.act(p.markers.add("point", freq="0"), "next", p, p.last, p.bin_freqs(len(p.last)))
+        p.marker_action(p.markers.add("point", freq="0"), "next")
 
 def test_peak_marker_is_dragged_by_frequency():
     model = FakeModel(nfft=1024)
@@ -1429,7 +1429,8 @@ def test_every_plot_says_what_it_does():
         assert all(u and u[0].isupper() for u in a["use"]), name
 
 def test_about_of_a_plot_that_says_nothing():
-    from pyspecan.plots.base import Plot, about_text, cost_text
+    from pyspecan.plots.base import Plot
+    from pyspecan.plots.format import about_text, cost_text
     class Bare(Plot):
         """Something an extension added"""
         CATEGORY = "Not a category"
@@ -1599,3 +1600,9 @@ def test_a_failing_plot_is_reported_and_the_others_still_draw(capsys):
     assert seen == [(f"plot {bad} (PSD)", "broken")]
     plots.update() # nobody listening: not silent, the traceback goes to stderr
     assert "RuntimeError: broken" in capsys.readouterr().err
+
+def test_shared_text_the_views_use():
+    from pyspecan.plots.format import export_filename, fmt_log10
+    assert fmt_log10(-3.0) == "1e-3" and fmt_log10(2.0) == "1e2"
+    assert export_filename("Frequency vs Time", "csv", "csv") == "pyspecan-frequency-vs-time.csv"
+    assert export_filename("PSD", "table", "csv") == "pyspecan-psd-table.csv"

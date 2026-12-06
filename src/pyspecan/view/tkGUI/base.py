@@ -23,6 +23,9 @@ LUT = {
     "vi": tk.IntVar,
 }
 
+class ViewConfig:
+    theme = "Dark"
+
 class View(_View):
     """Parent tkGUI view class"""
 
@@ -30,7 +33,7 @@ class View(_View):
         self.root = root or tk.Tk()
         self.root.title("pyspecan")
 
-        theme_mpl.get(kwargs.get("theme", "Dark"))() # Set matplotlib theme
+        theme_mpl.get(kwargs.get("theme", ViewConfig.theme))() # Set matplotlib theme
 
         self._main = ttk.Frame(self.root)
         self._main.pack(expand=True, fill=tk.BOTH)

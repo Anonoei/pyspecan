@@ -2,8 +2,10 @@ import numpy as np
 
 from .base import About, plot
 from .frame import BLUE, Axis, Frame, Trace
-from .freq import FreqPlot, HoldMixin
+from .freq import FreqPlot
 from .settings import override, without
+from .source import SWEPT
+from .traces import HoldMixin
 
 
 @plot("FFT")
@@ -31,7 +33,7 @@ class FFT(HoldMixin, FreqPlot):
         self.reset_hold()
 
     def render(self):
-        spectra = self.source.spectra("swept", self.window)
+        spectra = self.source.spectra(SWEPT, self.window)
         if not len(spectra):
             return None
         mags = np.abs(spectra)

@@ -17,6 +17,9 @@ from numpy.lib.stride_tricks import sliding_window_view
 from ..measure import units, windows
 from ..measure.windows import WindowLUT
 
+SWEPT = "swept" # frame mode: back to back frames, hop nfft
+RT = "rt"       # frame mode: overlapping frames, see Model overlap
+MODES = (SWEPT, RT)
 
 class Stream:
     """Cuts blocks into frames and transforms them, carrying leftover samples between blocks.
@@ -122,6 +125,14 @@ class Source:
         sink = getattr(self.model, "sink", None)
         return getattr(sink, "block_time", None)
 
+    def can_sweep(self) -> bool:
+        """The source is a radio that can be retuned across a span"""
+        return bool(getattr(getattr(self.model, "sink", None), "RADIO", False))
+
+    def sweep(self, freqs, count: int):
+        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn"""
+        return self.model.sink.sweep(freqs, count)
+
     @property
     def fs(self) -> float:
         return self.model.get_fs().raw
@@ -143,9 +154,9 @@ class Source:
         return cf - fs/2, cf + fs/2
 
     def hop(self, mode: str, nfft: int) -> int:
-        if mode == "swept":
+        if mode == SWEPT:
             return nfft
-        if mode == "rt":
+        if mode == RT:
             return max(1, int(nfft * (1 - self.overlap)))
         raise ValueError(f"unknown mode {mode!r}")
 
@@ -158,7 +169,7 @@ class Source:
         stream.advance(self.samples, self.seq)
         return stream
 
-    def spectra(self, mode="swept", window="blackman", nfft: int | None = None, last: bool = False) -> np.ndarray:
+    def spectra(self, mode=SWEPT, window="blackman", nfft: int | None = None, last: bool = False) -> np.ndarray:
         """(k, nfft) complex spectra, centered on cf, of the frames completed by this tick's block (read-only).
         `last`: just the newest frame, for a plot that shows one row"""
         return self._stream(mode, window, nfft).frames(last)

@@ -1,6 +1,7 @@
 """Modulation quality: the selected signal's error vector per symbol and its spectrum"""
 import numpy as np
 
+from ...measure import units
 from ..base import About, plot
 from ..frame import (
     BLUE,
@@ -88,7 +89,7 @@ class ErrorVectorSpectrum(DSPPlot):
             return self.empty([Axis(xfmt="freq", ylabel="dB")], sel, why)
         nfft = int(2 ** np.ceil(np.log2(max(64, 16 * lk.sps))))
         xr, r = pair(lk)
-        g = np.vdot(r, xr) / max(np.vdot(r, r).real, 1e-30) # the received waveform's gain and phase on the ideal
+        g = np.vdot(r, xr) / max(np.vdot(r, r).real, units.FLOOR) # the received waveform's gain and phase on the ideal
         se, ss = welch(xr - g * r, nfft), welch(xr, nfft)
         if self.se is None or len(self.se) != nfft:
             self.se, self.ss = se, ss
@@ -96,9 +97,9 @@ class ErrorVectorSpectrum(DSPPlot):
             self.se, self.ss = self.se * self.decay + se, self.ss * self.decay + ss
         ref = float(self.ss.max()) or 1.0
         f = sel.freq + (np.arange(nfft) - nfft // 2) * (lk.Fs / nfft) # type: ignore
-        sdb, edb = 10 * np.log10(self.ss / ref + 1e-30), 10 * np.log10(self.se / ref + 1e-30)
+        sdb, edb = 10 * np.log10(self.ss / ref + units.FLOOR), 10 * np.log10(self.se / ref + units.FLOOR)
         inband = np.abs(f - sel.freq) <= lk.baud / 2 # type: ignore
-        ratio = 10 * np.log10(np.sum(self.se[inband]) / max(np.sum(self.ss[inband]), 1e-30))
+        ratio = 10 * np.log10(np.sum(self.se[inband]) / max(np.sum(self.ss[inband]), units.FLOOR))
         return Frame([Axis(
             xmin=float(f[0]), xmax=float(f[-1]), xfmt="freq", ymin=max(-100.0, float(edb.min()) - 10), ymax=5.0, ylabel="dB",
             traces=[Trace(sdb, f, color=BLUE, alpha=0.5, width=1.0, name="signal"), Trace(edb, f, color=YELLOW, name="error")],

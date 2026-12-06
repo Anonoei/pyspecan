@@ -9,6 +9,9 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from . import colormap
+from .parse import freq_text
+
 KINDS = ("number", "int", "text", "select", "check")
 SCOPES = ("plot", "link", "global") # where a value lives: in the plot, shared by its link group, shared by every plot
 
@@ -128,24 +131,19 @@ def time_text(value) -> str:
     parse_time(value)
     return str(value).strip()
 
-def _freq_text(value) -> str:
-    """coerce for a frequency like '1.2M', blank stays blank"""
-    from ..obj import Frequency
-    s = str(value).strip()
-    if s:
-        Frequency.get(s)
-    return s
+# the colors of an image
+SETTING_CMAP = Setting("cmap", "Colors", "select", default="magma", options=tuple(colormap.names()), help="image color map", group="Display")
 
 # the signal the DSP plots analyse (pyspecan.plots.dsp), shared by every plot: picking a signal's box on any
 # spectrum selects it for all of them
 ANALYSIS_SETTINGS = (
-    Setting("dsp_freq", "Signal freq", "text", default="", coerce=_freq_text, hint="strongest", flags=("--dsp_freq",),
+    Setting("dsp_freq", "Signal freq", "text", default="", coerce=freq_text, hint="strongest", flags=("--dsp_freq",),
             scope="global", group="Analysis", help="center of the signal the DSP plots analyse, blank for the strongest found"),
-    Setting("dsp_bw", "Signal BW", "text", default="", coerce=_freq_text, hint="as found", flags=("--dsp_bw",),
+    Setting("dsp_bw", "Signal BW", "text", default="", coerce=freq_text, hint="as found", flags=("--dsp_bw",),
             scope="global", group="Analysis", help="its bandwidth, blank for the width the signal search found"),
     Setting("dsp_mod", "Modulation", "select", default="auto", options=("auto", "bpsk", "qpsk", "8psk", "16QAM", "64QAM"),
             flags=("--dsp_mod",), scope="global", group="Analysis", help="the constellation to lock to, 'auto' finds it"),
-    Setting("dsp_baud", "Symbol rate", "text", default="", coerce=_freq_text, hint="auto", flags=("--dsp_baud",),
+    Setting("dsp_baud", "Symbol rate", "text", default="", coerce=freq_text, hint="auto", flags=("--dsp_baud",),
             scope="global", group="Analysis", help="symbol rate when known, like 50k, blank to find it"),
 )
 

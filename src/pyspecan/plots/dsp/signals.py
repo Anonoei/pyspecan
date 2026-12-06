@@ -2,8 +2,8 @@
 import numpy as np
 
 from ..frame import BLUE, GREEN, Band
-from ..freq import fmt_hz
 from ..markers import MarkerKind, Result, marker_kind
+from ..parse import fmt_hz
 from .analyzer import analyzer
 
 EDIT = ("dsp_freq", "dsp_bw") # a box's center and width set the analysed signal (the "Analysis" globals)
@@ -18,13 +18,12 @@ class Signals(MarkerKind):
     COLOR = BLUE
 
     def evaluate(self, ctx, mid, p):
-        an = analyzer(ctx.plot.source)
+        an = analyzer(ctx.source)
         sv = an.signals()
         if sv is None:
             return Result([["-", "no samples"]])
-        sel = an.selection(ctx.plot.dsp_freq, ctx.plot.dsp_bw)
-        shown = getattr(ctx.plot, "last_shown", None)
-        trace = np.asarray(shown if shown is not None and len(shown) == ctx.n else ctx.trace)
+        sel = an.selection(ctx.globals.get("dsp_freq", ""), ctx.globals.get("dsp_bw", ""))
+        trace = np.asarray(ctx.shown if ctx.shown is not None and len(ctx.shown) == ctx.n else ctx.trace)
         floor = float(np.median(trace))
         rows, bands, chosen_any = [], [], False
         for t in sv:

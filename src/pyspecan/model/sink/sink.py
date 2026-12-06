@@ -49,6 +49,10 @@ class Sink:
     def close(self):
         """Let go of the source (a device); nothing to do by default"""
 
+    def sweep(self, freqs, count: int):
+        """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]"""
+        raise NotImplementedError(f"{type(self).__name__} is not a radio")
+
     def status(self) -> dict | None:
         """What the views show about the source of live samples (None: a file)"""
         return None

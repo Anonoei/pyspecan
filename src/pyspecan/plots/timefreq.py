@@ -1,10 +1,11 @@
 """Time-frequency plots beyond the spectrogram: the wavelet scalogram"""
 import numpy as np
 
+from ..measure import units
 from .base import About, Plot, plot
 from .frame import IMAGE, Axis, Frame, Image, fmt_time
-from .freq import SETTING_CMAP, fmt_hz, freq_text, hz
-from .settings import Setting
+from .parse import fmt_hz, freq_text, hz
+from .settings import SETTING_CMAP, Setting
 
 
 @plot("Scalogram")
@@ -75,7 +76,7 @@ class Scalogram(Plot):
                 row += np.add.reduceat(w, e[:-1]) / np.diff(e)
             # per Hz of the wavelet's band, so white noise is flat whatever the scale
             power[k] = row / (sigma * np.sqrt(2 * np.pi))
-        db = 10 * np.log10(power + 1e-30)
+        db = 10 * np.log10(power + units.FLOOR)
         top = float(db.max())
         rng = self.dyn_range # type: ignore
         img = (np.clip((db - (top - rng)) / rng, 0.0, 1.0) * 255).astype(np.uint8)[::-1] # row 0: the highest frequency

@@ -15,6 +15,7 @@ from ...plots import PLOTS, colormap
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args
 from ...view.WEB.base import View as GUI
+from ...view.WEB.base import WebConfig
 from ..base import Controller as _Controller
 from .api import API
 from .websocket import WebSocketManager
@@ -23,8 +24,8 @@ from .wire import Encoder, encode_json
 
 def args_ctrl(parser):
     ctrl = args.get_group(parser, "View (WEB)")
-    ctrl.add_argument("-p", "--port", type=int, default=8000, help="http port")
-    ctrl.add_argument("--host", default="127.0.0.1", help="bind address, use 0.0.0.0 to expose on the network")
+    ctrl.add_argument("-p", "--port", type=int, default=WebConfig.port, help="http port")
+    ctrl.add_argument("--host", default=WebConfig.host, help="bind address, use 0.0.0.0 to expose on the network")
     ctrl.add_argument("--root", default=None, help="restrict the browser's file picker to this directory")
     return ctrl
 

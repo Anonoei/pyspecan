@@ -3,8 +3,9 @@ import numpy as np
 from ..utils import matrix
 from .base import About, plot
 from .frame import IMAGE, LINE, RED, YELLOW, Axis, Frame, Image, Trace
-from .freq import SETTING_CMAP, FreqPlot
-from .settings import Setting, override
+from .freq import FreqPlot
+from .settings import SETTING_CMAP, Setting, override
+from .source import RT
 
 
 @plot("Persistence")
@@ -74,7 +75,7 @@ class PST(FreqPlot):
             self._seen = new.copy()
         else:
             if self.persistence > 0:
-                span = len(rows) * self.source.hop("rt", rows.shape[-1]) / self.source.fs # signal time of this block
+                span = len(rows) * self.source.hop(RT, rows.shape[-1]) / self.source.fs # signal time of this block
                 self._seen *= 0.05 ** (span / self.persistence)
             np.maximum(self._seen, new, out=self._seen)
         if self.ghost <= 0:
@@ -96,7 +97,7 @@ class PST(FreqPlot):
         return out
 
     def render(self):
-        raw = self.psd_rows("rt", smooth=False)
+        raw = self.psd_rows(RT, smooth=False)
         if not len(raw):
             return None
         self.last = raw.mean(axis=0) # what markers measure

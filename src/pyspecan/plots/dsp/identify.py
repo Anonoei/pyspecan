@@ -5,9 +5,8 @@ import numpy as np
 
 from ..base import About, plot
 from ..frame import BLUE, GREEN, LINE, YELLOW, Axis, Band, Frame, Table, TableRow, Trace, fmt_time
-from ..freq import fmt_hz
 from ..settings import Setting
-from .analyzer import NoLock, analyzer
+from .analyzer import NoLock, analyzer, fmt_baud
 from .common import SETTING_DECAY, DSPPlot, Job, welch
 
 SPECTRUM_BINS = 512
@@ -101,7 +100,7 @@ class WaveformID(DSPPlot):
             readout.append(("Is", verdict(w, cm, fk)))
             rows = self.rows(w, cm, fk)
         if lock is not None:
-            rows.append(TableRow("lock", ["Lock", f"{lock.mod} at {fmt_hz(lock.baud).replace('Hz', 'Bd')}, Es/N0 {lock.esn0:.1f} dB"]))
+            rows.append(TableRow("lock", ["Lock", f"{lock.mod} at {fmt_baud(lock.baud)}, Es/N0 {lock.esn0:.1f} dB"]))
         elif why and (res is None or res[0].kind is None):
             rows.append(TableRow("lock", ["Lock", why]))
         readout += self.job.readout()

@@ -6,6 +6,7 @@ Subclasses declare `SETTINGS`, implement `render()` and register with `@plot("Na
 from dataclasses import dataclass
 
 from ..utils.registry import Registry
+from .format import cost_text
 from .frame import LINE, Frame
 from .settings import GLOBAL_SETTINGS, Setting, by_key
 
@@ -31,28 +32,6 @@ class About:
     shows: str
     use: tuple[str, ...] = ()
     cost: float | None = None
-
-def about_text(name: str, a: dict) -> str:
-    """What a plot does as plain text (a tooltip, the console's about): its category, Data, Shows, Use, Cost.
-    `a` is Plot.about()"""
-    lines = [f"{name} ({a['category']})"]
-    if a["data"]:
-        lines.append(f"Data: {a['data']}")
-    if a["shows"]:
-        lines.append(f"Shows: {a['shows']}")
-    if a["use"]:
-        lines += ["Use:", *[f"  • {u}" for u in a["use"]]]
-    if a["cost"]:
-        lines.append(f"Cost: {a['cost']}")
-    return "\n".join(lines)
-
-def cost_text(cost: float | None) -> str:
-    """light / medium / heavy, and the number"""
-    if cost is None:
-        return ""
-    tier = "light" if cost < 2 else "medium" if cost < 10 else "heavy"
-    num = f"{cost:.2g}" if cost < 10 else f"{cost:.0f}"
-    return f"{tier}, about {num}x a PSD"
 
 # every plot has it (added when it registers): heavy plots can skip blocks so the rest of a layout keeps up
 SETTING_EVERY = Setting("every", "Update every", "int", default=1, min=1, max=1000, hint="blocks", group="Display",
@@ -168,6 +147,16 @@ class Plot:
             raise ValueError(f"unknown plot setting {key!r}")
         self.store(s)[key] = s.parse(value)
         self.apply(s)
+
+    own_markers = None # the MarkerSet a plot with markers owns (FreqPlot), None for the others
+
+    def leave_link(self, link, last: bool):
+        """The plot leaves `link`: it keeps the values the link had. `last`: it is the one left, the link goes away
+        and the plot has the link's markers to itself; else a copy of them"""
+        for s in self.SETTINGS:
+            if s.scope == "link" and s.key in link.values:
+                self._cfg[s.key] = link.values[s.key]
+        self.link = None
 
     def apply(self, s: Setting):
         """React to a changed value of `s`"""

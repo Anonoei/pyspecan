@@ -9,11 +9,14 @@ import numpy as np
 
 from ..measure import CCDF as _CCDF
 from ..measure import channel, correlate, units
+from ..measure.units import POWER_UNIT
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
-from .freq import POWER_UNIT, FreqPlot, _ref_level, fmt_hz, freq_text, hz
+from .freq import FreqPlot
+from .parse import fmt_hz, freq_text, hz, ref_level
 from .psd import PSD
 from .settings import Setting, override, parse_time, time_text, without
+from .source import RT
 
 
 def _db(p: float) -> float:
@@ -84,7 +87,7 @@ class PowerVsTime(FreqPlot):
         self._hist = np.empty(0)
 
     def render(self):
-        db = self.psd_rows("rt", smooth=False)
+        db = self.psd_rows(RT, smooth=False)
         if not len(db):
             return None
         fs, n = self.source.fs, db.shape[-1]
@@ -99,7 +102,7 @@ class PowerVsTime(FreqPlot):
         power = np.atleast_1d(channel.band_power(dens, freqs, lo, hi))
         self._hist = np.concatenate((self._hist, units.lin_to_db(power)))[-self.history:] # type: ignore
         h = self._hist
-        dt = self.source.hop("rt", n) / fs
+        dt = self.source.hop(RT, n) / fs
         btm, top = self.y_range(h)
         x = (np.arange(len(h)) - len(h) + 1) * dt
         lin_mean = float(np.mean(units.db_to_lin(h)))
@@ -128,7 +131,7 @@ class Occupancy(FreqPlot):
     )
     MARKERS = False # the % axis is not a level
     SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (
-        Setting("threshold", "Threshold", "text", default="auto", coerce=_ref_level, hint="auto", reset=True, group="Measurement",
+        Setting("threshold", "Threshold", "text", default="auto", coerce=ref_level, hint="auto", reset=True, group="Measurement",
                 help="level a bin must pass to count as occupied ('auto': 10 dB over the median of the first block)"),
         Setting("points", "Points", "int", default=1001, min=0, max=65536, step=100, hint="0 = all bins", group="Display", advanced=True,
                 help="display points (peak detector), 0 for every bin"),
@@ -141,7 +144,7 @@ class Occupancy(FreqPlot):
         self.thr: float | None = None # the threshold in use, resolved from "auto" once
 
     def render(self):
-        rows = self.psd_rows("rt", smooth=False)
+        rows = self.psd_rows(RT, smooth=False)
         if not len(rows):
             return None
         if self.thr is None:

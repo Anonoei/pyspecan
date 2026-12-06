@@ -3,9 +3,12 @@ import numpy as np
 from ..measure import trigger, windows
 from .base import About, plot
 from .frame import BLUE, GREEN, RED, Axis, Band, Frame, Marker, Trace, fmt_time
-from .freq import FreqPlot, RefMixin, TraceMixin, _ref_level, to_psd
+from .freq import FreqPlot, to_psd
+from .parse import ref_level
 from .reduce import envelope
 from .settings import Setting, parse_time, time_text
+from .source import SWEPT
+from .traces import RefMixin, TraceMixin
 
 FREE_RUN, GATED = "free run", "gated"
 
@@ -19,7 +22,7 @@ class GateMixin:
     SETTINGS = (
         Setting("trig_mode", "Trigger", "select", default=FREE_RUN, options=(FREE_RUN, GATED), reset=True, group="Trigger",
                 help="free run: every frame; gated: only the frames while the power is over the gate level"),
-        Setting("gate_level", "Gate level", "text", default="auto", coerce=_ref_level, hint="auto, dBFS", group="Trigger",
+        Setting("gate_level", "Gate level", "text", default="auto", coerce=ref_level, hint="auto, dBFS", group="Trigger",
                 help="power (dBFS) that opens the gate, 'auto' halfway between the floor and the peaks of each block"),
         Setting("gate_delay", "Gate delay", "text", default="", coerce=time_text, hint="0, 10u, 2m", group="Trigger",
                 help="the gate opens this long after the power rises (skip a burst's ramp or preamble)"),
@@ -115,7 +118,7 @@ class PSD(GateMixin, RefMixin, TraceMixin, FreqPlot):
 
     def spectrum_rows(self) -> np.ndarray:
         """The block's unsmoothed psd rows: every swept frame, or gated the frames inside the gate"""
-        return self.gate_rows() if self.gated else self.psd_rows("swept", smooth=False)
+        return self.gate_rows() if self.gated else self.psd_rows(SWEPT, smooth=False)
 
     def render(self):
         raw = self.spectrum_rows()

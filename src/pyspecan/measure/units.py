@@ -43,3 +43,7 @@ def scale(spectra: np.ndarray, fs: float, w: np.ndarray, unit: str = "dB/Hz",
         offset += cal_db - ext_gain_db
     db += p.dtype.type(offset)
     return db
+
+# what the level unit of a plot measures: a power in `dB` or a density in `dB/Hz`
+POWER_UNIT = {"dB/Hz": "dB", "dBFS": "dBFS", "dBm": "dBm", "dBm/Hz": "dBm"}
+DENSITY_UNIT = {"dB/Hz": "dB/Hz", "dBFS": "dBFS/Hz", "dBm": "dBm/Hz", "dBm/Hz": "dBm/Hz"}

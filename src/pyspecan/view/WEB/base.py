@@ -30,11 +30,15 @@ async def _lifespan(_app):
     yield
 
 
+class WebConfig:
+    host = "127.0.0.1"
+    port = 8000
+
 class View(_View):
     """WEB view class, serves the page and static files"""
     def __init__(self, **kwargs):
-        self.host = kwargs.get("host", "127.0.0.1")
-        self.port = int(kwargs.get("port", 8000))
+        self.host = kwargs.get("host", WebConfig.host)
+        self.port = int(kwargs.get("port", WebConfig.port))
         self.on_quit = None
         self.log = logger.new("web")
 

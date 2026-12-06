@@ -9,7 +9,7 @@ from ..specan import SpecAn
 
 
 def _list_radios(device, servers=None):
-    from ..model.sink.live import list_devices, parse_servers, remote_target
+    from ..model.sink.radios import list_devices, parse_servers, remote_target
     target = remote_target(device)
     address = [target.server] if target is not None else []
     print("\n".join(list_devices(address + parse_servers(servers))))

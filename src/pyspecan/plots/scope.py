@@ -14,7 +14,7 @@ import numpy as np
 from ..measure import trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
-from .freq import fmt_hz, freq_text, hz
+from .parse import fmt_hz, freq_text, hz
 from .reduce import COLS, envelope
 from .settings import Setting, parse_time, time_text
 

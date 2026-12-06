@@ -104,7 +104,7 @@ def test_plots_run_on_a_remote_radio(server):
     assert not hosted(server)["sim-0"]["controlled"] and not hosted(server)["sim-0"]["state"]["rx"]
 
 def test_targets_name_a_radio_on_a_server_however_it_is_written(server):
-    from pyspecan.model.sink.live import remote_target
+    from pyspecan.model.sink.radios import remote_target
     t = remote_target("10.0.10.35/hackrf-6")
     assert t.server == "tcp://10.0.10.35:5555" and t.device == "hackrf-6"
     assert remote_target("tcp://10.0.10.35:5556").device is None # the server picks
@@ -120,7 +120,7 @@ def test_targets_name_a_radio_on_a_server_however_it_is_written(server):
 
 @pytest.mark.parametrize("bad", ["tcp:/hackrf", "://host:5555", "tcp://", "tcp://host:5555/a/b"])
 def test_malformed_targets_fail_clearly(bad):
-    from pyspecan.model.sink.live import remote_target
+    from pyspecan.model.sink.radios import remote_target
     with pytest.raises(ValueError):
         remote_target(bad)
 
@@ -159,7 +159,7 @@ def empty_server():
     proc.communicate(timeout=10)
 
 def test_list_shows_hosted_radios_with_the_option_that_picks_each(server):
-    from pyspecan.model.sink.live import list_devices
+    from pyspecan.model.sink.radios import list_devices
     text = "\n".join(list_devices(server))
     assert f"-s live -d {short(server)}/sim-0" in text and "--claim" in text and "free" in text and "idle" in text
     assert f"-d {short(server)}/sim\n" in text + "\n" # the type it can open
@@ -175,7 +175,7 @@ def test_list_cli_flag_prints_and_exits(server, capsys, monkeypatch):
     assert f"on the server {short(server)}:" in capsys.readouterr().out
 
 def test_a_server_address_alone_picks_a_radio(server, empty_server):
-    from pyspecan.model.sink.live import pick_remote
+    from pyspecan.model.sink.radios import pick_remote
     assert pick_remote(server) == "sim-0"             # the one it hosts, to watch
     assert pick_remote(server, claim=True) == "sim-0" # free, so claimable
     assert pick_remote(empty_server) is None          # hosts none: the server chooses a new radio to open
@@ -257,7 +257,7 @@ def test_a_local_radio_comes_before_the_known_servers(server, monkeypatch):
         sink.close()
 
 def test_known_servers_must_be_addresses():
-    from pyspecan.model.sink.live import parse_servers
+    from pyspecan.model.sink.radios import parse_servers
     assert parse_servers(" tcp://a:1 ,tcp://b:2/, tcp://a:1") == ["tcp://a:1", "tcp://b:2"]
     assert parse_servers("radiohost a:1") == ["tcp://radiohost:5555", "tcp://a:1"] # as pysdrlib writes them: host[:port]
     assert parse_servers("") == []

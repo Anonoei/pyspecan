@@ -11,9 +11,9 @@ from ..frame import (
     Axis,
     Frame,
 )
-from ..freq import fmt_hz
+from ..parse import fmt_hz
 from ..settings import Setting
-from .analyzer import SPAN, Lock, NoLock, Selection, analyzer
+from .analyzer import SPAN, Lock, NoLock, Selection, analyzer, fmt_baud
 
 SETTING_DECAY = Setting("decay", "Decay", "number", default=0.6, min=0.0, max=1.0, step=0.05, group="Display",
                         help="how much of the earlier blocks stays each refresh, 0 shows only the latest")
@@ -57,7 +57,7 @@ class DSPPlot(Plot):
 
     @staticmethod
     def lock_readout(lk: Lock) -> list[tuple[str, str]]:
-        return [("Mod", lk.mod), ("Baud", fmt_hz(lk.baud).replace("Hz", "Bd")), ("Roll-off", f"{lk.beta:g}"),
+        return [("Mod", lk.mod), ("Baud", fmt_baud(lk.baud)), ("Roll-off", f"{lk.beta:g}"),
                 ("Es/N0", f"{lk.esn0:.1f} dB"), ("EVM", f"{lk.evm:.1f}%"), ("CFO", fmt_hz(lk.cfo))]
 
     def empty(self, axes: list[Axis], sel, why: str) -> Frame:

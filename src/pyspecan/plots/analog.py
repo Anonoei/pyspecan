@@ -5,12 +5,14 @@ from ..measure import units
 from ..measure.windows import WindowLUT
 from .base import About, Plot, plot
 from .frame import YELLOW, Axis, Frame, Trace
-from .freq import fmt_hz, freq_text, hz, to_psd
+from .freq import to_psd
+from .parse import fmt_hz, freq_text, hz
 from .settings import Setting
+from .source import RT
 
 
 def _db(v: float) -> float:
-    return float(10 * np.log10(max(v, 1e-30)))
+    return float(10 * np.log10(max(v, units.FLOOR)))
 
 @plot("Phase Noise")
 class PhaseNoise(Plot):
@@ -56,7 +58,7 @@ class PhaseNoise(Plot):
     def render(self):
         src = self.source
         nfft = self.pn_nfft or src.nfft
-        spectra = src.spectra("rt", self.window, nfft)
+        spectra = src.spectra(RT, self.window, nfft)
         if len(spectra):
             lin = units.db_to_lin(to_psd(spectra, src.fs, self.window, "dB/Hz")).mean(axis=0) # power per Hz
             if self.avg is None or len(self.avg) != nfft:
@@ -94,7 +96,7 @@ class PhaseNoise(Plot):
             keep = cnt > 0
             x = (np.bincount(j, off, self.smooth) / np.maximum(cnt, 1))[keep]
             y = (np.bincount(j, rel, self.smooth) / np.maximum(cnt, 1))[keep]
-        ydb = 10 * np.log10(np.maximum(y, 1e-30))
+        ydb = 10 * np.log10(np.maximum(y, units.FLOOR))
         lo = hz(self.int_lo, off[0]) if self.int_lo else off[0]
         hi = hz(self.int_hi, off[-1]) if self.int_hi else off[-1]
         band = (off >= lo) & (off <= hi)

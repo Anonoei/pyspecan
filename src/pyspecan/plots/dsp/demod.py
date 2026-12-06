@@ -18,9 +18,8 @@ from ..frame import (
     TableRow,
     Trace,
 )
-from ..freq import SETTING_CMAP
 from ..reduce import accumulate, density, log_image
-from ..settings import Setting
+from ..settings import SETTING_CMAP, Setting
 from .common import PATH_UP, SETTING_DECAY, DSPPlot, error_summary, eye_points
 
 

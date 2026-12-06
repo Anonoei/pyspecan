@@ -13,13 +13,18 @@ from ...obj import Frequency
 from .sink import Sink
 
 
+class TcpIqConfig:
+    port = 1234
+    timeout = 1.0 # [s] to wait for a block of samples
+    fmt = "cf32"
+
 def args_tcpiq(sink):
     sink.add_argument("--tcp_host", default=None, help="client: server to connect to; server: address to listen on (default: all interfaces)")
-    sink.add_argument("--tcp_port", default=1234, type=int, help="TCP port")
+    sink.add_argument("--tcp_port", default=TcpIqConfig.port, type=int, help="TCP port")
     sink.add_argument("--tcp_listen", action="store_true", help="be the server and wait for a sender to connect")
-    sink.add_argument("--tcp_timeout", default=1.0, type=float, help="seconds to wait for a block of samples")
-    sink.add_argument("--tcp_fmt", default="cf32", choices=pysdrlib.tcpiq.FORMATS,
-                      help="what the sender sends: cf32 (two float32, GNU Radio), ci16 (two int16), cu8 (RTL-SDR)... (default: cf32)")
+    sink.add_argument("--tcp_timeout", default=TcpIqConfig.timeout, type=float, help="seconds to wait for a block of samples")
+    sink.add_argument("--tcp_fmt", default=TcpIqConfig.fmt, choices=pysdrlib.tcpiq.FORMATS,
+                      help=f"what the sender sends: cf32 (two float32, GNU Radio), ci16 (two int16), cu8 (RTL-SDR)... (default: {TcpIqConfig.fmt})")
 
 class SinkTcpIq(Sink):
     __slots__ = ("dev", "timeout", "_prev", "listen", "address", "_watch", "_stop")
@@ -27,12 +32,12 @@ class SinkTcpIq(Sink):
     MISMATCH_POLLS = 6   # a rate off for this many looks in a row (about 3 s) is logged, once per sender
     def __init__(self, model, **kwargs):
         super().__init__(model, **kwargs)
-        self.timeout = float(kwargs.get("tcp_timeout", 1.0))
+        self.timeout = float(kwargs.get("tcp_timeout", TcpIqConfig.timeout))
         self._prev = None # the last block's RxMeta, to tell whether the next follows it
         host = kwargs.get("tcp_host", None)
-        port = int(kwargs.get("tcp_port", 1234))
+        port = int(kwargs.get("tcp_port", TcpIqConfig.port))
         listen = bool(kwargs.get("tcp_listen", False))
-        fmt = kwargs.get("tcp_fmt") or "cf32"
+        fmt = kwargs.get("tcp_fmt") or TcpIqConfig.fmt
 
         self.listen = listen
         self._watch: threading.Thread | None = None

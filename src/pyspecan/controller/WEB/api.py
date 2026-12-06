@@ -1,6 +1,8 @@
 """HTTP API"""
 from fastapi import APIRouter, HTTPException, Response
 
+from ...plots.format import export_filename
+
 
 class API:
     def __init__(self, parent):
@@ -31,10 +33,8 @@ class API:
             except (ValueError, KeyError) as e:
                 raise HTTPException(404, str(e)) from e
             ext, media = ("json", "application/json") if what == "json" else ("csv", "text/csv")
-            stem = "".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-")
-            suffix = "-table" if what == "table" else ""
             return Response(text, media_type=media,
-                            headers={"Content-Disposition": f'attachment; filename="pyspecan-{stem}{suffix}.{ext}"'})
+                            headers={"Content-Disposition": f'attachment; filename="{export_filename(name, what, ext)}"'})
 
         @self.router.get("/radios")
         def radios():

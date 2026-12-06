@@ -4,9 +4,8 @@ import numpy as np
 from ..utils import ComplexPMF
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, IMAGE, LINE, RED, SCATTER, THREE_D, YELLOW, Axis, Frame, Image, Trace
-from .freq import SETTING_CMAP
 from .reduce import accumulate, density, log_image
-from .settings import Setting
+from .settings import SETTING_CMAP, Setting
 
 SETTING_COUNT = Setting("count", "Samples", "int", default=0, min=0, step=256, hint="0 = fft size", help="samples to plot, 0 for one FFT worth", group="Timebase")
 

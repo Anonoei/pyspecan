@@ -6,9 +6,9 @@ import numpy as np
 
 from ..base import About, Plot, plot
 from ..frame import GREEN, LINE, RED, Axis, Frame, Table, TableRow, Trace
-from ..freq import fmt_hz, freq_text, hz
+from ..parse import fmt_hz, freq_text, hz
 from ..settings import Setting
-from .analyzer import analyzer
+from .analyzer import analyzer, fmt_baud, parse_baud
 
 HISTORY = 200 # blocks the message counts are drawn over
 EPOCH_PLAUSIBLE = 946684800.0 # 2000-01-01: a time later than this is a date, earlier is seconds into a file
@@ -115,7 +115,7 @@ class Decode(Plot):
         """The Decoder for these settings, a new one when they (or the source's tuning) changed"""
         from rpps.profile import Decoder
         fs, cf = self.source.fs, self.source.cf
-        baud = hz(self.baud, 0.0) if self.baud else None
+        baud = parse_baud(self.baud)
         kinds = [k.strip() for k in self.kinds.split(",") if k.strip()] or None
         key = (self.profile, baud, tuple(kinds or ()), round(offset, 1), bw, fs, cf, self.fill, self.source.epoch)
         if key != self._key:
@@ -165,7 +165,7 @@ class Decode(Plot):
             readout.append(("State", f"{state}: {st['why']}" if st.get("why") else state))
             readout.append(("Messages", f"{st.get('good', 0)} good, {st.get('failed', 0)} failed"))
             if st.get("baud"):
-                readout.append(("Rate", fmt_hz(st["baud"]).replace("Hz", "Bd")))
+                readout.append(("Rate", fmt_baud(st["baud"])))
             if st.get("load") is not None:
                 load = st["load"]
                 readout.append(("Load", f"{load:.0%}" + (" - can't keep up" if load > 1 else "")))

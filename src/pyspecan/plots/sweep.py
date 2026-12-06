@@ -6,8 +6,10 @@ import numpy as np
 from ..measure import units, windows
 from .base import About, plot
 from .frame import LINE, Axis, Frame
-from .freq import FreqPlot, TraceMixin, fmt_hz, freq_text, hz, to_psd
+from .freq import FreqPlot, to_psd
+from .parse import fmt_hz, freq_text, hz
 from .settings import Setting
+from .traces import TraceMixin
 
 KEEP = 0.8 # of each step's span is used: the edges roll off in the radio's filters
 
@@ -84,8 +86,7 @@ class Sweep(TraceMixin, FreqPlot):
 
     def measure(self) -> tuple[np.ndarray, np.ndarray]:
         """One sweep: (frequencies, level in the plot's unit)"""
-        sink = self.source.model.sink
-        if not hasattr(sink, "sweep"):
+        if not self.source.can_sweep():
             raise ValueError("needs a live radio (-s live)")
         fs, nfft = self.source.fs, self.source.nfft
         start, stop = self.span()
@@ -93,7 +94,7 @@ class Sweep(TraceMixin, FreqPlot):
         frames = int(self.frames)
         lo = nfft // 2 - keep // 2
         freqs, levels = [], []
-        for f, x in sink.sweep(centers, nfft * frames):
+        for f, x in self.source.sweep(centers, nfft * frames):
             spectra = np.fft.fftshift(np.fft.fft(x.reshape(frames, nfft) * windows.window(self.window, nfft), axis=1), axes=1)
             db = to_psd(spectra, fs, self.window, self.unit, self.cal_db, self.ext_gain)[:, lo:lo + keep] # corrected for the whole window
             levels.append(10 * np.log10(np.mean(10 ** (db / 10), axis=0))) # the frames averaged in power

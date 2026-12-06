@@ -567,7 +567,7 @@ def test_frame_raster_draws_a_period_only_once_it_repeats():
     """One search's chance period does not flash a raster up, nor one miss take a confirmed one away"""
     from types import SimpleNamespace as NS
 
-    from pyspecan.plots.dsp.structure import DROP, FrameRaster
+    from pyspecan.plots.dsp.structure.frames import DROP, FrameRaster
     fr = FrameRaster.__new__(FrameRaster) # confirm() only needs its own state
     fr._shown, fr._streak = None, []
     res = lambda P: (NS(period=P) if P else None, None, None, [], 1000)

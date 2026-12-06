@@ -15,10 +15,11 @@ from ... import logger
 from ...backend.tk import theme as theme_tk
 from ...model.model import Model
 from ...plots import GLOBAL_SETTINGS
-from ...plots.base import about_text
+from ...plots.format import about_text
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args, dialog
 from ...view.tkGUI.base import View as GUI
+from ...view.tkGUI.base import ViewConfig
 from ...view.tkGUI.tooltip import Tooltip
 from ..base import Controller as _Controller
 from .panels import PanelController
@@ -27,12 +28,9 @@ from .sink import Sink
 POLL = 20 # [ms] between checks for new frames
 LAYOUT_FILES = [("pyspecan layout", "*.json"), ("All files", "*")]
 
-class TkConfig:
-    theme = "Dark"
-
 def args_ctrl(parser):
     ctrl = args.get_group(parser, "View (tkGUI)")
-    ctrl.add_argument("--theme", default=TkConfig.theme, choices=[k for k in theme_tk.theme.keys()])
+    ctrl.add_argument("--theme", default=ViewConfig.theme, choices=[k for k in theme_tk.theme.keys()])
     return ctrl
 
 class Controller(_Controller):
@@ -63,7 +61,7 @@ class Controller(_Controller):
             entry.bind("<Return>", lambda e, k=key: self.commit(k))
             entry.bind("<FocusOut>", lambda e, k=key: self.commit(k) if self._var(k).get() != self._shown.get(k) else None)
 
-        style = kwargs.get("theme", TkConfig.theme)
+        style = kwargs.get("theme", ViewConfig.theme)
         theme_tk.get(style)(self.view.root) # pyright: ignore[reportCallIssue]
 
         self.global_vars: dict[str, tk.StringVar] = {}

@@ -5,14 +5,15 @@ import numpy as np
 
 from .base import About, plot
 from .frame import BLUE, IMAGE, LINE, THREE_D, YELLOW, Axis, Frame, Image, Surface, Trace
-from .freq import SETTING_CMAP, FreqPlot
-from .settings import Setting, override
+from .freq import FreqPlot
+from .settings import SETTING_CMAP, Setting, override
+from .source import MODES, RT, SWEPT
 
 
 class _Spectrogram(FreqPlot):
     """Spectrogram, newest on top. Subclasses pick how the block is framed (FRAMING) and reduced"""
     FEATURES = frozenset({IMAGE})
-    FRAMING = "swept"
+    FRAMING = SWEPT
     SETTINGS = override(FreqPlot.SETTINGS, ref_level={"reset": True}, scale_div={"reset": True}) + (
         SETTING_CMAP,
         Setting("max_count", "History", "int", default=256, min=1, max=4096, reset=True, group="Display", hint="rows"),
@@ -63,7 +64,7 @@ class SPG(_Spectrogram):
     )
 
     def raw_rows(self):
-        return self.psd_rows("swept", smooth=False, last=True)
+        return self.psd_rows(SWEPT, smooth=False, last=True)
 
 @plot("RT Spectrogram")
 class RTSPG(_Spectrogram):
@@ -79,7 +80,7 @@ class RTSPG(_Spectrogram):
     )
 
     def raw_rows(self):
-        rows = self.psd_rows("rt", smooth=False)
+        rows = self.psd_rows(RT, smooth=False)
         return rows.mean(axis=0, keepdims=True) if len(rows) else rows
 
 @plot("3D Spectrogram")
@@ -97,7 +98,7 @@ class SPG3D(FreqPlot):
     )
     FEATURES = frozenset({LINE, THREE_D})
     SETTINGS = FreqPlot.SETTINGS + (
-        Setting("framing", "Rows", "select", default="swept", options=("swept", "rt"), reset=True, group="Display",
+        Setting("framing", "Rows", "select", default=SWEPT, options=MODES, reset=True, group="Display",
                 help="swept: the last frame of each refresh, rt: the mean of the block's overlapped frames"),
         Setting("max_count", "History", "int", default=32, min=2, max=256, reset=True, group="Display", hint="rows"),
         Setting("points", "Points", "int", default=256, min=16, max=4096, step=64, group="Display", advanced=True,
@@ -109,10 +110,10 @@ class SPG3D(FreqPlot):
         self.rows: deque = deque(maxlen=self.max_count) # (x, y) of the reduced rows, newest first
 
     def render(self):
-        raw = self.psd_rows("swept" if self.framing == "swept" else "rt", smooth=False)
+        raw = self.psd_rows(self.framing, smooth=False)
         if not len(raw):
             return None
-        self.last = raw[-1] if self.framing == "swept" else raw.mean(axis=0)
+        self.last = raw[-1] if self.framing == SWEPT else raw.mean(axis=0)
         x, y = self.reduced(self.smooth(self.last), self.points)
         if self.rows and len(self.rows[0][1]) != len(y): # the fft size changed
             self.rows.clear()
@@ -156,7 +157,7 @@ class SurfaceSpectrogram(FreqPlot):
     FEATURES = frozenset({THREE_D})
     SETTINGS = FreqPlot.SETTINGS + (
         SETTING_CMAP,
-        Setting("framing", "Rows", "select", default="swept", options=("swept", "rt"), reset=True, group="Display",
+        Setting("framing", "Rows", "select", default=SWEPT, options=MODES, reset=True, group="Display",
                 help="swept: the last frame of each refresh, rt: the mean of the block's overlapped frames"),
         Setting("max_count", "History", "int", default=64, min=4, max=512, reset=True, group="Display", hint="rows"),
         Setting("points", "Points", "int", default=192, min=16, max=2048, step=32, reset=True, group="Display", advanced=True,
@@ -168,10 +169,10 @@ class SurfaceSpectrogram(FreqPlot):
         self.rows: deque = deque(maxlen=self.max_count) # reduced rows in dB, newest first
 
     def render(self):
-        raw = self.psd_rows("swept" if self.framing == "swept" else "rt", smooth=False)
+        raw = self.psd_rows(self.framing, smooth=False)
         if not len(raw):
             return None
-        self.last = raw[-1] if self.framing == "swept" else raw.mean(axis=0)
+        self.last = raw[-1] if self.framing == SWEPT else raw.mean(axis=0)
         _, y = self.reduced(self.smooth(self.last), self.points)
         if self.rows and len(self.rows[0]) != len(y):
             self.rows.clear()
