@@ -7,6 +7,7 @@ websocket and sends back `cmd` / `set` / `plot` messages. Everything else
 import asyncio
 import json
 import pathlib
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -41,6 +42,7 @@ class Controller(_Controller):
         if self.root is not None and not kwargs.get("record_dir"):
             self.record_dir = self.root # recordings land where the browser can open them
 
+        self._worker = ThreadPoolExecutor(1, thread_name_prefix="ws-message") # messages wait for the lock here, not in the shared pool
         self.ws = WebSocketManager(self)
         self.encoder = Encoder()
         self.api = API(self)
@@ -67,7 +69,7 @@ class Controller(_Controller):
                     if msg.get("type") == "visible": # the page went to / came back from the background
                         self.ws.set_visible(client_id, bool(msg.get("value")))
                         continue
-                    error = await asyncio.to_thread(self.handle_message, msg) # it waits for the lock a block holds
+                    error = await asyncio.get_running_loop().run_in_executor(self._worker, self.handle_message, msg) # it waits for the lock a block holds
                     if error:
                         await self.ws.send(client_id, {"type": "error", "data": error})
             except WebSocketDisconnect:

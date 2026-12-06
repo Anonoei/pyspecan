@@ -58,8 +58,6 @@ class ConsoleLine:
 
     def state(self) -> str:
         c = self.ctrl
-        if c.message.startswith("ERROR"):
-            return c.message
         if c.message:
             return c.message
         if not c.playing:

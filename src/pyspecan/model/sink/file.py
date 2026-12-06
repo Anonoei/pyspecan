@@ -99,6 +99,7 @@ class SinkFile(Sink):
         self.dev.reset()
 
     def next(self, count: int):
+        """The next `count` samples; the last block of a file is whatever is left (shorter), plots handle short blocks"""
         at = self.dev.cur_samp
         samples = self.dev.read(count) # opens the file on the first read; at the end what is left, then nothing
         if not len(samples):

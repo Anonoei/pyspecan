@@ -5,6 +5,14 @@ PyPI.
 
 ## Unreleased
 
+### Fixed
+
+- A plot that fails on one block no longer leaves its error in the status until you act: it clears when the next block
+  renders cleanly (the traceback still goes to stderr and the log).
+- A NaN or zero-power bin no longer turns the whole spectrogram image to noise.
+- The last, shorter block of a file is documented and tested; web messages wait for the controller lock on their own
+  worker thread instead of the shared pool; `Stream.win` is the plain window again.
+
 ## 0.8.0 (2026-12-06)
 
 ### Upgrading

@@ -37,6 +37,8 @@ class PlaybackMixin:
         with self.lock:
             if not self.playing:
                 return False
+            if self.message.startswith("ERROR"): # a plot that failed once: gone when the next block renders cleanly
+                self.message = ""
             try:
                 valid = self.step()
                 if not valid:

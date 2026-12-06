@@ -495,3 +495,25 @@ def test_the_terminal_line_is_for_the_event_driven_views_and_can_be_turned_off(c
     from pyspecan.controller.WEB.base import Controller as WEB
     assert WEB.CONSOLE_STATUS and not CUI.CONSOLE_STATUS and not Controller.CONSOLE_STATUS
     assert make(capture, no_status=True).no_status and not make(capture).no_status
+
+def test_a_plot_error_clears_when_the_next_block_renders(capture):
+    c = make(capture, show=0)
+    c.setting("show", 0)
+    c.command("start")
+    c.message = "ERROR: ValueError: one bad block"
+    assert c.tick()
+    assert c.message == ""
+
+def test_the_last_block_is_what_is_left(capture):
+    c = make(capture)
+    c.setting("sweep", 400) # 4000 samples a block: the third has 2000
+    assert FS % c.model.get_block_size()
+    while c.step():
+        pass
+    assert c.sink.cur_samp == FS # the short tail was played, not dropped
+
+def test_spectrogram_image_survives_nan_and_zero_bins():
+    from pyspecan.plots.reduce import db_image
+    db = np.full((4, 8), -60.0); db[1, 2] = np.nan; db[2, 3] = -np.inf
+    im = db_image(db)
+    assert im.dtype == np.uint8 and im.shape == (4, 8) and im.max() >= 254 and im[1, 2] > 250 and im[1, 2] == im[0, 0]

@@ -30,8 +30,9 @@ class Stream:
         self.hop = hop
         self.win = np.asarray(WindowLUT[window](nfft), dtype=np.float32) # float32 keeps the fft complex64
         self._center = nfft % 2 == 1
-        if not self._center: # fft(x * (-1)**n) is fftshift(fft(x)) for an even size: the centering costs no extra pass
-            self.win = self.win * np.where(np.arange(nfft) % 2, -1.0, 1.0).astype(np.float32)
+        self._mod = self.win # fft(x * (-1)**n) is fftshift(fft(x)) for an even size: the centering costs no extra pass
+        if not self._center:
+            self._mod = self.win * np.where(np.arange(nfft) % 2, -1.0, 1.0).astype(np.float32)
         self.carry = np.empty(0, dtype=np.complex64)
         self.seen = -2        # tick of the last block consumed
         self._frames: np.ndarray | None = None # (k, nfft) frames of the block (a view), before the transform
@@ -40,7 +41,7 @@ class Stream:
         self._psd: dict = {}                    # (key, last) -> a dB conversion of them, for this block
 
     def _fft(self, view: np.ndarray) -> np.ndarray:
-        out = np.fft.fft(view * self.win, axis=1)
+        out = np.fft.fft(view * self._mod, axis=1)
         if self._center:
             out = np.fft.fftshift(out, axes=1)
         out.setflags(write=False)

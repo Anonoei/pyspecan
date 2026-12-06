@@ -38,7 +38,9 @@ IMAGE_ROWS = 512 # image rows drawn at most (rows beyond are max-pooled)
 
 def db_image(db: np.ndarray, span: float = 50.0) -> np.ndarray:
     """dB rows as a uint8 image over the top `span` dB, the newest (last) row on top"""
-    top = float(np.max(db)) if db.size else 0.0
+    finite = db[np.isfinite(db)]
+    top = float(finite.max()) if finite.size else 0.0 # a NaN or -inf bin must not blank the whole history
+    db = np.nan_to_num(db, nan=top - span, neginf=top - span, posinf=top)
     im = np.clip((db - (top - span)) * (255.0 / span), 0, 255).astype(np.uint8)
     if len(im) > IMAGE_ROWS:
         k = int(np.ceil(len(im) / IMAGE_ROWS))
