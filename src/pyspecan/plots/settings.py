@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from . import colormap
-from .parse import baud_text, freq_text
+from .parse import antenna_text, baud_text, freq_text
 
 KINDS = ("number", "int", "text", "select", "check")
 SCOPES = ("plot", "link", "global") # where a value lives: in the plot, shared by its link group, shared by every plot
@@ -152,4 +152,7 @@ GLOBAL_SETTINGS = (
             help="auto: the radio's own level calibration (pysdrlib) when it has one, else Cal; manual: always Cal"),
     Setting("ext_gain", "Ext gain (dB)", "number", default=0.0, step=1, reset=True, flags=("--ext_gain",), scope="global", group="Calibration",
             help="gain ahead of the receiver, removed from dBm readings"),
+    Setting("antenna", "Antenna factor", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--antenna",), scope="global",
+            group="Calibration", help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
+            "interpolated between points"),
 ) + (ANALYSIS_SETTINGS if HAVE_RPPS else ())

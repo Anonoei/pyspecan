@@ -106,7 +106,7 @@ class Sweep(TraceMixin, FreqPlot):
             db = to_psd(spectra, fs, self.window, self.unit, *self.calibration())[:, lo:lo + keep] # corrected for the whole window
             levels.append(10 * np.log10(np.mean(10 ** (db / 10), axis=0))) # the frames averaged in power
             freqs.append(f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft))
-        freqs, levels = np.concatenate(freqs), np.concatenate(levels)
+        freqs, levels = np.concatenate(freqs), np.concatenate(levels) + self.factor(np.concatenate(freqs))
         inside = (freqs >= start) & (freqs <= stop)
         return freqs[inside], levels[inside]
 

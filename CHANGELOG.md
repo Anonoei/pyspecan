@@ -40,6 +40,8 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **dBuV/m** level unit: dBuV plus an antenna factor table (`--antenna file.csv`, a CSV of `frequency, dB`, interpolated),
+  on the spectra, Sweep and Zero Span.
 - **Pulse** plot: each block's pulses found at the 50% crossings between the base and top levels, with width, rise and
   fall (10 to 90%), period, duty, top and peak level, droop and overshoot in a table, and the repetition rate and jitter.
 - An `average` display detector (the mean of the envelope), and the **quasi-peak** and **cispr average** trace modes with

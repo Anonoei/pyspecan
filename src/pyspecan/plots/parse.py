@@ -13,6 +13,14 @@ def freq_text(value) -> str:
         units.parse_hz(s)
     return s
 
+def antenna_text(value) -> str:
+    """coerce for the text setting naming a correction table's CSV file: blank for none, else a file that reads"""
+    from ..measure import correction
+    s = str(value).strip()
+    if s:
+        correction.load(s)
+    return s
+
 def freq_list_text(value) -> str:
     """coerce for text settings holding a comma separated list of frequencies"""
     parts = [p.strip() for p in str(value).split(",") if p.strip()]

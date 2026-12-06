@@ -342,3 +342,21 @@ def test_pulse_measure_skips_pulses_cut_by_the_record():
     env = _pulse_train()[700:20000 - 2500] # cut inside the first pulse and inside the last
     ps, _, _ = pulse.measure(env, 1e6)
     assert len(ps) == 3 and all(p.start > 1e-3 for p in ps)
+
+
+def test_correction_table_parses_interpolates_and_rejects_bad_files(tmp_path):
+    from pyspecan.measure import correction
+    t = correction.parse("# antenna\nfreq,factor\n30M, 10\n100M, 20\n1G, 30 # high\n")
+    assert list(t.freq) == [30e6, 100e6, 1e9]
+    assert t.at([30e6, 65e6, 100e6, 10e6, 2e9]) == pytest.approx([10, 15, 20, 10, 30]) # held at the ends
+    assert t.covers(40e6, 900e6) and not t.covers(10e6, 900e6)
+    for bad, word in (("", "no points"), ("1M, 1\n1M, 2", "increase"), ("1M\n", "expected"), ("1M, 1\nx, y", "line 2")):
+        with pytest.raises(ValueError, match=word):
+            correction.parse(bad)
+    f = tmp_path / "af.csv"
+    f.write_text("1M, 5\n2M, 7\n")
+    assert correction.load(str(f)).at([1.5e6])[0] == pytest.approx(6.0)
+    f.write_text("1M, 5\n2M, 9\n")
+    assert correction.load(str(f)).at([1.5e6])[0] == pytest.approx(7.0) # read again after a change
+    with pytest.raises(ValueError, match="can not read"):
+        correction.load(str(tmp_path / "missing.csv"))

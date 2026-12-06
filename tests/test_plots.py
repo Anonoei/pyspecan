@@ -1986,3 +1986,30 @@ def test_pulse_plot_with_no_pulses_says_so():
     src.tick()
     r = dict(p.update().readout)
     assert r["Pulses"].startswith("none")
+
+
+def test_dbuv_per_m_adds_the_antenna_factor_per_bin_and_needs_a_table(tmp_path):
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    model.samples = _burst(amp=0.1)
+    src.tick()
+    af = tmp_path / "af.csv"
+    af.write_text("-500k, 10\n500k, 30\n") # baseband, 10 dB at the left edge and 30 at the right
+    base = PLOTS.get("PSD")(src, unit="dBuV", cal_db=-10.0, smooth=False, vbw=0)
+    p = PLOTS.get("PSD")(src, unit="dBuV/m", cal_db=-10.0, antenna=str(af), vbw=0)
+    a, b = base.psd_rows()[-1], p.psd_rows()[-1]
+    freqs = p.bin_freqs(len(a))
+    assert (b - a) == pytest.approx(np.interp(freqs, [-5e5, 5e5], [10, 30]), abs=1e-3)
+    assert dict(p.update().readout)["Antenna"].startswith("2 points")
+    nofile = PLOTS.get("PSD")(src, unit="dBuV/m", vbw=0)
+    with pytest.raises(ValueError, match="antenna factor"):
+        nofile.update()
+    with pytest.raises(ValueError):
+        PLOTS.get("PSD")(src, antenna=str(tmp_path / "nope.csv"))
+
+def test_zero_span_in_dbuv_per_m_adds_the_factor_at_its_frequency(tmp_path):
+    af = tmp_path / "af.csv"
+    af.write_text("-500k, 12\n500k, 12\n")
+    _, _, p = _zero_span(freq="50k", rbw="20k", unit="dBuV", cal_db=-10.0)
+    _, _, q = _zero_span(freq="50k", rbw="20k", unit="dBuV/m", cal_db=-10.0, antenna=str(af))
+    assert q.update().axes[0].traces[0].y.max() == pytest.approx(p.update().axes[0].traces[0].y.max() + 12.0, abs=0.05)

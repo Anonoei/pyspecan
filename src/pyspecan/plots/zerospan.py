@@ -78,7 +78,7 @@ class ZeroSpan(FreqPlot):
         cal, ext = self.calibration()
         enbw = zerospan.enbw(rbw)
         off = units.level_offset(self.unit, cal, ext, enbw) # type: ignore
-        level = level + off
+        level = level + off + self.factor(f)
         n = len(level)
         want = parse_time(self.sweep) # type: ignore
         if want > 0:
@@ -114,7 +114,8 @@ class ZeroSpan(FreqPlot):
         else: # the power of the samples before the filter, lined up with the filtered ones
             half = len(zerospan.taps(self.source.fs, rbw)) // 2
             raw = trigger.power_db(x, max(1, int(self.source.fs / rbw / 8)))
-            sig = raw[half:half + len(level)] + units.level_offset(self.unit, cal, ext, 1.0) # type: ignore
+            sig = (raw[half:half + len(level)] + units.level_offset(self.unit, cal, ext, 1.0) # type: ignore
+                   + self.factor(hz(self.freq, self.source.cf))) # type: ignore
         thr = trigger.auto_level(sig) if self.trig_level == "auto" else float(self.trig_level) # type: ignore
         return sig, thr
 

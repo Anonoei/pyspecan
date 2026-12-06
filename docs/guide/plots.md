@@ -144,12 +144,17 @@ the standard's pulse response curves, and this is not.
 
 ## Levels, units and calibration
 
-Besides dB/Hz and dBFS, levels read in dBm, dBm/Hz, dBmV and dBuV (a voltage across 50 ohm: dBuV = dBm + 107). The
+Besides dB/Hz and dBFS, levels read in dBm, dBm/Hz, dBmV, dBuV (a voltage across 50 ohm: dBuV = dBm + 107) and dBuV/m (dBuV plus an antenna factor). The
 calibrated units need to know what a level in the samples is at the antenna. A radio that has a level calibration in
 pysdrlib (a level table, `set_level_calibration`, or its server's frontends file) gives it, less the gain of the chain
 in front of it, and the **Cal source** setting `auto` uses it: the readout says `Cal: radio, ±0.5 dB`, and a signal over
 the unit's `max_input_dbm` shows an `Overload` line. Anything else (a file, a TCP stream, a radio nobody calibrated)
 uses the manual **Cal** (dBm at 0 dBFS) and **Ext gain**; set Cal source to `manual` to use them over the radio's own.
+
+**dBuV/m** is a field strength: dBuV plus the **Antenna factor** table, a CSV of `frequency, dB` lines (`30M, 12.5`; a
+header line and `#` comments are fine) that is interpolated between its points and held at its ends, with a warning in
+the readout when the span goes beyond them. Choose the file in the Calibration settings (`--antenna file.csv`). pysdrlib
+has no antenna factor, so this is the only place it comes from. A unit of `dBuV/m` with no table is an error, not a guess.
 
 A limit through points is a mask: it is drawn, tested between its first and last point, and its margin is the least
 distance to it. The example reads a carrier and a spur in dBuV against a stepped mask, and prints the log.

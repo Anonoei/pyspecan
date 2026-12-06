@@ -1,9 +1,10 @@
 """Spectrum scaling: windowed FFT bins -> calibrated dB"""
 import numpy as np
 
-UNITS = ("dB/Hz", "dBFS", "dBm", "dBm/Hz", "dBmV", "dBuV")
+UNITS = ("dB/Hz", "dBFS", "dBm", "dBm/Hz", "dBmV", "dBuV", "dBuV/m")
 # the calibrated units, with what each reads for 0 dBm: a voltage level across 50 ohm (dBuV = dBm + 90 + 10 log10(50))
-LEVEL_OFFSET = {"dBm": 0.0, "dBm/Hz": 0.0, "dBmV": 30.0 + 10.0 * np.log10(50.0), "dBuV": 90.0 + 10.0 * np.log10(50.0)}
+LEVEL_OFFSET = {"dBm": 0.0, "dBm/Hz": 0.0, "dBmV": 30.0 + 10.0 * np.log10(50.0), "dBuV": 90.0 + 10.0 * np.log10(50.0),
+                "dBuV/m": 90.0 + 10.0 * np.log10(50.0)} # dBuV/m: dBuV plus an antenna factor, added per bin by the plot
 FLOOR = 1e-30
 
 def db_to_lin(db):
@@ -68,5 +69,5 @@ def scale(spectra: np.ndarray, fs: float, w: np.ndarray, unit: str = "dB/Hz",
     return db
 
 # what the level unit of a plot measures: a power in `dB` or a density in `dB/Hz`
-POWER_UNIT = {"dB/Hz": "dB", "dBFS": "dBFS", "dBm": "dBm", "dBm/Hz": "dBm", "dBmV": "dBmV", "dBuV": "dBuV"}
-DENSITY_UNIT = {"dB/Hz": "dB/Hz", "dBFS": "dBFS/Hz", "dBm": "dBm/Hz", "dBm/Hz": "dBm/Hz", "dBmV": "dBmV/Hz", "dBuV": "dBuV/Hz"}
+POWER_UNIT = {"dB/Hz": "dB", "dBFS": "dBFS", "dBm": "dBm", "dBm/Hz": "dBm", "dBmV": "dBmV", "dBuV": "dBuV", "dBuV/m": "dBuV/m"}
+DENSITY_UNIT = {"dB/Hz": "dB/Hz", "dBFS": "dBFS/Hz", "dBm": "dBm/Hz", "dBm/Hz": "dBm/Hz", "dBmV": "dBmV/Hz", "dBuV": "dBuV/Hz", "dBuV/m": "dBuV/m/Hz"}

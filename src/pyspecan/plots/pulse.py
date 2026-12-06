@@ -28,7 +28,7 @@ class Pulse(FreqPlot):
     MARKERS = False
     LINK_DOMAIN = None
     SETTINGS = override(without(FreqPlot.SETTINGS, "vbw", "window", "rbw"),
-        unit={"default": "dBFS", "scope": "plot", "options": tuple(u for u in units.UNITS if not units.is_density(u))},
+        unit={"default": "dBFS", "scope": "plot", "options": tuple(u for u in units.UNITS if not units.is_density(u) and u != "dBuV/m")},
         ref_level={"scope": "plot"}, scale_div={"scope": "plot", "default": 10.0},
     ) + (
         Setting("average", "Average", "int", default=0, min=0, max=100000, step=1, hint="0 = auto", group="Measurement",

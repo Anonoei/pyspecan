@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..measure import detector, units, windows
+from ..measure import correction, detector, units, windows
 from ..measure.windows import WindowLUT
 from ..utils.vbw import vbw_rows
 from .base import Plot
@@ -83,8 +83,19 @@ class FreqPlot(Plot):
         `last`: only the newest frame, which costs one transform instead of k. Not smoothed, the rows are shared with
         the other plots this tick and read-only"""
         cal, ext = self.calibration()
-        psd = self.source.psd(mode, self.window, self.unit, cal, ext, nfft=self.plot_nfft(), last=last)
+        n = self.plot_nfft()
+        psd = self.source.psd(mode, self.window, self.unit, cal, ext, nfft=n, last=last)
+        if self.unit == "dBuV/m":
+            psd = psd + self.factor(self.bin_freqs(n)).astype(psd.dtype) # a copy: the rows are shared and read-only
         return self.smooth(psd) if smooth else psd
+
+    def factor(self, freqs) -> np.ndarray | float:
+        """dB the unit adds at each frequency in `freqs`: the antenna factor table for dBuV/m, nothing for the rest"""
+        if self.unit != "dBuV/m":
+            return 0.0
+        if not self.antenna: # type: ignore
+            raise ValueError("dBuV/m needs an antenna factor: set Antenna to a CSV of 'frequency, dB' points")
+        return correction.load(self.antenna).at(freqs) # type: ignore
 
     def calibration(self) -> tuple[float, float]:
         """(cal_db, ext_gain) this tick: the radio's own level calibration when it has one (see Source.calibration)"""
@@ -136,14 +147,23 @@ class FreqPlot(Plot):
         cal = self.source.level_calibration() if self.cal_source == "auto" else None # type: ignore
         own = cal is not None and cal["offset"] is not None
         out = [("Cal", "radio" if own else "manual")]
+        if self.unit == "dBuV/m":
+            out.append(("Antenna", self.antenna_note()))
         if own and cal["accuracy"] is not None: # type: ignore
             out[0] = ("Cal", f"radio, ±{cal['accuracy']:.2g} dB") # type: ignore
         top = None if cal is None else cal["max_input_dbm"]
         if top is not None and self.last is not None and len(self.last) and not units.is_density(self.unit):
-            peak = float(np.max(self.last)) - units.LEVEL_OFFSET[self.unit]
+            peak = float(np.max(self.last - self.factor(self.bin_freqs(len(self.last))))) - units.LEVEL_OFFSET[self.unit]
             if peak > top:
                 out.append(("Overload", f"{peak:.1f} dBm is above the input limit {top:.1f} dBm"))
         return out
+
+    def antenna_note(self) -> str:
+        """The antenna factor table in use, and a warning when the span goes beyond its points (it is held at the ends)"""
+        table = correction.load(self.antenna) # type: ignore
+        lo, hi = self.source.freq_range()
+        note = f"{len(table.freq)} points, {fmt_hz(table.span()[0])} to {fmt_hz(table.span()[1])}"
+        return note if table.covers(lo, hi) else note + " (the span goes beyond them: held at the ends)"
 
     def leave_link(self, link, last: bool):
         super().leave_link(link, last)
