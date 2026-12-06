@@ -121,8 +121,18 @@ protocol VISA uses for `TCPIP::host::hislip0::INSTR`, so lab software finds the 
 socket's `::5025::SOCKET`. It is protocol version 1.0 in synchronized mode: one command answered before the next, the status
 byte (bit 2 is the error queue), locks that are granted and keep nobody out, device clear and trigger (`*TRG`); no overlap, no
 TLS, no service requests. **It has no login, like the page and `--scpi`:** keep it on the machine or a private network. It
-was written from the specification and tested against a client written from it, not against a vendor's VISA library:
-report what does not connect.
+was written from the specification and tested against a client written from it and against pyvisa-py's, not against a
+vendor's VISA library: report what does not connect.
+
+### VXI-11
+
+`--vxi11` serves the commands over VXI-11 (`TCPIP::host::inst0::INSTR`), the older VISA protocol that instruments and
+software from before HiSLIP speak. It is ONC-RPC on TCP: a portmapper, which VISA looks for on **port 111** (a port only a
+privileged process may bind: run as root, give the interpreter `CAP_NET_BIND_SERVICE`, or lower
+`net.ipv4.ip_unprivileged_port_start`), and the core channel on a port it picks. `--vxi11 :1111` or `--vxi11 host:port` puts
+the portmapper elsewhere, for a client you can tell where to look. The status byte, device clear, trigger and the locks are as
+in HiSLIP; there is no abort or interrupt channel (so no service requests) and no UDP portmapper. Prefer HiSLIP where the
+client has it. **It has no login either.** Tested against a client written from the specification and pyvisa-py's.
 
 ## Other ways to use it
 

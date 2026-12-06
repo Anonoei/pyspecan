@@ -1,4 +1,5 @@
 """HiSLIP: a client written from the spec (IVI-6.1), against the server on a real socket"""
+import gc
 import socket
 import struct
 
@@ -53,6 +54,7 @@ class Client:
 
 @pytest.fixture
 def served(instrument):  # noqa: F811
+    gc.collect() # a tk object left by an earlier test must not be freed from a server thread
     c, s = instrument
     server = hislip.start(c, "127.0.0.1:0")
     clients = []
@@ -85,6 +87,7 @@ def test_status_locks_trigger_and_device_clear(served):
     cl = connect()
     assert cl.status() == 0
     cl.send("BOGUS:CMD")
+    assert cl.ask("*OPC?") == "1" # the command is done before the status is asked for
     assert cl.status() == 0x04 # the error queue has something in it
     cl.async_.sendall(hislip.pack(hislip.ASYNC_LOCK, 1, 1000, b"mine"))
     kind, control, _, _ = hislip.read_message(cl.async_)

@@ -159,6 +159,9 @@ class PlaybackMixin:
         if self.scpi is not None:
             self.scpi.stop()
             self.scpi = None
+        if self.vxi11 is not None:
+            self.vxi11.stop()
+            self.vxi11 = None
         if self.hislip is not None:
             self.hislip.stop()
             self.hislip = None
