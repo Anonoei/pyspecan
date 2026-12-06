@@ -14,6 +14,7 @@ class MarkerSet:
     controller, under its lock"""
     def __init__(self):
         self.items: dict[str, dict] = {} # id -> {"kind": name, "params": {...}}
+        self.positions: dict[str, tuple[float, float]] = {} # id -> (freq, level) of each marker as last evaluated
         self._next = 1
         self.log: list[tuple[float, str, str, float, float]] = [] # (time, marker, PASS / FAIL, margin dB, freq): limits changing verdict
         self._verdicts: dict[str, str] = {}
@@ -112,11 +113,13 @@ class MarkerSet:
         if not self.items:
             return [], [], [], None, {}
         marks, bands, traces, rows, values = [], [], [], [], {}
+        self.positions = {}
         for mid, it in self.items.items():
             kind = self._kind(it["kind"])
             res = kind.evaluate(ctx, mid, it["params"])
             if res.at is not None:
                 ctx.found[mid] = res.at
+                self.positions[mid] = res.at
             marks += res.marks
             bands += res.bands
             traces += res.traces

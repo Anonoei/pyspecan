@@ -6,12 +6,13 @@ from ...measure import peaks
 from ..frame import BLUE, GREEN, Marker
 from ..parse import fmt_hz, freq_text, hz, optional_float
 from ..settings import Setting
-from .core import SETTING_FREQ, SETTING_NOISE, MarkerKind, Result, marker_kind
+from .core import MARKER_TO, SETTING_FREQ, SETTING_NOISE, MarkerKind, Result, marker_kind
 
 
 @marker_kind("point")
 class Point(MarkerKind):
     """A fixed frequency"""
+    ACTIONS = MARKER_TO
     PARAMS = (SETTING_FREQ, SETTING_NOISE)
 
     def evaluate(self, ctx, mid, p):
@@ -28,6 +29,7 @@ class Counter(MarkerKind):
     fraction of a bin (the parabola through the peak and its neighbours), shown to 0.1 Hz. The resolution is how well the
     peak is placed, not how well the radio's clock is known: the reading is as accurate as that is"""
     COLOR = GREEN
+    ACTIONS = MARKER_TO
     PARAMS = (
         SETTING_FREQ.with_(hint="whole span", help="center of the range searched"),
         Setting("span", "Span", "text", default="", coerce=freq_text, hint="whole span", help="width of the range searched"),
@@ -53,7 +55,7 @@ class Peak(MarkerKind):
     right to the nearest peak below / above in frequency (an analyzer's Next Peak keys); dragging it moves it too.
     `track` follows the peak every frame instead, `rank` picks which (1 the highest)"""
     COLOR = GREEN
-    ACTIONS = ("prev", "next", "left", "right")
+    ACTIONS = ("prev", "next", "left", "right", *MARKER_TO)
     PARAMS = (
         SETTING_FREQ.with_(hint="highest peak", help="where it sits, set by the peak search (or by hand, like 1.2M)"),
         Setting("track", "Track", "check", default=False, help="follow the peak every frame instead of staying put"),

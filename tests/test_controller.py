@@ -705,3 +705,24 @@ def test_console_runs_a_script_and_stops_at_the_first_failure(capture, tmp_path,
         c.cmd_wait(["abc"])
     with pytest.raises(ValueError):
         c.cmd_wait(["99999"])
+
+
+def test_marker_to_center_and_to_reference_level(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    mid = c.add_marker(pid, "peak")
+    with pytest.raises(ValueError, match="no position yet"):
+        c.marker_action(pid, mid, "to center")
+    c.command("next")
+    f, level = c.plots.get(pid).markers.positions[mid]
+    assert abs(f - 1000.0) < 100 # the stronger of the two tones
+    c.marker_action(pid, mid, "to ref")
+    assert c.plots.get(pid).ref_level == pytest.approx(round(level, 1), abs=0.05)
+    c.marker_action(pid, mid, "to center")
+    assert c.model.get_cf() == pytest.approx(f, abs=0.1)
+    pt = c.add_marker(pid, "point")
+    assert "to center" in [m for m in c.plots.get(pid).markers.describe() if m["id"] == pt][0]["actions"]
+    delta = c.add_marker(pid, "delta")
+    with pytest.raises(ValueError, match="no action"):
+        c.marker_action(pid, delta, "to center") # a delta marker has no position of its own to go to

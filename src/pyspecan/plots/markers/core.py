@@ -20,6 +20,9 @@ def marker_kind(name: str):
     return deco
 
 COLUMNS = ["", "Type", "Freq", "Result"]
+# actions of a marker that change the instrument, not the marker: the controller does them (center the analyzer on the
+# marker, the plot's reference level at its level)
+MARKER_TO = ("to center", "to ref")
 
 @dataclass
 class Context:

@@ -356,10 +356,30 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
     def marker_action(self, pid: str, mid: str, action: str):
         """A marker's action (a peak marker's next / prev peak) on the plot's latest trace"""
+        from ..plots.markers.core import MARKER_TO
         with self.lock:
-            self._markers(pid) # raises when the plot has none
+            markers = self._markers(pid) # raises when the plot has none
+            if action in MARKER_TO:
+                self._marker_to(pid, markers, mid, action)
+                return
             self.plots.get(pid).marker_action(mid, action)
             self.redraw()
+
+    def _marker_to(self, pid: str, markers, mid: str, action: str):
+        """"to center": tune the analyzer to the marker's frequency; "to ref": the plot's reference level at its level"""
+        from ..plots.markers.core import MARKER_KINDS
+        mid = str(mid).upper()
+        if mid not in markers.items:
+            raise ValueError(f"no marker {mid}")
+        if action not in MARKER_KINDS.get(markers.items[mid]["kind"]).ACTIONS:
+            raise ValueError(f"a {markers.items[mid]['kind']} marker has no action {action!r}")
+        if mid not in markers.positions:
+            raise ValueError(f"{mid} has no position yet: step or play first")
+        f, level = markers.positions[mid]
+        if action == "to center":
+            self.setting("cf", f)
+        else:
+            self.set_plot(pid, "ref_level", f"{level:.1f}")
 
     def set_marker_params(self, pid: str, mid: str, values: dict):
         """Several settings of one marker at once, one redraw (a mouse drag edits center and width together)"""

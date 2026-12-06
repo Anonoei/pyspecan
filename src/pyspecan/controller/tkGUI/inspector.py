@@ -181,8 +181,8 @@ class Inspector:
             lambda: self.ctrl.del_marker(pid, self.pane._selected()))).pack(side=tk.LEFT)
         peaks = ttk.Frame(parent) # the selected marker's actions (a peak marker's next peak)
         peaks.grid(row=4, column=0, columnspan=2, sticky=tk.W)
-        for action, label in (("prev", "▲"), ("next", "▼"), ("left", "◀"), ("right", "▶")):
-            ttk.Button(peaks, text=label, width=3,
+        for action, label in (("prev", "▲"), ("next", "▼"), ("left", "◀"), ("right", "▶"), ("to center", "→C"), ("to ref", "→R")):
+            ttk.Button(peaks, text=label, width=3 if len(label) == 1 else 4,
                        command=lambda a=action: self.pane._marker_op(
                            lambda: self.ctrl.marker_action(pid, self.pane._selected(), a))).pack(side=tk.LEFT)
         if pane is None: # not shown (another tab): nothing to select rows in

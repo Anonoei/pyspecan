@@ -182,7 +182,7 @@ class PlotCommands:
             self._need(rest, 1, "marker <id> del <marker>")
             self.del_marker(pid, rest[0])
         elif op == "act":
-            self._need(rest, 2, "marker <id> act <marker> <action> (a peak marker: prev, next, left, right)")
+            self._need(rest, 2, "marker <id> act <marker> <action> (a peak marker: prev, next, left, right; a point, peak or counter: to center, to ref)")
             self.marker_action(pid, rest[0], rest[1].lower())
         else:
             raise ValueError("usage: marker <id> add|set|del|act|kinds ...")

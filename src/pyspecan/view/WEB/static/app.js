@@ -770,7 +770,7 @@ function markerMenu(id, p) {
     return sel;
 }
 
-const ACTION_LABELS = {prev: "▲ prev", next: "▼ next", left: "◀ left", right: "▶ right"}; // a marker's actions, see MarkerKind.ACTIONS
+const ACTION_LABELS = {prev: "▲ prev", next: "▼ next", left: "◀ left", right: "▶ right", "to center": "→ center", "to ref": "→ ref"}; // a marker's actions, see MarkerKind.ACTIONS
 
 // a plot's markers changed: a drag released on it is answered
 function markersChanged(id, p) {

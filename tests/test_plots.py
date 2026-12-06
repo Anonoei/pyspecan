@@ -1360,7 +1360,7 @@ def test_peak_marker_stays_and_steps():
     assert at() == 160 # and stays there
     p.markers.set(mid, "track", True)
     assert at() == 120 # tracking follows it
-    assert p.markers.describe()[0]["actions"] == ["prev", "next", "left", "right"]
+    assert p.markers.describe()[0]["actions"] == ["prev", "next", "left", "right", "to center", "to ref"]
     with pytest.raises(ValueError, match="no action"):
         p.marker_action(p.markers.add("point", freq="0"), "next")
 

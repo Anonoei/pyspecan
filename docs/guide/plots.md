@@ -144,7 +144,7 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | Kind | What it does |
 |---|---|
 | point | a fixed frequency |
-| peak | lands on the highest peak and stays there; ▲ prev / ▼ next step up / down the peaks by level, ◀ left / ▶ right to the nearest peak in frequency (console: `marker <id> act <marker> next`); `track` follows the peak instead; a threshold line to drag |
+| peak | lands on the highest peak and stays there; **→ center** tunes the analyzer to a point, peak or counter marker and **→ ref** puts the plot's reference level at its level (console: `marker <id> act <marker> to center`); ▲ prev / ▼ next step up / down the peaks by level, ◀ left / ▶ right to the nearest peak in frequency (console: `marker <id> act <marker> next`); `track` follows the peak instead; a threshold line to drag |
 | delta | the difference to another marker |
 | peaks | a peak table |
 | channel power, ACPR | the power in a band, and in its adjacent channels; `preset` fills in a standard's bandwidth and spacing (LTE 1.4 to 20 MHz, NR 5 to 100 MHz, Wi-Fi 20 to 160 MHz, Bluetooth, ZigBee, GSM, WCDMA, FM); `filter` rrc reads the power through a root raised cosine filter of the bandwidth's rate and `rolloff` (WCDMA's preset does, at 0.22) |
