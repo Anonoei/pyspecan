@@ -2013,3 +2013,70 @@ def test_zero_span_in_dbuv_per_m_adds_the_factor_at_its_frequency(tmp_path):
     _, _, p = _zero_span(freq="50k", rbw="20k", unit="dBuV", cal_db=-10.0)
     _, _, q = _zero_span(freq="50k", rbw="20k", unit="dBuV/m", cal_db=-10.0, antenna=str(af))
     assert q.update().axes[0].traces[0].y.max() == pytest.approx(p.update().axes[0].traces[0].y.max() + 12.0, abs=0.05)
+
+
+def _noise_model(level, n=262_144, seed=0):
+    rng = np.random.default_rng(seed)
+    return ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) * level / np.sqrt(2)).astype(np.complex64)
+
+def _capture(model, src, p, name, level, blocks=3):
+    p.act(name)
+    for i in range(blocks):
+        model.samples = _noise_model(level, seed=hash((name, i)) % 1000)
+        src.tick()
+        frame = p.update()
+    return frame
+
+def test_noise_figure_captures_hot_and_cold_and_reads_the_y_factor():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Noise Figure")(src, enr=15.0, average=3)
+    model.samples = _noise_model(0.01)
+    src.tick()
+    assert "capture hot and cold" in dict(p.update().readout)["Next"]
+    F = 10 ** 0.4 # a 4 dB noise figure
+    enr = 10 ** 1.5
+    frame = _capture(model, src, p, "cold", 0.01)
+    assert dict(frame.readout)["Captured"] == "cold"
+    frame = _capture(model, src, p, "hot", 0.01 * np.sqrt(1 + enr / F))
+    r = dict(frame.readout)
+    assert r["Captured"] == "hot, cold" and "Capturing" not in r
+    assert float(r["System NF"].split()[0]) == pytest.approx(4.0, abs=0.3)
+    assert [a.ylabel for a in frame.axes] == ["Noise figure (dB)", "Noise (dB/Hz)"] # the live spectrum under it
+    frame.to_dict()
+    p.act("clear")
+    assert "Next" in dict(p.update().readout)
+
+def test_noise_figure_with_a_calibration_reads_the_device_and_its_gain():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Noise Figure")(src, enr=15.0, average=2)
+    enr = 10 ** 1.5
+    f_rx, f_dut, g = 10 ** 0.8, 10 ** 0.3, 10 ** 1.0
+    f_sys = f_dut + (f_rx - 1) / g
+    base = 1e-4 # one unit of kTB, as a noise power
+    _capture(model, src, p, "cal cold", np.sqrt(base * f_rx), 2)
+    _capture(model, src, p, "cal hot", np.sqrt(base * (f_rx + enr)), 2)
+    _capture(model, src, p, "cold", np.sqrt(base * g * f_sys), 2)
+    frame = _capture(model, src, p, "hot", np.sqrt(base * g * (f_sys + enr)), 2)
+    r = dict(frame.readout)
+    assert float(r["Device NF"].split()[0]) == pytest.approx(3.0, abs=0.4)
+    assert float(r["Gain"].split()[0]) == pytest.approx(10.0, abs=0.4)
+    assert [a.ylabel for a in frame.axes] == ["Noise figure (dB)", "Gain (dB)", "Noise (dB/Hz)"]
+
+def test_noise_figure_enr_can_be_a_table_and_a_source_that_does_nothing_says_so(tmp_path):
+    t = tmp_path / "enr.csv"
+    t.write_text("-500k, 14\n500k, 16\n")
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Noise Figure")(src, enr=str(t), average=2)
+    assert p.enr_db(np.array([0.0]))[0] == pytest.approx(15.0)
+    with pytest.raises(ValueError):
+        PLOTS.get("Noise Figure")(src, enr=str(tmp_path / "nope.csv"))
+    for name in ("cold", "hot"): # the very same noise: the source made no difference
+        p.act(name)
+        for _ in range(2):
+            model.samples = _noise_model(0.01)
+            src.tick()
+            frame = p.update()
+    assert dict(frame.readout)["Noise figure"].startswith("none")

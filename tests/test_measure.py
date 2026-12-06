@@ -360,3 +360,33 @@ def test_correction_table_parses_interpolates_and_rejects_bad_files(tmp_path):
     assert correction.load(str(f)).at([1.5e6])[0] == pytest.approx(7.0) # read again after a change
     with pytest.raises(ValueError, match="can not read"):
         correction.load(str(tmp_path / "missing.csv"))
+
+
+def test_noise_figure_y_factor_matches_the_textbook_values():
+    from pyspecan.measure import noisefigure as nf
+    # a 4 dB noise figure (F = 2.512) on a 15 dB ENR source reads Y = 1 + ENR / F
+    F, enr = 10 ** 0.4, 10 ** 1.5
+    cold, hot = np.full(8, 1.0), np.full(8, 1.0 + enr / F)
+    r = nf.measure(hot, cold, 15.0)
+    assert r.nf_db == pytest.approx(np.full(8, 4.0), abs=1e-6) and r.gain_db is None
+    assert r.y_db[0] == pytest.approx(10 * np.log10(1 + enr / F))
+    # a source that made no difference has no noise figure
+    assert np.isnan(nf.measure(cold, cold, 15.0).nf_db).all()
+    # the ENR can be a table, one value a bin
+    assert nf.measure(hot, cold, np.linspace(15, 15, 8)).nf_db == pytest.approx(r.nf_db)
+    with pytest.raises(ValueError):
+        nf.measure(np.ones(3), np.ones(4), 15.0)
+
+def test_noise_figure_second_stage_correction_recovers_the_device():
+    from pyspecan.measure import noisefigure as nf
+    enr = 10 ** 1.5
+    f_rx, f_dut, g = 10 ** 0.8, 10 ** 0.3, 10 ** 2.0 # a 8 dB receiver behind a 3 dB, 20 dB device
+    f_sys = f_dut + (f_rx - 1) / g
+    # power at the receiver's input reference: kTB(F) for cold, plus the source's ENR kTB amplified for hot
+    cal_cold, cal_hot = f_rx, f_rx + enr
+    cold = g * f_sys # the device and receiver behind it, referred to the input
+    hot = g * (f_sys + enr)
+    r = nf.measure(np.array([hot]), np.array([cold]), 15.0, np.array([cal_hot]), np.array([cal_cold]))
+    assert r.gain_db[0] == pytest.approx(20.0, abs=1e-6)
+    assert r.nf_db[0] == pytest.approx(3.0, abs=1e-6)
+    assert r.system_db[0] == pytest.approx(10 * np.log10(f_sys))

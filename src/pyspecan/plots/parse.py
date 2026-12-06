@@ -21,6 +21,18 @@ def antenna_text(value) -> str:
         correction.load(s)
     return s
 
+def enr_text(value) -> str:
+    """coerce for the noise source's ENR: a number of dB, or a CSV file of 'frequency, dB' points that reads"""
+    from ..measure import correction
+    s = str(value).strip()
+    if not s:
+        raise ValueError("the ENR is a number of dB or a CSV file")
+    try:
+        return f"{float(s):g}"
+    except ValueError:
+        correction.load(s)
+    return s
+
 def freq_list_text(value) -> str:
     """coerce for text settings holding a comma separated list of frequencies"""
     parts = [p.strip() for p in str(value).split(",") if p.strip()]

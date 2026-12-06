@@ -40,6 +40,8 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **Noise Figure** plot: the Y-factor method with a noise source (ENR as a number or a table), captured hot and cold over
+  a number of blocks, with a receiver calibration for a device's own noise figure and gain.
 - **dBuV/m** level unit: dBuV plus an antenna factor table (`--antenna file.csv`, a CSV of `frequency, dB`, interpolated),
   on the spectra, Sweep and Zero Span.
 - **Pulse** plot: each block's pulses found at the 50% crossings between the base and top levels, with width, rise and

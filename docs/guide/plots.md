@@ -13,7 +13,7 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Spectrum | PSD, Persistence, FFT, Sweep |
 | Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
-| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse |
+| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure |
 | Analog demodulation | Frequency vs Time, *Analog Demod* |
 | Digital demodulation | *Constellation*, *Vector Diagram*, *Constellation Density*, *3D Constellation*, *Eye Diagram*, *Symbol Table* |
 | Modulation quality | *Error Vector*, *Error Vector Spectrum* |
@@ -57,7 +57,7 @@ length Tu, a preamble or frame at its period, a pulse train at its repetition in
 ## Measurements and analog demodulation
 
 - Measurements: CCDF, Power vs Time, Occupancy, Marker Trend (see below), Phase Noise (L(f) on a log offset axis,
-  integrated phase noise and jitter), Zero Span and Pulse (see below).
+  integrated phase noise and jitter), Zero Span, Pulse and Noise Figure (see below).
 - Analog demodulation: Frequency vs Time; with RPPS, Analog Demod (`mode` AM / FM / PM / USB / LSB against time and its
   spectrum, depth / deviation, the carrier offset, and the modulating tone and SINAD when one tone carries it).
 - Digital demodulation, modulation quality, channel and signal analysis: with RPPS, see [DSP plots](dsp.md).
@@ -83,6 +83,18 @@ top and peak level in the plot's unit, droop (the sag from the first to the last
 readout their means and the repetition rate and jitter. A step smaller than `min_depth` dB is not a pulse, so a steady
 carrier or noise reads none. The edges are measured through the average, so keep it shorter than the rise time you want
 to read (`average` 0 uses a two-thousandth of the block).
+
+## Noise figure
+
+Noise Figure is the Y-factor method with a noise source. Set its **Source ENR** (a number of dB, or a CSV of
+`frequency, dB` points from the source's calibration sheet), connect the source, and press **cold** with it off and **hot**
+with it on: each captures the noise power averaged over `average` blocks (the readout counts them; playback has to be
+running). The noise figure then reads per bin as ENR / (Y - 1), with Y the hot to cold ratio, smoothed by the VBW. That is
+the figure of everything the radio sees. To measure a device, capture **cal cold** and **cal hot** with the source
+straight on the radio first, then put the device in line and capture cold and hot: the radio's own noise is taken out by
+the second stage correction, the readout says **Device NF**, and the device's gain shows on a second axis. A change of
+the window or RBW (they change the noise bandwidth) and **clear** drop the captures, and they are not part of a saved
+state. Keep the source's noise well above the floor (Y over 1 dB) and the radio's gain steady between captures.
 
 ## Gated spectrum and Marker Trend
 
