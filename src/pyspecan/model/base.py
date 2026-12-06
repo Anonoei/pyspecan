@@ -1,6 +1,6 @@
 from .. import logger
-from ..obj import Frequency
 from ..utils import args
+from ..utils.units import parse_ms
 from .sink import Sink
 
 
@@ -25,7 +25,7 @@ def check_nfft(nfft) -> int:
 def args_model(parser):
     model = args.get_group(parser, "Model")
     model.add_argument("-n", "--nfft", default=ModelConfig.nfft, type=int, help="FFT size, a power of two")
-    model.add_argument("-st", "--sweep_time", default=ModelConfig.sweep_time, type=float, help="[ms] of samples read per tick")
+    model.add_argument("-st", "--sweep_time", default=ModelConfig.sweep_time, type=parse_ms, help="time of samples read per tick: milliseconds, or with a unit (50, 0.1s)")
     model.add_argument("--overlap", default=ModelConfig.overlap, type=float, help="realtime frame overlap")
     model.add_argument("--block_max", default=ModelConfig.block_max, type=int, help="most samples read per tick")
     model.add_argument("--min_fft", default=ModelConfig.min_fft, type=int, help="fewest realtime frames per tick")
@@ -62,12 +62,12 @@ class Model:
     def samples(self):
         return self.sink.samples
 
-    def get_fs(self) -> Frequency:
+    def get_fs(self) -> float:
         return self.sink.get_fs()
     def set_fs(self, fs):
         self.sink.set_fs(fs)
 
-    def get_cf(self) -> Frequency:
+    def get_cf(self) -> float:
         return self.sink.get_cf()
     def set_cf(self, cf):
         self.sink.set_cf(cf)
@@ -88,7 +88,7 @@ class Model:
 
     def get_sweep_time(self):
         """[ms] of samples in one block, after limits"""
-        fs = self.sink.get_fs().raw
+        fs = self.sink.get_fs()
         return self.get_block_size() / fs * 1000 if fs else self._sweep_time
     def set_sweep_time(self, ts):
         self.log.debug("set_sweep_time(%s)", ts)
@@ -99,7 +99,7 @@ class Model:
 
     def get_sweep_samples(self):
         """Samples the requested sweep time covers, before limits"""
-        return int(self.sink.get_fs().raw * (self._sweep_time/1000))
+        return int(self.sink.get_fs() * (self._sweep_time/1000))
 
     def get_block_size(self):
         """Samples read per tick

@@ -7,7 +7,7 @@ from ...frame import BLUE, GREEN, LINE, RED, SCATTER, YELLOW, Axis, Band, Frame,
 from ...parse import fmt_hz
 from ...reduce import envelope
 from ...settings import Setting
-from ..analyzer import analyzer, fmt_baud, parse_baud
+from ..analyzer import analyzer, baud_of, fmt_baud
 from ..common import DSPPlot, Job
 
 SLOT_COLORS = (GREEN, BLUE, YELLOW, "#c678dd", "#56b6c2", "#e5a04b")
@@ -61,7 +61,7 @@ class Bursts(DSPPlot):
             self.job.clear()
         x, Fs = an.block(sel)
         mod = None if self.dsp_mod == "auto" else self.dsp_mod # type: ignore
-        baud = parse_baud(self.dsp_baud) # type: ignore
+        baud = baud_of(self.dsp_baud) # type: ignore
         if len(x) >= 1024:
             self.job.submit(demodulate_bursts, x, Fs, mod, baud, copy=True)
         readout = self.sel_readout(sel)

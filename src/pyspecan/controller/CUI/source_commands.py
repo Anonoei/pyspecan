@@ -1,5 +1,7 @@
 """The commands about the stream and the radio: status, device, record, play, seek, tuning, FFT size"""
 
+from pysdrlib import units
+
 from ...model.base import ModelConfig, check_nfft
 from ...plots.parse import fmt_hz
 
@@ -128,7 +130,7 @@ class SourceCommands:
         self._need(args, 1, "fs <rate|measured>")
         self.setting("fs", args[0])
         if args[0].strip().lower() == "measured":
-            print(f"  fs {self.model.get_fs()}")
+            print(f"  fs {units.format(self.model.get_fs(), 'Hz')}")
 
     def cmd_cf(self, args):
         self._need(args, 1, "cf <freq>")

@@ -2,8 +2,8 @@
 import math
 
 import numpy as np
+from pysdrlib import units
 
-from ...obj import Frequency
 from .. import logger
 
 
@@ -32,8 +32,8 @@ class Sink:
         # for the first and keeps its own of the second, a file's own metadata does not override the first
         cf, Fs = kwargs.get("cf"), kwargs.get("Fs")
         self.asked = {"Fs": Fs is not None, "cf": cf is not None}
-        self._cf: Frequency = Frequency.get(SinkConfig.cf if cf is None else cf)
-        self._Fs: Frequency = self._valid_fs(Frequency.get(SinkConfig.Fs if Fs is None else Fs))
+        self._cf: float = units.parse_hz(SinkConfig.cf if cf is None else cf)
+        self._Fs: float = self._valid_fs(units.parse_hz(SinkConfig.Fs if Fs is None else Fs))
         self._samples = np.empty((), dtype=np.complex64)
 
     def reset(self):
@@ -50,9 +50,9 @@ class Sink:
         """Take the rate / center the source reports as the sink's (what it gave back, not what was asked: `asked` is
         left as it is). For the sinks' own use"""
         if fs is not None:
-            self._Fs = self._valid_fs(Frequency.get(fs))
+            self._Fs = self._valid_fs(units.parse_hz(fs))
         if cf is not None:
-            self._cf = Frequency.get(cf)
+            self._cf = units.parse_hz(cf)
 
     def deliver(self, samples):
         """The block read, for the sink's own use"""
@@ -93,28 +93,22 @@ class Sink:
         raise NotImplementedError()
 
     @staticmethod
-    def _valid_fs(fs: Frequency) -> Frequency:
+    def _valid_fs(fs: float) -> float:
         """A sample rate has to be a positive number, everything (times, RBW, block sizes) divides by it"""
-        if not math.isfinite(fs.raw) or fs.raw <= 0:
+        if not math.isfinite(fs) or fs <= 0:
             raise ValueError(f"sample rate must be greater than 0, got {fs}")
         return fs
 
     def set_fs(self, fs):
         self.log.debug("set_fs(%s)", fs)
-        if isinstance(fs, str):
-            fs = Frequency.get(fs).raw
-        self._valid_fs(Frequency.get(fs))
-        fs = self._set_fs(fs)
-        self._Fs = Frequency.get(fs)
+        fs = self._valid_fs(units.parse_hz(fs))
+        self._Fs = float(self._set_fs(fs))
         self.asked["Fs"] = True
     def get_fs(self):
         return self._Fs
     def set_cf(self, cf):
         self.log.debug("set_cf(%s)", cf)
-        if isinstance(cf, str):
-            cf = Frequency.get(cf).raw
-        cf = self._set_cf(cf)
-        self._cf = Frequency.get(cf)
+        self._cf = float(self._set_cf(units.parse_hz(cf)))
         self.asked["cf"] = True
 
     def get_cf(self):

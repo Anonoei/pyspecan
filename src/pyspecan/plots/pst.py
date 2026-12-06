@@ -25,7 +25,7 @@ class PST(FreqPlot):
             'See a signal hidden under another (two levels at one frequency)',
             'Spot frequency hopping or agile emitters',
         ),
-        cost=16,
+        cost=6,
     )
     FEATURES = frozenset({IMAGE, LINE})
     SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (

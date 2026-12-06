@@ -10,6 +10,7 @@ import base64
 from dataclasses import dataclass, field
 
 import numpy as np
+from pysdrlib import units
 
 # colors, as hex strings
 YELLOW = "#e6d84a"
@@ -198,7 +199,7 @@ def time_unit(span: float) -> tuple[float, str]:
 def fmt_time(v: float, span: float | None = None) -> str:
     """Seconds as text, in the unit of `span` (default: of v itself)"""
     scale, name = time_unit(abs(v) if span is None else abs(span))
-    return f"{v/scale:.4g} {name}"
+    return units.format(float(f"{v:.4g}"), "s", prefix=name[:-1].replace("µ", "u"))
 
 class Scroller:
     """Keeps the history of a scrolling Image for views that draw whole images"""

@@ -60,15 +60,15 @@ def _sigmf(tmp_path, rate=2e6, freq=433.92e6):
 def test_a_sigmf_recording_brings_its_rate_and_frequency(tmp_path):
     meta = _sigmf(tmp_path)
     sink = GetModel(Sink.FILE)(path=str(meta), nfft=256).sink
-    assert sink.get_fs().raw == 2e6 and sink.get_cf().raw == 433.92e6 and sink.max_samp == 4096
+    assert sink.get_fs() == 2e6 and sink.get_cf() == 433.92e6 and sink.max_samp == 4096
     assert sink.next(4096) and np.allclose(sink.samples, tones())
 
 def test_rate_and_frequency_given_at_launch_win_over_the_recording_then_the_next_file_brings_its_own(tmp_path):
     meta = _sigmf(tmp_path)
     sink = GetModel(Sink.FILE)(path=str(meta), Fs="1M", cf="100M", nfft=256).sink
-    assert sink.get_fs().raw == 1e6 and sink.get_cf().raw == 100e6
+    assert sink.get_fs() == 1e6 and sink.get_cf() == 100e6
     sink.set_path(meta) # opened later: the recording's
-    assert sink.get_fs().raw == 2e6 and sink.get_cf().raw == 433.92e6
+    assert sink.get_fs() == 2e6 and sink.get_cf() == 433.92e6
 
 def test_seeking_clamps_to_the_file(tmp_path):
     tones().tofile(tmp_path / "c.cfile")
@@ -272,9 +272,9 @@ def test_tcpiq_shows_the_rate_samples_arrive_at_and_uses_it_when_asked():
         st = c.get_status()["stream"]
         assert st["peer"] and st["declared"] == 1e6 and st["mismatch"]
         assert st["measured"] == pytest.approx(rate, rel=0.05)
-        assert m.get_fs().raw == 1e6 # shown, not applied
+        assert m.get_fs() == 1e6 # shown, not applied
         c.setting("fs", "measured")
-        assert m.get_fs().raw == pytest.approx(rate, rel=0.05) and m.get_fs().raw == float(f"{m.get_fs().raw:.4g}")
+        assert m.get_fs() == pytest.approx(rate, rel=0.05) and m.get_fs() == float(f"{m.get_fs():.4g}")
         assert not c.get_status()["stream"]["mismatch"]
     finally:
         stop.set()
@@ -324,7 +324,7 @@ def test_the_sweep_finds_a_carrier_outside_the_tuned_span_and_tunes_back(tone_ra
     assert plot.last[far].max() < plot.last.max() - 40 # and nowhere else: each step hears only what it covers
     assert tone_radio.sink.dev.get_rx_freq() == 100e6 and tone_radio.sink._next_index is None # tuned back, a break
     c.step() # and the next block is back at the center frequency
-    assert c.sink.get_cf().raw == 100e6
+    assert c.sink.get_cf() == 100e6
 
 def test_a_sweep_is_not_offered_for_a_file_and_says_why_without_control(tmp_path, tone_radio):
     tones().tofile(tmp_path / "c.cfile")
@@ -366,3 +366,13 @@ def test_tcpiq_says_where_in_its_log_line(caplog):
         assert m.sink.address.startswith("0.0.0.0:") and not m.sink.address.endswith(":0")
     finally:
         m.sink.close()
+
+
+def test_a_radio_can_be_chosen_by_label_with_arguments_of_its_own():
+    m = GetModel(Sink.LIVE)(device="sim", label="sim", Fs="1M", cf="100M", nfft=256)
+    try:
+        assert m.sink.label == "sim" and m.sink.ready()
+    finally:
+        m.sink.close()
+    with pytest.raises(ValueError, match="KEY=VALUE"):
+        GetModel(Sink.LIVE)(device="sim", init=["oops"])

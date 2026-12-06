@@ -20,8 +20,9 @@ import time
 from dataclasses import dataclass, field
 
 import numpy as np
+from pysdrlib import units
 
-from ..parse import fmt_hz, hz
+from ..parse import hz, parse_baud
 from ..settings import ANALYSIS_SETTINGS, by_key
 
 MODULATIONS = by_key(ANALYSIS_SETTINGS, "dsp_mod").options
@@ -34,13 +35,13 @@ HOLD = 2                # blocks a signal the search missed is still shown
 KEEP_LOCKS = 32         # locks followed at once: the least recently used is let go
 RECHECK_S = 1.0         # seconds between checks that the modulation is still the one found (about half a follow's cost)
 
-def parse_baud(text) -> float | None:
+def baud_of(text) -> float | None:
     """A symbol rate setting ("50k", blank: not given) as Bd, None when it is not given"""
-    return hz(text, 0.0) if str(text).strip() else None
+    return parse_baud(text) if str(text).strip() else None
 
 def fmt_baud(baud: float) -> str:
     """50000 -> '50 kBd'"""
-    return fmt_hz(baud).replace("Hz", "Bd")
+    return units.format(float(f"{baud:.4g}"), "Bd")
 
 class NoLock(Exception):
     """The selection holds no symbols to lock to (a carrier, noise), the message says why"""
@@ -240,7 +241,7 @@ class Analyzer:
         x, Fs = self.baseband(sel)
         if len(x) < MIN_SAMPLES:
             return None
-        baud = parse_baud(baud_text)
+        baud = baud_of(baud_text)
         key = (sel.key, mod, baud, Fs)
         if key in self._locks:
             return self._locks[key]

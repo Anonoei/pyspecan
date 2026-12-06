@@ -54,7 +54,7 @@ def plot(name: str):
 def available(features, radio: bool = True) -> list[str]:
     """Names of the plots a view that can draw `features` is able to show; `radio`: the source is a radio this program
     can tune (plots that retune it, NEEDS_RADIO, are left out otherwise)"""
-    return [name for name, cls in PLOTS.items() if cls.FEATURES <= set(features) and (radio or not cls.NEEDS_RADIO)]
+    return [name for name, cls in PLOTS.items() if set(features) >= cls.FEATURES and (radio or not cls.NEEDS_RADIO)]
 
 class Plot:
     """Settings resolve through a hierarchy: global (`globals`, shared by every plot) -> link group

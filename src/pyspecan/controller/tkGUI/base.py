@@ -11,6 +11,8 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from pysdrlib import units
+
 from ... import logger
 from ...backend.tk import theme as theme_tk
 from ...model.model import Model
@@ -166,8 +168,8 @@ class Controller(_Controller):
         v, m = self.view, self.model
         v.tb_var_sweep.set(f"{m.get_sweep_time():02.3f}")
         v.tb_var_show.set(f"{self.time_show:02.3f}")
-        v.cl_var_fs.set(str(m.get_fs()))
-        v.cl_var_cf.set(str(m.get_cf()))
+        v.cl_var_fs.set(units.format(m.get_fs(), "Hz"))
+        v.cl_var_cf.set(units.format(m.get_cf(), "Hz"))
         v.cl_var_nfft_exp.set(str(m.get_nfft().bit_length() - 1))
         v.cl_lbl_nfft.config(text=str(m.get_nfft()))
         v.cl_var_overlap.set(f"{m.get_overlap():.2f}")
@@ -208,7 +210,7 @@ class Controller(_Controller):
     def save_layout_dialog(self):
         path = dialog.save_file("Save layout", LAYOUT_FILES, ".json")
         if path is None:
-            return
+            return None
         try:
             path.write_text(self.save_layout() + "\n")
         except OSError as e:

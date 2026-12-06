@@ -5,9 +5,8 @@ import re
 import pysdrlib
 from pysdrlib import err as _err
 from pysdrlib import targets as _targets
+from pysdrlib import units
 from pysdrlib.base.antennas import format_antenna
-
-from ...obj import Frequency
 
 SERVERS_ENV = "PYSPECAN_SERVERS" # known pysdrlib servers when --servers is not given (else pysdrlib's PYSDRLIB_SERVERS)
 PROBE_TIMEOUT = 2.0 # [s] a known server has to answer in when looking for a radio, else it is skipped
@@ -132,7 +131,7 @@ def list_devices(address: str | list[str] | None = None) -> list[str]:
         lines.append(f"on the server {where}:" if radios else f"on the server {where}: nothing")
         for r in radios:
             if r.state == "hosted":
-                tuned = f"{Frequency.get(r.extra.get('cf', 0))} / {Frequency.get(r.extra.get('Fs', 0))}"
+                tuned = f"{units.format(r.extra.get('cf', 0), 'Hz')} / {units.format(r.extra.get('Fs', 0), 'Hz')}"
                 lines.append(f"  {r.id:<12} {r.driver:<14} {tuned} {_state_text(r):<22} -s live -d {r.target}"
                              + ("" if r.controlled else "  [--claim to control]"))
                 lines += [f"      antenna {_antenna_text(a)}" for a in r.antennas]

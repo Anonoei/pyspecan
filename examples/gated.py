@@ -10,7 +10,6 @@ power from every block, so the rise shows as a line against time.
 """
 import numpy as np
 
-from pyspecan.obj import Frequency
 from pyspecan.plots import PlotSet, Source, layout
 
 FS = 1e6
@@ -23,8 +22,8 @@ class Blocks:
     def next(self):
         self.samples, self.pos = self.x[self.pos:self.pos + self.block], self.pos + self.block
         return len(self.samples) == self.block
-    def get_fs(self): return Frequency.get(FS)
-    def get_cf(self): return Frequency.get(0)
+    def get_fs(self): return float(FS)
+    def get_cf(self): return 0.0
     def get_nfft(self): return 1024
     def get_overlap(self): return 0.5
 

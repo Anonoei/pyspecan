@@ -30,7 +30,6 @@ nav = [
     "api/controller.md",
     "api/view.md",
     "api/backend.md",
-    "api/obj.md",
     "api/utils.md",
   ] },
   { "Contributing" = "contributing.md" },

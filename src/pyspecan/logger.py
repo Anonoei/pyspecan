@@ -4,33 +4,17 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 
-LOG_LEVEL_TRACE = 5
+from pysdrlib.logger import LOG_LEVEL_TRACE, TraceLogger
+
 LEVELS = ("trace", "debug", "info", "warning", "error")
-
-logging.addLevelName(LOG_LEVEL_TRACE, "TRACE")
-
-class TraceLogger(logging.Logger):
-    def trace(self, msg, *args, **kwargs):
-        if self.isEnabledFor(LOG_LEVEL_TRACE):
-            self._log(LOG_LEVEL_TRACE, msg, args, **kwargs)
 
 formatter = logging.Formatter("%(asctime)s %(levelname)-7s <%(name)s> %(message)s", datefmt="%H:%M:%S")
 
 def new(name: str) -> TraceLogger:
-    """The logger `pyspecan.<name>`, a TraceLogger (has `trace`)"""
-    manager = logging.Logger.manager
-    full = f"pyspecan.{name}"
-    if full not in manager.loggerDict: # make this one a TraceLogger, without changing the class of anyone else's
-        before = manager.loggerClass
-        manager.setLoggerClass(TraceLogger)
-        try:
-            log = logging.getLogger(full)
-        finally:
-            manager.loggerClass = before
-    else:
-        log = logging.getLogger(full)
-    if not isinstance(log, TraceLogger): # made by plain getLogger before: give it trace
-        log.__class__ = TraceLogger
+    """The logger `pyspecan.<name>`, a TraceLogger (has `trace`, as pysdrlib's loggers do)"""
+    log = logging.getLogger(f"pyspecan.{name}")
+    if not isinstance(log, TraceLogger):
+        log.__class__ = TraceLogger # only adds `trace`: no state of its own
     return log # type: ignore[return-value]
 
 def level_of(name: str) -> int:

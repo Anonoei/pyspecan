@@ -2,6 +2,8 @@
 plot types there are"""
 import datetime as dt
 
+from pysdrlib import units
+
 from ..model.sink.file import FORMATS
 from ..plots import CATEGORIES, PLOTS
 from ..utils.time import strfmt_td
@@ -50,8 +52,8 @@ class StateMixin:
             state = {
                 **self.get_status(),
                 "sink": type(sink).__name__,
-                "fs": str(sink.get_fs()),
-                "cf": str(sink.get_cf()),
+                "fs": units.format(sink.get_fs(), "Hz"),
+                "cf": units.format(sink.get_cf(), "Hz"),
                 "nfft": self.model.get_nfft(),
                 "nfft_exp": self.model.get_nfft().bit_length() - 1,
                 "overlap": self.model.get_overlap(),

@@ -87,6 +87,7 @@ GUI library; only `plots/dsp/` imports rpps, inside the calls (`plots.settings.H
 - **Plots never touch a toolkit**, views only draw frames; a new kind of drawing goes into `plots.frame` and every view.
 - **Each layer gets only its own options** (`pyspecan.arguments`).
 - **rpps is optional:** run the suite with and without `PYSPECAN_NO_RPPS=1` when touching plots.
+- **Units through pysdrlib:** rates and frequencies are floats in Hz; `pysdrlib.units` parses and prints them.
 - **I/O through pysdrlib:** formats, radios, servers, TCP IQ. A bug there is fixed in pysdrlib.
 - **A new plot's `ABOUT.cost`** comes from `tools/benchmark.py`; the benchmark flags a cost more than twice off.
 - **No aliases:** a rename or move drops the old name and fixes the callers.

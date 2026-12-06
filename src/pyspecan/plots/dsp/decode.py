@@ -6,9 +6,9 @@ import numpy as np
 
 from ..base import About, Plot, plot
 from ..frame import GREEN, LINE, RED, Axis, Frame, Table, TableRow, Trace
-from ..parse import fmt_hz, freq_text, hz
+from ..parse import baud_text, fmt_hz, freq_text, hz
 from ..settings import Setting
-from .analyzer import analyzer, fmt_baud, parse_baud
+from .analyzer import analyzer, baud_of, fmt_baud
 
 HISTORY = 200 # blocks the message counts are drawn over
 EPOCH_PLAUSIBLE = 946684800.0 # 2000-01-01: a time later than this is a date, earlier is seconds into a file
@@ -39,7 +39,7 @@ def when(t: float | None) -> str:
     if t is None:
         return ""
     if t > EPOCH_PLAUSIBLE:
-        return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M:%S.%f")
+        return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%H:%M:%S.%f")
     return f"{t:.6f} s"
 
 def fields_text(fields: dict, most: int = 8) -> str:
@@ -73,7 +73,7 @@ class Decode(Plot):
                 help="the signal's frequency, blank for the center frequency"),
         Setting("follow", "Follow selection", "check", default=False, reset=True, group="Decode",
                 help="decode the signal the DSP plots analyse (the Analysis settings, or a box clicked) instead"),
-        Setting("baud", "Symbol rate", "text", default="", coerce=freq_text, hint="profile's", reset=True, group="Decode",
+        Setting("baud", "Symbol rate", "text", default="", coerce=baud_text, hint="profile's", reset=True, group="Decode",
                 help="for a profile that leaves it open (DVB-S/S2, CCSDS): blank measures it on the selected signal"),
         Setting("kinds", "Kinds", "text", default="", coerce=_kinds, hint="all", reset=True, group="Decode",
                 help="the message kinds wanted, comma separated (pbch, pdsch...): the steps the others need do not run"),
@@ -115,7 +115,7 @@ class Decode(Plot):
         """The Decoder for these settings, a new one when they (or the source's tuning) changed"""
         from rpps.profile import Decoder
         fs, cf = self.source.fs, self.source.cf
-        baud = parse_baud(self.baud)
+        baud = baud_of(self.baud)
         kinds = [k.strip() for k in self.kinds.split(",") if k.strip()] or None
         key = (self.profile, baud, tuple(kinds or ()), round(offset, 1), bw, fs, cf, self.fill, self.source.epoch)
         if key != self._key:

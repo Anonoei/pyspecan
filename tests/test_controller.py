@@ -297,9 +297,9 @@ def test_sample_rate_must_be_positive(capture):
     for bad in ("0", "-1k", "0.0", "nan", "inf"):
         with pytest.raises(ValueError):
             c.setting("fs", bad)
-        assert c.sink.get_fs().raw == FS and c.get_state()["fs"] # the rate and the state sent to a connecting client are untouched
+        assert c.sink.get_fs() == FS and c.get_state()["fs"] # the rate and the state sent to a connecting client are untouched
     c.setting("fs", "20k")
-    assert c.sink.get_fs().raw == 20_000
+    assert c.sink.get_fs() == 20_000
     with pytest.raises(ValueError):
         GetModel(Sink.FILE)(path=str(capture), fmt="cf32", Fs="0") # and a bad launch value fails up front instead of at the first client
 

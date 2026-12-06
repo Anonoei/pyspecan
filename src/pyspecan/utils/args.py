@@ -1,10 +1,10 @@
 import argparse
 
-from ..obj import Frequency
+from pysdrlib import units
 
 
 def update_register(parser: argparse.ArgumentParser):
-    parser.register("type", "frequency", Frequency.get)
+    parser.register("type", "frequency", units.parse_hz)
 
 def get_group(
         parser: argparse.ArgumentParser,

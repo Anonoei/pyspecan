@@ -25,7 +25,7 @@ DOCS = ROOT / "docs"
 SITE = "https://anonoei.github.io/pyspecan"
 
 # Top-level packages in the order data runs through them (pyspecan, The data path), then the support packages
-ORDER = ["model", "plots", "measure", "controller", "view", "backend", "obj", "utils"]
+ORDER = ["model", "plots", "measure", "controller", "view", "backend", "utils"]
 
 
 def public(name):

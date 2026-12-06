@@ -103,6 +103,8 @@ The standalone executable builds locally with `pip install ".[tk]" pyinstaller`,
   adds it to `pyspecan.plots.frame` and to every view.
 - **Each layer gets only its own options** (`pyspecan.arguments`).
 - **rpps is optional:** imported only inside `plots/dsp/` calls; everything else works with `PYSPECAN_NO_RPPS=1`.
+- **Units through pysdrlib:** frequencies, rates and symbol rates are floats (Hz) read with `pysdrlib.units.parse_hz` (or a
+  `units.Quantity`, `plots.parse.parse_baud`) and shown with `units.format`; there is no value class of our own.
 - **I/O through pysdrlib:** file formats, radios, servers and TCP IQ are pysdrlib's; fix them there, not here.
 - **No aliases:** a rename or move drops the old name and fixes the callers.
 - **Failures are never silent:** a view shows an error in its status line, and it is printed (the logger is off by

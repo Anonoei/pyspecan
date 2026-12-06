@@ -22,11 +22,9 @@ class FakeModel:
         self.fs, self.nfft, self.overlap = fs, nfft, overlap
         self.samples = np.zeros(0, dtype=np.complex64)
     def get_fs(self):
-        from pyspecan.obj import Frequency
-        return Frequency.get(self.fs)
+        return float(self.fs)
     def get_cf(self):
-        from pyspecan.obj import Frequency
-        return Frequency.get(0)
+        return 0.0
     def get_nfft(self): return self.nfft
     def get_overlap(self): return self.overlap
     def get_block(self): return self.samples

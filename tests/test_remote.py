@@ -62,7 +62,7 @@ def test_a_hosted_radio_nobody_controls_can_be_watched_but_not_tuned(server):
     sink = make(server).sink
     try:
         assert sink.ready() and not sink.controlling and sink.hosted
-        assert sink.get_fs().raw > 0 and sink.get_cf().raw > 0 # what the radio is set to
+        assert sink.get_fs() > 0 and sink.get_cf() > 0 # what the radio is set to
         with pytest.raises(ValueError, match="--claim"):
             sink.set_fs("2M")
         with pytest.raises(ValueError, match="--claim"):
@@ -78,10 +78,10 @@ def test_claiming_tunes_and_streams_and_closing_leaves_it_hosted_and_free(server
     sink = model.sink
     try:
         assert sink.controlling and sink.dev.state["rx"]
-        assert sink.get_fs().raw == 2e6 and sink.get_cf().raw == 90e6
+        assert sink.get_fs() == 2e6 and sink.get_cf() == 90e6
         assert sink.next(4096) and sink.samples.dtype == np.complex64 and len(sink.samples) == 4096
         model.set_fs("1M")
-        assert sink.get_fs().raw == 1e6
+        assert sink.get_fs() == 1e6
         assert hosted(server)["sim-0"]["controlled"] and hosted(server)["sim-0"]["state"]["rx"]
     finally:
         sink.close()
@@ -292,7 +292,7 @@ def test_claim_and_release_switch_between_watching_and_controlling(server):
         ctrl.command("claim")
         assert ctrl.get_state()["radio"]["control"] == "controlling"
         ctrl.setting("cf", "100M")
-        assert ctrl.sink.get_cf().raw == 100e6
+        assert ctrl.sink.get_cf() == 100e6
         ctrl.command("release")
         assert ctrl.get_state()["radio"]["control"] == "watching"
         with pytest.raises(ValueError, match="claim"):
@@ -308,7 +308,7 @@ def test_a_retune_starts_the_plots_over_and_blocks_come_from_the_new_tuning(serv
         ctrl.setting("cf", "123M")
         assert ctrl.source.seq == 0 or ctrl.source._streams == {}
         assert ctrl.tick()
-        assert ctrl.sink.get_cf().raw == 123e6
+        assert ctrl.sink.get_cf() == 123e6
     finally:
         ctrl.quit()
 
@@ -323,9 +323,9 @@ def test_a_radio_retuned_by_its_controller_is_followed_by_a_viewer(server):
             ctrl.command("start")
             # the retune reaches a viewer as a message, so its first blocks can still carry the old frequency
             deadline = time.monotonic() + 2.0
-            while ctrl.sink.get_cf().raw != 77e6 and time.monotonic() < deadline:
+            while ctrl.sink.get_cf() != 77e6 and time.monotonic() < deadline:
                 assert ctrl.tick()
-            assert ctrl.sink.get_cf().raw == 77e6
+            assert ctrl.sink.get_cf() == 77e6
         finally:
             owner.detach()
     finally:
@@ -358,7 +358,7 @@ def test_tk_shows_who_controls_the_radio_and_disables_tuning_while_watching(serv
         assert str(view.cl_ent_cf.cget("state")) == "normal" and str(v.cl_btn_claim.cget("text")) == "Release"
         view.cl_var_cf.set("88M")
         ctrl.commit("cf")
-        assert ctrl.sink.get_cf().raw == 88e6
+        assert ctrl.sink.get_cf() == 88e6
         ctrl.sink_ui.toggle_control() # Release
         assert str(view.cl_ent_cf.cget("state")) == "disabled"
     finally:

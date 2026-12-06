@@ -32,7 +32,7 @@ class PMF:
     def mean(self):
         y = self.y
         mean = 0
-        for i in range(0, self.num_bin):
+        for i in range(self.num_bin):
             mean = mean + i * y[i]
         mean = mean / self._count
         return mean
@@ -42,7 +42,7 @@ class PMF:
         y = self.y
         mean = self.mean
         var = 0
-        for i in range(0, self.num_bin):
+        for i in range(self.num_bin):
             var = var + y[i] * (i - mean)**2
         var = var / (self._count-1)
         return var
@@ -61,14 +61,6 @@ class PMF:
         i_pmf = self._val.imag / self.num
 
         return (r_pmf/np.max(r_pmf)) + 1j*(i_pmf/np.max(i_pmf))
-
-    @property
-    def x_lim(self):
-        return (self.b_range[0], self.b_range[1]) # type: ignore
-
-    @property
-    def y_lim(self):
-        return (0, 1)
 
 class ComplexPMF(PMF):
     def __init__(self, bins=100, scale=0.2):

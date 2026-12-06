@@ -116,7 +116,7 @@ def test_add_menu_groups_and_describes_the_plots(page):
     page.locator(".add-menu-item[data-name='Persistence']").hover()
     card = page.inner_text("#add-menu-info")
     assert card.startswith("Persistence") and "Data" in card and "Shows" in card and "Use" in card and "Cost" in card
-    assert "heavy, about 16x a PSD" in card
+    assert "medium, about 6x a PSD" in card
     assert page.get_attribute(".add-menu-item[data-name='PSD']", "title") is None # the card says it, no tooltip over it
     page.keyboard.press("Escape")
     assert not page.locator("#add-menu").is_visible()

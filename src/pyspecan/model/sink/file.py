@@ -40,13 +40,13 @@ class SinkFile(Sink):
     )
     def __init__(self, model, **kwargs):
         super().__init__(model, **kwargs)
-        fmt = kwargs.get("fmt", None)
+        fmt = kwargs.get("fmt")
         self.fmt = None if fmt is None else format_name(fmt) # the format asked for, None: each file's own (SigMF, extension)
         # rate and frequency given at launch hold for the file given with them, over what its SigMF metadata says
         self.given = dict(self.asked)
         self.note = "" # what was assumed about the file, for the views to say
         self.dev = _File(fmt=self.fmt or DEFAULT_FORMAT)
-        self.set_path(kwargs.get("path", None))
+        self.set_path(kwargs.get("path"))
         self.given = {"Fs": False, "cf": False} # a file opened later brings its own
 
     def show(self, ind=0):
@@ -119,7 +119,7 @@ class SinkFile(Sink):
         """The block starts at sample `at`: its time is a SigMF recording's start plus that, else seconds into the file"""
         self.block_index = at
         start = self.dev.meta.start_time if self.dev.meta is not None else None
-        self.block_time = (start or 0.0) + at / self.get_fs().raw
+        self.block_time = (start or 0.0) + at / self.get_fs()
 
     def seek(self, samp: int):
         """Jump to sample `samp`"""
@@ -135,11 +135,9 @@ class SinkFile(Sink):
         return self.dev.percent()
 
     def cur_time(self):
-        return self.dev.cur_samp/self.get_fs().raw
+        return self.dev.cur_samp/self.get_fs()
     def tot_time(self):
-        return self.dev.max_samp/self.get_fs().raw
-    def skip_time(self, s):
-        self.seek(self.dev.cur_samp + int(self.get_fs().raw * s))
+        return self.dev.max_samp/self.get_fs()
 
     @property
     def cur_samp(self):

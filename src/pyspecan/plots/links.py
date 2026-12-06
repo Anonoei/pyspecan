@@ -20,7 +20,7 @@ class LinksMixin:
         dom = self.get(pid).LINK_DOMAIN
         if dom is None:
             return []
-        return [o for o, p in self._plots.items() if o != pid and p.LINK_DOMAIN == dom]
+        return [o for o, p in self._plots.items() if o != pid and dom == p.LINK_DOMAIN]
 
     def link(self, pid: str, target: str) -> str:
         """Link `pid` to `target` (joining target's link if it has one), returns the link id.

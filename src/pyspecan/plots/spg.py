@@ -10,9 +10,8 @@ from .source import MODES, RT, SWEPT
 
 
 class _Spectrogram(FreqPlot):
-    """Spectrogram, newest on top. Subclasses pick how the block is framed (FRAMING) and reduced"""
+    """Spectrogram, newest on top. Subclasses pick how the block is reduced"""
     FEATURES = frozenset({IMAGE})
-    FRAMING = SWEPT
     SETTINGS = override(FreqPlot.SETTINGS, ref_level={"reset": True}, scale_div={"reset": True}) + (
         SETTING_CMAP,
         Setting("max_count", "History", "int", default=256, min=1, max=4096, reset=True, group="Display", hint="rows"),

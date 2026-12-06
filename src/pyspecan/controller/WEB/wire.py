@@ -57,7 +57,7 @@ def quantize(a) -> tuple[np.ndarray, float, float]:
     a = np.asarray(a, dtype=np.float64).ravel()
     ok = np.isfinite(a)
     lo, hi = (float(a[ok].min()), float(a[ok].max())) if ok.any() else (0.0, 0.0)
-    if -Q_MAX * Q_STEP <= lo and hi <= Q_MAX * Q_STEP:
+    if lo >= -Q_MAX * Q_STEP and hi <= Q_MAX * Q_STEP:
         mid, step = 0.0, Q_STEP
     else:
         span = max(hi - lo, Q_STEP) # a constant (a marker's frequency block after block) still needs a step

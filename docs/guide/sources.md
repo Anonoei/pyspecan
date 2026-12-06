@@ -14,7 +14,7 @@ python3 -m pyspecan -v web -f <file> -F cf32 -fs 250k          # web, file, then
 python3 -m pyspecan -v cui -f <file> -F cf32 -fs 250k          # console, file: type `help`
 ```
 
-How many samples a tick reads is set by `-st` / `--sweep_time` (ms of samples), within `--min_fft` / `--max_fft`
+How many samples a tick reads is set by `-st` / `--sweep_time` (a time: milliseconds, or with a unit, `50`, `0.1s`), within `--min_fft` / `--max_fft`
 realtime frames and `--block_max` samples; `-n` is the FFT size and `--show` the ms between frames. See
 [`pyspecan.model`](../api/model.md).
 
@@ -44,6 +44,8 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
   `radiohost` (it picks), `radiohost/hackrf-0` (one it hosts), `radiohost/hackrf` (open a new one) or
   `radiohost:5556/hackrf@<serial>` (one attached to it); `tcp://host:port/...` works too. With no `-d` it uses the
   first radio attached to this machine.
+- `--remote radiohost -d hackrf` is `-d radiohost/hackrf`; `--label` chooses a radio by part of its label, and `--init KEY=VALUE` / `--arg KEY=VALUE`
+  give a radio here constructor and `open()` arguments (pysdrlib's own option names, see `pysdrlib.options`).
 - `--servers radiohost,other:5556` (or the `PYSPECAN_SERVERS` / pysdrlib's `PYSDRLIB_SERVERS` environment variable)
   names known servers. With no `-d` and no radio attached here, it uses the first server that has one. `--list` and
   the radio picker show their radios too.

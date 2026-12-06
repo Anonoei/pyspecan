@@ -13,7 +13,6 @@ Here they register by being imported, then render on a block held in memory: any
 """
 import numpy as np
 
-from pyspecan.obj import Frequency
 from pyspecan.plots import LINE, PLOTS, About, Axis, Frame, Plot, PlotSet, Setting, Source, Trace, layout, plot
 from pyspecan.plots.markers import MARKER_KINDS, MarkerKind, Result, marker_kind
 
@@ -49,8 +48,8 @@ class Block:
     """One block of samples in memory, as the Model would hold it"""
     def __init__(self, samples, fs):
         self.samples, self.fs = samples, fs
-    def get_fs(self): return Frequency.get(self.fs)
-    def get_cf(self): return Frequency.get(0)
+    def get_fs(self): return float(self.fs)
+    def get_cf(self): return 0.0
     def get_nfft(self): return 1024
     def get_overlap(self): return 0.5
 

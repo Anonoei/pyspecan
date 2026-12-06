@@ -32,7 +32,7 @@ class Ax:
         self._art[name] = art
 
     def plot(self, *args, **kwargs):
-        name = kwargs.get("name", None)
+        name = kwargs.get("name")
         if name is not None:
             del kwargs["name"]
         else:
@@ -48,7 +48,7 @@ class Ax:
         return line
 
     def plot3d(self, *args, **kwargs):
-        name = kwargs.get("name", None)
+        name = kwargs.get("name")
         if name is not None:
             del kwargs["name"]
         else:
@@ -64,7 +64,7 @@ class Ax:
         return line
 
     def scatter(self, *args, **kwargs):
-        name = kwargs.get("name", None)
+        name = kwargs.get("name")
         if name is not None:
             del kwargs["name"]
         else:
@@ -80,7 +80,7 @@ class Ax:
         return line
 
     def imshow(self, *args, **kwargs):
-        name = kwargs.get("name", None)
+        name = kwargs.get("name")
         if name is not None:
             del kwargs["name"]
         else:
@@ -91,7 +91,7 @@ class Ax:
         else:
             im = self.art(name)
             im.set_data(*args) # type: ignore
-            ks = [k for k in kwargs.keys()]
+            ks = [k for k in kwargs]
             for k in ks:
                 if k in ("cmap", "interpolation", "resample", "rasterized"):
                     im.set(**{k: kwargs[k]}) # type: ignore
@@ -99,7 +99,7 @@ class Ax:
         return im
 
     def plot_wireframe(self, *args, **kwargs):
-        name = kwargs.get("name", None)
+        name = kwargs.get("name")
         if name is not None:
             del kwargs["name"]
         else:
@@ -109,7 +109,7 @@ class Ax:
         return surf
 
     def plot_surface(self, *args, **kwargs):
-        name = kwargs.get("name", None)
+        name = kwargs.get("name")
         if name is not None:
             del kwargs["name"]
         else:

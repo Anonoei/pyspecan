@@ -136,11 +136,11 @@ class Source:
 
     @property
     def fs(self) -> float:
-        return self.model.get_fs().raw
+        return self.model.get_fs()
 
     @property
     def cf(self) -> float:
-        return self.model.get_cf().raw
+        return self.model.get_cf()
 
     @property
     def nfft(self) -> int:

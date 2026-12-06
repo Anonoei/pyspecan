@@ -3,25 +3,11 @@ import tkinter as tk
 import tkinter.ttk as ttk
 
 from ...backend.mpl import theme as theme_mpl
-from ...backend.tk import widgets
 from ..base import View as _View
 from .panels import InspectorView, PanelView, popup_below
 from .sink import Sink
 
 ADD_LABEL = "+ Add plot ▾"
-
-LUT = {
-    "fr": ttk.Frame,
-    "ent": ttk.Entry,
-    "btn": ttk.Button,
-    "lbl": ttk.Label,
-    "cb": ttk.Combobox,
-    "sld": widgets.Scale,
-
-    "var": tk.Variable,
-    "vs": tk.StringVar,
-    "vi": tk.IntVar,
-}
 
 class ViewConfig:
     theme = "Dark"

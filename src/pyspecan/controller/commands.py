@@ -3,10 +3,12 @@ import datetime as dt
 import math
 import pathlib
 
+from pysdrlib import units
+
 from ..model.base import ModelConfig
 from ..model.sink.file import FORMATS
-from ..obj import Frequency
 from ..plots import GLOBAL_SETTINGS
+from ..utils.units import parse_ms
 
 
 class CommandMixin:
@@ -113,12 +115,12 @@ class CommandMixin:
 
     # --- settings: each says what it needs, checks the value, does it and says what the views must redo --- #
     def _set_tuning(self, key: str, value):
-        asked = Frequency.get(value)
+        asked = units.parse_hz(value)
         (self.model.set_fs if key == "fs" else self.model.set_cf)(value)
         self.reset_plots() # the carried samples and what was averaged are from the old tuning
         got = (self.model.get_fs() if key == "fs" else self.model.get_cf())
         # the radio decides what it can do (pysdrlib clamps and snaps), say so instead of looking like it took it
-        self.message = "" if got.raw == asked.raw else f"{key} is {got} ({asked} is not available)"
+        self.message = "" if got == asked else f"{key} is {units.format(got, 'Hz')} ({units.format(asked, 'Hz')} is not available)"
 
     def _set_device(self, value):
         self._need_radio()
@@ -148,7 +150,7 @@ class CommandMixin:
         self.reset_plots()
 
     def _set_sweep(self, value):
-        self.model.set_sweep_time(float(value))
+        self.model.set_sweep_time(parse_ms(value))
         self.reset_plots()
 
     def _set_show(self, value):
@@ -187,8 +189,8 @@ class CommandMixin:
     # --- recording a live radio --- #
     def record_path(self) -> pathlib.Path:
         """A new recording's path when none is given: pyspecan-<UTC time>-<center frequency>.sigmf in record_dir"""
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return self.record_dir / f"pyspecan-{stamp}-{int(self.sink.get_cf().raw)}Hz.sigmf"
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+        return self.record_dir / f"pyspecan-{stamp}-{int(self.sink.get_cf())}Hz.sigmf"
 
     def start_record(self, path=None) -> str:
         """Record every sample the radio delivers to `path` (default: record_path()), and play if stopped: reading is what
