@@ -201,6 +201,13 @@ class PlotCommands:
         path.write_text(text, encoding="utf-8")
         print(f"  saved {path}")
 
+    def cmd_trigrec(self, args):
+        from ..plots.settings import parse_time
+        self._need(args, 1, "trigrec <directory>|off [before] [after]")
+        pre = parse_time(args[1]) if len(args) > 1 else 0.0
+        post = parse_time(args[2]) if len(args) > 2 else 1.0
+        print(f"  {self.trigger_record(args[0] if args[0].lower() != 'off' else None, pre, post)}")
+
     def cmd_calibrate(self, args):
         self._need(args, 2, "calibrate <id> <dBm>")
         try:

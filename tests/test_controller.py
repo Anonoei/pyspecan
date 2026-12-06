@@ -640,3 +640,34 @@ def test_transducer_table_adds_to_every_calibrated_unit(capture, tmp_path):
     assert float(np.max(c.plots.get(pid).last)) == pytest.approx(plain, abs=0.2)
     with pytest.raises(ValueError):
         c.setting("transducer", str(tmp_path / "missing.csv"))
+
+
+def test_record_on_trigger_writes_the_samples_around_each_event(capture, tmp_path):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    out = tmp_path / "caps"
+    assert "recording on trigger" in c.trigger_record(str(out), pre=0.06, post=0.05) # 600 samples before, 500 after
+    for _ in range(3):
+        c.command("next") # 500-sample blocks, no event: nothing is written
+    assert not list(out.glob("*")) and c.trigrec.files == []
+    c.command("trigger") # the event rides on the next block
+    assert len(c.trigrec.files) == 1 and c.trigrec.out is not None
+    c.command("next")
+    c.command("next")
+    assert c.trigrec.out is None # 500 samples after the trigger, then the file is closed
+    data = [p for p in out.glob("*.sigmf-data")]
+    meta = [p for p in out.glob("*.sigmf-meta")]
+    assert len(data) == 1 and len(meta) == 1
+    samples = data[0].stat().st_size // 8 # cf32
+    assert 1000 <= samples <= 2500 # the held blocks, the trigger's block and the ones after it
+    assert "off" in c.trigger_record("off") and c.trigrec is None
+    with pytest.raises(ValueError):
+        c.trigger_record(str(out), pre=-1)
+
+def test_record_on_trigger_that_fails_is_reported_and_stops(capture, tmp_path, capsys):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    c.trigger_record(str(tmp_path), pre=1e7) # more samples than it will hold at this rate
+    c.step()
+    assert c.trigrec is None and c.message.startswith("ERROR")
+    assert "trigger recording stopped" in capsys.readouterr().err or "million samples" in c.message

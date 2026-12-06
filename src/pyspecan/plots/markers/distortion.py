@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ...measure import peaks, units
+from ...measure import limits, peaks, units
 from ...measure.units import POWER_UNIT
 from ..frame import BLUE, GREEN, RED, YELLOW, Band, Marker, Trace
 from ..parse import fmt_hz, freq_text, hz, limit_points, limit_text, optional_float
@@ -144,6 +144,10 @@ class Limit(MarkerKind):
         Setting("span", "Span", "text", default="", coerce=freq_text, hint="whole span", help="width of the part tested"),
         Setting("points", "Points", "text", default="", coerce=limit_text, hint="flat at Level",
                 help="a line through freq:level pairs, like 1M:-40, 2M:-50 (replaces Level)"),
+        Setting("preset", "Standard", "select", default="", options=("", *limits.LIMITS),
+                help="an EMC standard's limit line (CISPR 32, FCC 15): replaces Level and Points, in the unit it names (dBuV or dBuV/m)"),
+        Setting("offset", "Offset", "number", default=0.0, step=1,
+                help="dB added to a standard's line: a negative number is a margin under it (6 dB, say)"),
     )
 
     def evaluate(self, ctx, mid, p):
@@ -154,6 +158,12 @@ class Limit(MarkerKind):
             lo, hi = max(lo, c - half), min(hi, c + half)
             bands.append(Band(lo, hi, self.COLOR, 0.06, owner=mid, edit=("freq", "span")))
         pts = limit_points(p.get("points", ""))
+        note = ""
+        if p.get("preset"):
+            pts, unit, det = limits.get(p["preset"], p.get("offset", 0.0))
+            if ctx.unit != unit:
+                return Result([[p["preset"], f"needs the unit {unit}, this plot is in {ctx.unit}"]])
+            note = f"{p['preset']}, {det}"
         sel = (ctx.freqs >= lo) & (ctx.freqs <= hi)
         if pts:
             fx, fy = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
@@ -172,5 +182,6 @@ class Limit(MarkerKind):
         if not ok and bands:
             bands[0] = Band(lo, hi, self.COLOR, 0.18, owner=mid, edit=("freq", "span"))
         verdict = f"PASS, {margin:.2f} dB margin" if ok else f"FAIL by {-margin:.2f} dB"
-        return Result([[fmt_hz(f), verdict]], line + [Marker(f, worst, "worst", self.COLOR)], bands,
+        rows = [[fmt_hz(f), verdict]] + ([["", note]] if note else [])
+        return Result(rows, line + [Marker(f, worst, "worst", self.COLOR)], bands,
                       values=[("margin", margin, "dB")], traces=traces, verdict=("PASS" if ok else "FAIL", margin, f))

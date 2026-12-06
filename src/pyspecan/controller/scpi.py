@@ -11,6 +11,7 @@ and the command does nothing. It is the controller's own methods under its lock,
 
 The commands (`PLOT` below is the plot picked by the suffix):
 
+    TRIGger:RECord "dir"|OFF[,pre s,post s]   record a SigMF file around each trigger event (trigrec)
     *TRG  TRIGger[:IMMediate]       an external trigger event: a plot with its Trigger on `external` shows the next block
     *IDN?  *RST  *CLS  *OPC  *OPC?  *WAI  SYSTem:ERRor[:NEXT]?  SYSTem:VERSion?  SYSTem:PLOTs?
     INITiate[:IMMediate]            read and draw one block        INITiate:CONTinuous ON|OFF  play / stop     ABORt
@@ -365,6 +366,13 @@ class Scpi:
                     c.redraw()
                 else:
                     raise ScpiError(-224, "CALCulate:MARKer:ADD adds a marker, STATe only takes OFF")
+        def trig_record(ns, args, q):
+            if q:
+                return self.fmt(c.trigrec is not None)
+            target = text(self.arg(args))
+            pre = number(args[1]) if len(args) > 1 else 0.0
+            post = number(args[2]) if len(args) > 2 else 1.0
+            c.trigger_record(None if target.upper() == "OFF" else target, pre, post)
         def calibrate(ns, args, q):
             if q:
                 return self.fmt(c.plots.globals["cal_db"])
@@ -389,7 +397,7 @@ class Scpi:
             "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:RLEVel": rlevel, "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:PDIVision": pdiv,
             "PLOT#:SETTING": plot_setting, "TRACe#[:DATA]": trace,
             "CALCulate#:MARKer:ADD": marker_add, "CALCulate#:MARKer#:VALue": marker_value, "CALCulate#:MARKer#:STATe": marker_state,
-            "CALibration#:LEVel": calibrate, "MMEMory:STORe:REPort": store_report, "MMEMory:STORe:STATe": store_state, "MMEMory:LOAD:STATe": load_state,
+            "TRIGger:RECord": trig_record, "CALibration#:LEVel": calibrate, "MMEMory:STORe:REPort": store_report, "MMEMory:STORe:STATe": store_state, "MMEMory:LOAD:STATe": load_state,
         }
 
 class _Handler(socketserver.StreamRequestHandler):

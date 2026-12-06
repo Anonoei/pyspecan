@@ -66,6 +66,7 @@ class Plot:
     FEATURES: frozenset = frozenset({LINE}) # drawing features the frames need, see plots.frame
     MARKERS = False                         # carries a `markers` set the user can add markers and measurements to
     LINK_DOMAIN: str | None = None          # plots of the same domain can be linked to share their "link" settings
+    fired = False                           # a trigger of this plot fired on the latest block (see controller.trigrec)
     ACTIONS: tuple[str, ...] = ()           # what `act` does (store a reference trace), views offer them as buttons
     CATEGORY = "Other"                      # one of CATEGORIES, groups it in the plot picker
     ABOUT: About | None = None              # what views tell about it, see About

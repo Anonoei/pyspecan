@@ -66,6 +66,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
         self.lock = threading.RLock() # guards model + plots
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
+        self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
         self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""
@@ -279,6 +280,21 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         if not text:
             raise ValueError(f"{pid} has no {what} to export")
         return text
+
+    def trigger_record(self, directory: str | None, pre: float = 0.0, post: float = 1.0) -> str:
+        """Record on trigger: a SigMF file in `directory` for each trigger event, with `pre` seconds before it and `post` after
+        the last one (see `trigrec`). A trigger is a plot with its Trigger on mask, gated or external finding its event, or an
+        external trigger event. `directory` None (or "off") stops it. Returns what it did"""
+        from .trigrec import TriggerRecorder
+        with self.lock:
+            if self.trigrec is not None:
+                self.trigrec.close()
+            if directory is None or str(directory).lower() == "off":
+                files = len(self.trigrec.files) if self.trigrec is not None else 0
+                self.trigrec = None
+                return f"trigger recording off ({files} recorded)"
+            self.trigrec = TriggerRecorder(directory, pre, post)
+            return f"recording on trigger to {self.trigrec.dir}: {pre:g} s before, {post:g} s after"
 
     def calibrate(self, pid: str, level_dbm: float) -> str:
         """Calibrate the levels against a source of known power: plot `pid`'s strongest peak is read as `level_dbm`. Sets the manual

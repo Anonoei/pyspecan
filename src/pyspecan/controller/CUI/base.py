@@ -74,6 +74,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("unlink",), "unlink <id>", "take a plot out of its link", self.cmd_unlink),
             (("cal",), "cal <key> <value>", "set a global (every plot) setting: cal_db, ext_gain", self.cmd_cal),
             (("save",), "save <file>", "save the tabs, plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
+            (("trigrec",), "trigrec <dir>|off [before] [after]", "record a SigMF file around each trigger event: the time before (like 50m) and after it", self.cmd_trigrec),
             (("calibrate",), "calibrate <id> <dBm>", "read the strongest peak of plot <id> as a known power (a calibrated source): sets Cal", self.cmd_calibrate),
             (("report",), "report <file> [title]", "write the plots as an HTML report: drawings, readouts, tables, limit logs", self.cmd_report),
             (("savestate",), "savestate <file>", "save the layout, tuning, FFT size and what the traces and references hold", self.cmd_savestate),

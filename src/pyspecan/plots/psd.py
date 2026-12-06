@@ -170,6 +170,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
 
     def render(self):
         raw = self.spectrum_rows()
+        self.fired = bool(len(raw)) and (self.gated or self.masked)
         if len(raw):
             self.fold(raw)
         elif not (self.gated or self.masked) or self.last is None:

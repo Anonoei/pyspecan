@@ -1691,7 +1691,7 @@ def test_limit_points_must_be_valid_and_old_limits_still_load():
             ms.add("limit", points=bad)
     mid = ms.add("limit", points="1M:-40, 2M:-50")
     assert ms.items[mid]["params"]["points"] == "1M:-40, 2M:-50"
-    assert MARKER_KINDS.get("limit").PARAMS[-1].key == "points" # and a layout from before has none: the default is blank
+    assert {s.key for s in MARKER_KINDS.get("limit").PARAMS} >= {"points", "preset", "offset"} # a layout from before has none: the defaults are blank
     mid = ms.add("limit", level=-20.0)
     assert ms.items[mid]["params"]["points"] == ""
 
@@ -2090,7 +2090,7 @@ def test_zero_span_external_trigger_shows_the_block_after_an_event_and_holds_oth
     model.samples = _burst()
     src.tick()
     frame = p.update()
-    assert dict(frame.readout)["Trigger"] == "external" and frame.axes[0].traces[0].y.max() == pytest.approx(-20.0, abs=0.3)
+    assert dict(frame.readout)["Trigger"] == "external" and frame.axes[0].traces[0].y.max() == pytest.approx(-20.0, abs=0.3) and p.fired
     assert dict(p.update().readout)["Trigger"] == "external" # a redraw of the same block still shows it
     model.samples = _burst(amp=0.0)
     src.tick() # no event on this one: the triggered screen is held
@@ -2115,14 +2115,14 @@ def test_mask_trigger_keeps_only_the_frames_that_break_the_mask():
     src.tick()
     frame = p.update()
     r = dict(frame.readout)
-    assert r["Mask"].startswith("2 of 8 frames break it") and "99.61 kHz" in r["Mask"] # the bin the tone falls in
+    assert r["Mask"].startswith("2 of 8 frames break it") and "99.61 kHz" in r["Mask"] and p.fired # the bin the tone falls in
     names = [t.name for t in frame.axes[0].traces]
     assert "mask" in names
     assert max(t.y.max() for t in frame.axes[0].traces if t.name != "mask") > -30 # the tone's frame is in the trace
     model.samples = _hits(hit_frames=())
     src.tick()
     held = p.update()
-    assert dict(held.readout)["Mask"].startswith("waiting: none of 8")
+    assert dict(held.readout)["Mask"].startswith("waiting: none of 8") and not p.fired
     assert max(t.y.max() for t in held.axes[0].traces if t.name != "mask") > -30 # the triggered trace is held
     below = PLOTS.get("PSD")(src, unit="dBFS", trig_mode="mask", mask="-400k:-160, 400k:-160", mask_side="below", vbw=0, window="rect")
     model.samples = _hits()
@@ -2216,3 +2216,31 @@ def test_noise_correction_takes_the_stored_noise_out_of_power_measurements():
     assert p.noise is None and "no noise stored" in dict(p.update().readout)["Noise correction"]
     with pytest.raises(ValueError):
         PLOTS.get("PSD")(src).act("store noise")
+
+
+def test_emc_limit_presets_draw_the_standards_line_in_its_unit():
+    from pyspecan.measure import limits
+    for name, lim in limits.LIMITS.items():
+        pts = lim["points"]
+        assert lim["unit"] in ("dBuV", "dBuV/m") and len(pts) >= 4, name
+        assert all(b[0] >= a[0] for a, b in zip(pts, pts[1:])), name # frequencies never go back
+    b_qp = dict(limits.LIMITS["CISPR 32 B conducted QP"]["points"])
+    slope = [v for f, v in limits.LIMITS["CISPR 32 B conducted QP"]["points"] if f <= 500e3]
+    assert b_qp[150e3] == 66.0 and b_qp[30e6] == 60.0 and slope[0] == 66.0 and slope[-1] == 56.0 and slope == sorted(slope, reverse=True)
+    pts, unit, det = limits.get("CISPR 32 B radiated 10 m", -6.0)
+    assert unit == "dBuV/m" and det == "quasi-peak" and pts[0] == (30e6, 24.0) and pts[-1] == (1e9, 31.0)
+    with pytest.raises(ValueError):
+        limits.get("nope")
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBuV", cal_db=-10.0, vbw=0)
+    mid = p.markers.add("limit", preset="CISPR 32 B conducted QP")
+    model.samples = _noise_tone(amp=0.1, f=250e3)
+    src.tick()
+    frame = p.update()
+    cells = [r.cells for r in frame.table.rows]
+    assert any("CISPR 32 B conducted QP, quasi-peak" in c for c in cells) and any(c[-1].startswith(("PASS", "FAIL")) for c in cells)
+    assert any(t.name == f"{mid} limit" for t in frame.axes[0].traces) # the line is drawn
+    wrong = PLOTS.get("PSD")(src, unit="dBm", vbw=0)
+    wrong.markers.add("limit", preset="CISPR 32 B conducted QP")
+    assert "needs the unit dBuV" in wrong.update().table.rows[0].cells[-1]

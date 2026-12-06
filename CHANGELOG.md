@@ -40,6 +40,10 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **EMC limit lines**: the limit marker's `preset` has CISPR 32 class A and B radiated and conducted limits and FCC part 15 radiated limits,
+  with an `offset` for a margin.
+- **Record on trigger** (`trigrec <dir> [before] [after]`, SCPI `TRIGger:RECord`): a SigMF file around each mask, gated or external
+  trigger event, with a pre-trigger buffer.
 - **Transducer** table (`--transducer`, a CSV of `frequency, dB` added to every calibrated unit) and **calibrate** (`calibrate <id> <dBm>`,
   SCPI `CALibration:LEVel`): read the strongest peak as a known power to set Cal.
 - **Noise correction** on the PSD (store noise, `noise_corr`): the power measurements subtract the analyzer's own noise.

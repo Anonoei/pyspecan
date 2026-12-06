@@ -28,9 +28,28 @@ class PlaybackMixin:
             self.state_changed()
         self.source.tick(sink.contiguous)
         self.deliver(self.render(), self.get_status())
+        if self.trigrec is not None:
+            self._feed_trigrec()
         if self.console is not None:
             self.console.frame()
         return True
+
+    def _feed_trigrec(self):
+        """Give the trigger recorder this block, and whether anything triggered on it. A failure turns it off, says so"""
+        rec = self.trigrec
+        try:
+            fired = bool(self.source.external) or any(getattr(self.plots.get(pid), "fired", False) for pid in self.plots.visible())
+            said = rec.feed(self.source.samples, self.source.fs, self.source.cf, fired)
+            if said:
+                self.message = said
+                self.log.info("%s", said)
+        except Exception as e:
+            self.trigrec = None
+            try:
+                rec.close()
+            except Exception:
+                pass
+            self.report_error("trigger recording stopped", e)
 
     def tick(self) -> bool:
         """One playback step paced to `show`, returns False when playback stopped (end of data, error)"""

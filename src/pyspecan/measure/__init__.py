@@ -6,7 +6,7 @@ trigger, the PSD's gate), `correlate` (autocorrelation), `window` / `WindowLUT` 
 units (`UNITS`, `rbw`, `scale`, dB conversions). Anything new that is math on arrays goes here, tested on its own in
 `tests/test_measure.py`.
 """
-from . import correction, correlate, quasipeak, trigger, zerospan
+from . import correction, correlate, limits, quasipeak, trigger, zerospan
 from .average import Averager
 from .ccdf import CCDF
 from .channel import acpr, band_power, obw, xdb_bw

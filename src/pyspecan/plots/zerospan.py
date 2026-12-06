@@ -86,6 +86,7 @@ class ZeroSpan(FreqPlot):
             n = min(n, max(2, int(round(want * fs))))
         pre = int(round(n * self.trig_pos / 100.0)) # type: ignore
         start, thr, note = 0, None, ""
+        self.fired = False
         if self.trig_mode == "external": # type: ignore
             if not self.source.external:
                 return self._waiting(None, fs)
@@ -97,6 +98,7 @@ class ZeroSpan(FreqPlot):
             if not ok:
                 return self._waiting(thr, fs)
             start, note = int(round(ok[0])) - pre, f"{self.trig_mode} at {thr:.1f} {self.unit}"
+        self.fired = self.trig_mode != "free run" # type: ignore
         seg = level[start:start + n]
         t0 = (-pre / fs) if thr is not None else 0.0
         idx, y = detector.reduce(seg, self.points, self.detector) # type: ignore

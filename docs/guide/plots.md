@@ -146,7 +146,7 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | TOI | third order intercept from two tones |
 | sem | spectrum emission mask: a stepped limit given as offsets from a channel's edge (`0:1M:-30, 1M:5M:-45`), in dBc below the carrier's peak or absolute, with each segment's margin and a pass / fail |
 | spurs | the strongest peaks outside the carrier's channel against a limit (dBc or absolute), which are over it |
-| limit | a line to drag, or a line through `freq:level` points (`1M:-40, 2M:-50`; the same frequency twice is a step), pass / fail with the margin, and a log of every change of verdict (`export <id> limits <file>`) |
+| limit | `preset` picks an EMC standard's line (see [EMC limits](#emc-limits)); a line to drag, or a line through `freq:level` points (`1M:-40, 2M:-50`; the same frequency twice is a step), pass / fail with the margin, and a log of every change of verdict (`export <id> limits <file>`) |
 | signals | with RPPS: every signal found, see [DSP plots](dsp.md) |
 
 ## Resolution bandwidth
@@ -217,6 +217,27 @@ table as CSV, all of it as JSON, or a picture.
   the figure).
 - Console: `export <id> csv|table|json|txt <file>` (txt is the drawing as text).
 - Python: `pyspecan.plots.export.FORMATS[what](frame)`, as [the quickstart](library.md) does.
+
+## EMC limits
+
+The limit marker's `preset` draws a standard's line for pre-compliance work: CISPR 32 class A and B radiated emissions
+(10 m and 3 m, 30 MHz to 1 GHz, in dBuV/m), CISPR 32 class A and B conducted emissions (150 kHz to 30 MHz, quasi-peak and
+average, in dBuV; the class B slope falls with the logarithm of frequency) and FCC part 15 class B at 3 m and class A at
+10 m. Use the plot's unit the preset names (the marker says so otherwise: dBuV/m needs an antenna factor table, see
+[Levels](#levels-units-and-calibration)), the detector it says (set the trace to quasi-peak or average), and `offset` for a
+margin under the line (-6 dB, say). These are reference values: check the edition of the standard, and a measurement
+here is not a calibrated receiver's. A scan table with a final dwell on each peak is not built: the `spurs` marker
+lists the peaks over a limit.
+
+## Record on trigger
+
+`trigrec <directory> [before] [after]` in the console (SCPI `TRIGger:RECord "dir"[,before,after]`, Python
+`Controller.trigger_record`) writes a SigMF file for each trigger event: the `before` seconds in memory ahead of it, and the
+blocks after it until `after` seconds pass with no further event, which extend it. A trigger is a plot with its Trigger
+on mask, gated or external that found its event on the block, or an external trigger event (`*TRG`). It works on any
+source and records what the plots read (at the block's rate and center), written through pysdrlib's FileSink. `trigrec off`
+stops it. It holds `before` seconds of samples in memory (up to 64 million samples), so a long pre-trigger at a high rate
+is refused.
 
 ## Report
 
