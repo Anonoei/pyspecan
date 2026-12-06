@@ -309,7 +309,7 @@ class Vxi11Server:
         return uint(UNSUPPORTED) + opaque(b"")
 
 def start(controller, address: str) -> Vxi11Server:
-    """Serve VXI-11 for `controller`: the portmapper on "[host][:port]" (127.0.0.1:111 by default); ValueError for a bad address"""
+    """Serve VXI-11 for `controller`: the portmapper on host:port, either optional (127.0.0.1:111 by default); ValueError for a bad address"""
     try:
         return Vxi11Server(controller, str(address))
     except (ValueError, OSError) as e:

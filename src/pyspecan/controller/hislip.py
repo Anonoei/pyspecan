@@ -193,7 +193,7 @@ class _Handler(socketserver.BaseRequestHandler):
                 return
 
 def start(controller, address: str) -> HislipServer:
-    """Serve HiSLIP for `controller` on "[host][:port]" (127.0.0.1:4880 by default); ValueError for a bad address"""
+    """Serve HiSLIP for `controller` on host:port, either optional (127.0.0.1:4880 by default); ValueError for a bad address"""
     try:
         server = HislipServer(controller, str(address))
     except (ValueError, OSError) as e:

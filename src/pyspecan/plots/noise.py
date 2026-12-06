@@ -25,7 +25,7 @@ class NoiseFigure(FreqPlot):
         shows="The noise figure in dB against frequency (the device's, or the whole system's before a calibration), and its gain",
         use=("Measure an amplifier's or a receiver's noise figure and gain with a noise source",
              "See how a radio's noise figure changes across its band"),
-        cost=0.03,
+        cost=0.1,
     )
     MARKERS = False
     LINK_DOMAIN = None
