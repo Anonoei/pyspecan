@@ -4,13 +4,13 @@ from ..measure import trigger, windows
 from .base import About, plot
 from .frame import BLUE, GREEN, RED, Axis, Band, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot, to_psd
-from .parse import ref_level
+from .parse import fmt_hz, limit_points, limit_text, ref_level
 from .reduce import envelope
 from .settings import Setting, parse_time, time_text
 from .source import SWEPT
 from .traces import RefMixin, TraceMixin
 
-FREE_RUN, GATED = "free run", "gated"
+FREE_RUN, GATED, MASK = "free run", "gated", "mask"
 
 class GateMixin:
     """A gated spectrum: only the frames inside the gate count, so a bursty signal's spectrum is not diluted by the
@@ -20,8 +20,14 @@ class GateMixin:
     they were, like an analyzer waiting for its trigger. A time axis under the spectrum shows the power, the level (a
     line to drag) and the open spans"""
     SETTINGS = (
-        Setting("trig_mode", "Trigger", "select", default=FREE_RUN, options=(FREE_RUN, GATED), reset=True, group="Trigger",
-                help="free run: every frame; gated: only the frames while the power is over the gate level"),
+        Setting("trig_mode", "Trigger", "select", default=FREE_RUN, options=(FREE_RUN, GATED, MASK), reset=True, group="Trigger",
+                help="free run: every frame; gated: only the frames while the power is over the gate level; mask: only the "
+                     "frames that break the frequency mask"),
+        Setting("mask", "Mask", "text", default="", coerce=limit_text, hint="freq:level, 1M:-40, 2M:-50", group="Trigger",
+                help="the frequency mask a frame has to break to trigger, as freq:level points in the plot's unit (the same "
+                     "frequency twice makes a step), tested between the first and last point"),
+        Setting("mask_side", "Mask side", "select", default="above", options=("above", "below"), group="Trigger",
+                help="above: a frame triggers when any bin is over the mask; below: when any is under it"),
         Setting("gate_level", "Gate level", "text", default="auto", coerce=ref_level, hint="auto, dBFS", group="Trigger",
                 help="power (dBFS) that opens the gate, 'auto' halfway between the floor and the peaks of each block"),
         Setting("gate_delay", "Gate delay", "text", default="", coerce=time_text, hint="0, 10u, 2m", group="Trigger",
@@ -34,6 +40,44 @@ class GateMixin:
     @property
     def gated(self) -> bool:
         return self.trig_mode == GATED # type: ignore
+
+    @property
+    def masked(self) -> bool:
+        return self.trig_mode == MASK # type: ignore
+
+    def mask_rows(self) -> np.ndarray:
+        """(k, nfft) unsmoothed psd rows of the frames of this block that break the frequency mask; `self._mask` says how
+        many of the block's frames there were, and how far the worst one went"""
+        rows = self.psd_rows(SWEPT, smooth=False)
+        pts = limit_points(self.mask) # type: ignore
+        self._mask = (len(rows), 0, None, None)
+        if not pts or not len(rows):
+            return rows[:0]
+        fx, fy = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
+        freqs = self.bin_freqs(rows.shape[-1])
+        sel = (freqs >= fx[0]) & (freqs <= fx[-1])
+        over = rows[:, sel] - np.interp(freqs[sel], fx, fy) # a positive number: over the mask
+        if self.mask_side == "below": # type: ignore
+            over = -over
+        hit = (over > 0).any(axis=1)
+        if hit.any():
+            col = int(np.argmax(over[hit].max(axis=0)))
+            self._mask = (len(rows), int(hit.sum()), float(over[hit][:, col].max()), float(freqs[sel][col]))
+        return rows[hit]
+
+    def mask_readout(self) -> list[tuple[str, str]]:
+        if not limit_points(self.mask): # type: ignore
+            return [("Mask", "set the mask: freq:level points")]
+        total, hit, worst, f = self._mask
+        if not hit:
+            return [("Mask", f"waiting: none of {total} frames breaks it" if total else "waiting for samples")]
+        return [("Mask", f"{hit} of {total} frames break it, by {worst:.2f} dB at {fmt_hz(f)}")]
+
+    def mask_trace(self) -> list[Trace]:
+        pts = limit_points(self.mask) # type: ignore
+        if not pts:
+            return []
+        return [Trace(np.array([b for _, b in pts]), np.array([a for a, _ in pts]), color=RED, name="mask")]
 
     def gate_rows(self) -> np.ndarray:
         """(k, nfft) unsmoothed psd rows of the frames inside the gate in this block; the gate's state for gate_axis"""
@@ -115,16 +159,23 @@ class PSD(GateMixin, RefMixin, TraceMixin, FreqPlot):
         self.reset_traces()
         self.last_shown = None
         self._gate = None
+        self._mask = (0, 0, None, None)
 
     def spectrum_rows(self) -> np.ndarray:
         """The block's unsmoothed psd rows: every swept frame, or gated the frames inside the gate"""
+        if self.masked:
+            return self.mask_rows()
         return self.gate_rows() if self.gated else self.psd_rows(SWEPT, smooth=False)
 
     def render(self):
         raw = self.spectrum_rows()
         if len(raw):
             self.fold(raw)
-        elif not self.gated or self.last is None:
+        elif not (self.gated or self.masked) or self.last is None:
+            if self.masked:
+                fmin, fmax = self.source.freq_range()
+                return Frame([Axis(xmin=fmin, xmax=fmax, xfmt="freq", traces=self.mask_trace())], title=self.TITLE + " (mask)",
+                             readout=self.mask_readout())
             if self.gated and self._gate is not None: # nothing through the gate yet: show why
                 fmin, fmax = self.source.freq_range()
                 ax = Axis(xmin=fmin, xmax=fmax, xfmt="freq")
@@ -146,6 +197,9 @@ class PSD(GateMixin, RefMixin, TraceMixin, FreqPlot):
         if self.last_shown is not None:
             self.ref_frame(frame, self.last_shown)
         self.apply_markers(frame)
+        if self.masked:
+            frame.axes[0].traces += self.mask_trace()
+            frame.readout += self.mask_readout()
         if self.gated:
             frame.readout += self.gate_readout()
             g = self.gate_axis()

@@ -111,6 +111,15 @@ peaks), `gate_delay` after it rises, for `gate_length` (blank: until it falls). 
 against time shows the level as a line to drag and the open spans in green; the readout says how many frames went in.
 A block with none leaves the traces as they were, like an analyzer waiting for its trigger.
 
+A PSD's `trig_mode` **mask** is a frequency mask trigger: only the frames that break the `mask` (freq:level points in the
+plot's unit, `mask_side` above or below it) reach the traces, so a max hold or the clear/write trace shows the event and
+not the quiet between. The mask is drawn, the readout says how many of the block's frames broke it and by how much, and a
+block with none leaves the traces as they were.
+
+The Persistence plot reads the **probability of intercept**: its readout gives the shortest signal caught at full level
+whatever its timing (a frame has to fit inside it, so a frame and a hop), and with `poi_time` the chance for a signal of
+that length. Frames follow each other with no gap inside a block; a radio is not gapless between blocks.
+
 Marker Trend is a PSD (the same traces, gate and markers) with each marker's numbers kept block by block and drawn
 against time under it, one axis per unit: a level and frequency, a channel's power, ACPR in dBc, OBW in Hz, THD, a
 limit's margin. Link it to a PSD to trend the markers set there, and turn its own `spectrum` off.

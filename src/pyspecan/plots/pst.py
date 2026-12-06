@@ -2,9 +2,9 @@ import numpy as np
 
 from ..utils import matrix
 from .base import About, plot
-from .frame import IMAGE, LINE, RED, YELLOW, Axis, Frame, Image, Trace
+from .frame import IMAGE, LINE, RED, YELLOW, Axis, Frame, Image, Trace, fmt_time
 from .freq import FreqPlot
-from .settings import SETTING_CMAP, Setting, override
+from .settings import SETTING_CMAP, Setting, override, parse_time, time_text
 from .source import RT
 
 
@@ -40,6 +40,8 @@ class PST(FreqPlot):
                 help="signal time for the ghost to fade away (0: it stays until reset)", group="Display"),
         Setting("contrast", "Contrast", "number", default=1000.0, min=1.0, max=100000.0, step=100,
                 help="how far rare hits are lifted: a pixel needs about 1/contrast of the frames to show, higher shows rarer events", group="Display", advanced=True),
+        Setting("poi_time", "POI duration", "text", default="", coerce=time_text, hint="a signal's length, 10u", group="Trace",
+                help="the length of a signal to read the probability of intercept for, blank for only the 100% duration"),
         Setting("show_live", "Live trace", "check", default=False, help="the latest FFT over the histogram", group="Trace"),
         Setting("show_max", "Max hold", "check", default=False, help="max hold trace over the histogram", group="Trace"),
         Setting("hold_alpha", "Max hold intensity", "number", default=0.5, min=0.05, max=1.0, step=0.05,
@@ -96,6 +98,20 @@ class PST(FreqPlot):
             out.append(Trace(raw[-1], color=YELLOW, name="live", width=1.0))
         return out
 
+    def poi_readout(self, nfft: int) -> list[tuple[str, str]]:
+        """Probability of intercept: the shortest signal that is caught at full level whatever its timing, and the chance
+        for one of the given length. A frame has to fit inside the signal (a part of one reads low), and a new frame starts
+        every hop, so a signal of N + hop - 1 samples always holds one and a shorter one holds one hop's share of the time.
+        Frames follow each other with no gap inside a block; between blocks a radio is not gapless"""
+        fs, hop = self.source.fs, self.source.hop(RT, nfft)
+        out = [("100% POI", fmt_time((nfft + hop - 1) / fs))]
+        if self.poi_time: # type: ignore
+            n = parse_time(self.poi_time) * fs # type: ignore
+            p = 1.0 if n >= nfft + hop - 1 else max(0.0, (n - nfft + 1) / hop)
+            out.append((f"POI at {fmt_time(n / fs)}", f"{100 * min(p, 1.0):.0f}%"
+                        + ("" if n >= nfft else f" (under a frame of {fmt_time(nfft / fs)}: it reads low)")))
+        return out
+
     def render(self):
         raw = self.psd_rows(RT, smooth=False)
         if not len(raw):
@@ -109,6 +125,6 @@ class PST(FreqPlot):
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(rows, btm, top),
             image=Image(data[::-1], cmap=self.cmap), # matrix row 0 is the lowest level
             traces=self._traces(raw),
-        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]))
+        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.poi_readout(rows.shape[-1]))
         self.apply_markers(frame)
         return frame

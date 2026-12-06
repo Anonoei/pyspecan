@@ -5,7 +5,7 @@ import pytest
 
 from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Scroller, Source, available
-from pyspecan.plots.frame import Frame, Image
+from pyspecan.plots.frame import Frame, Image, fmt_time
 from pyspecan.plots.freq import to_psd
 from pyspecan.plots.settings import HAVE_RPPS
 from pyspecan.plots.source import Stream
@@ -2095,3 +2095,54 @@ def test_zero_span_external_trigger_shows_the_block_after_an_event_and_holds_oth
     src.tick() # no event on this one: the triggered screen is held
     held = p.update()
     assert dict(held.readout)["Trigger"] == "waiting" and held.axes[0].traces[0].y.max() == pytest.approx(-20.0, abs=0.3)
+
+
+def _hits(n=1024, frames=8, hit_frames=(2, 5), amp=0.05, f=100e3):
+    """frames of noise with a tone in some of them"""
+    rng = np.random.default_rng(3)
+    x = 1e-4 * (rng.standard_normal(n * frames) + 0j)
+    t = np.arange(n) / 1e6
+    for k in hit_frames:
+        x[k * n:(k + 1) * n] += amp * np.exp(2j * np.pi * f * t)
+    return x.astype(np.complex64)
+
+def test_mask_trigger_keeps_only_the_frames_that_break_the_mask():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("PSD")(src, unit="dBFS", trig_mode="mask", mask="-400k:-60, 400k:-60", vbw=0, window="rect")
+    model.samples = _hits()
+    src.tick()
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Mask"].startswith("2 of 8 frames break it") and "99.61 kHz" in r["Mask"] # the bin the tone falls in
+    names = [t.name for t in frame.axes[0].traces]
+    assert "mask" in names
+    assert max(t.y.max() for t in frame.axes[0].traces if t.name != "mask") > -30 # the tone's frame is in the trace
+    model.samples = _hits(hit_frames=())
+    src.tick()
+    held = p.update()
+    assert dict(held.readout)["Mask"].startswith("waiting: none of 8")
+    assert max(t.y.max() for t in held.axes[0].traces if t.name != "mask") > -30 # the triggered trace is held
+    below = PLOTS.get("PSD")(src, unit="dBFS", trig_mode="mask", mask="-400k:-160, 400k:-160", mask_side="below", vbw=0, window="rect")
+    model.samples = _hits()
+    src.tick()
+    assert dict(below.update().readout)["Mask"].startswith("waiting: none of 8") # nothing is under -160 dBFS
+    nomask = PLOTS.get("PSD")(src, unit="dBFS", trig_mode="mask")
+    assert dict(nomask.update().readout)["Mask"].startswith("set the mask")
+    frame.to_dict()
+
+
+def test_persistence_reads_the_probability_of_intercept():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Persistence")(src, poi_time="2m")
+    model.samples = _hits()
+    src.tick()
+    r = dict(p.update().readout)
+    hop = src.hop("rt", 1024)
+    assert r["100% POI"] == fmt_time((1024 + hop - 1) / 1e6)
+    assert r["POI at 2 ms"] == "100%" # longer than a frame and a hop
+    q = PLOTS.get("Persistence")(src, poi_time=f"{(1024 + hop // 2) / 1e6}")
+    assert next(v for k, v in q.update().readout if k.startswith("POI at")) == "50%"
+    short = PLOTS.get("Persistence")(src, poi_time="500u")
+    assert "reads low" in next(v for k, v in short.update().readout if k.startswith("POI at"))

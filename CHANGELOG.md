@@ -40,6 +40,8 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **Frequency mask trigger** (`trig_mode` mask, `mask`, `mask_side` on the PSD): only the frames that break a frequency mask are
+  kept, and the **probability of intercept** (the 100% duration and the chance for a given signal length) on Persistence.
 - **External trigger** for Zero Span (`trig_mode` external): a software event (`*TRG`, the web page's Trigger, the console's
   `trigger`) makes the next block the triggered one.
 - **Noise Figure** plot: the Y-factor method with a noise source (ENR as a number or a table), captured hot and cold over
