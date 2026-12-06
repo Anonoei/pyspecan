@@ -259,6 +259,15 @@ class PlotSet(TabsMixin, LinksMixin):
             defaults = default_globals()
             return LayoutSpec(tabs, {k: v for k, v in self._globals.items() if v != defaults[k]}, self.active)
 
+    def order(self) -> list[str]:
+        """The plot ids in layout order: tab by tab, each tab's tree left to right and top to bottom (the order of a
+        LayoutSpec's plots, which `apply` builds them in)"""
+        with self.lock:
+            out: list[str] = []
+            for t in self._tabs:
+                tree.map_leaves(t.root, lambda pid: out.append(pid) or pid)
+            return out
+
     def reset(self):
         with self.lock:
             for plot in self._plots.values():

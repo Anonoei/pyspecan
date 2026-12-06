@@ -208,6 +208,7 @@ class Controller(_Controller):
             "link": lambda m: self.link_plot(m["id"], m["target"]),
             "unlink": lambda m: self.unlink_plot(m["id"]),
             "layout_load": lambda m: self.load_layout(m["text"]),
+            "state_load": lambda m: self.load_state(m["text"]),
             "set": lambda m: self.set_plot(m["id"], m["key"], m.get("value")),
             "marker_add": lambda m: self.add_marker(m["id"], m["kind"], **(m.get("params") or {})),
             "marker_del": lambda m: self.del_marker(m["id"], m["marker"]),

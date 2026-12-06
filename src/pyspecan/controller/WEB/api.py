@@ -23,6 +23,13 @@ class API:
             return Response(self.parent.save_layout(), media_type="application/json",
                             headers={"Content-Disposition": 'attachment; filename="pyspecan-layout.json"'})
 
+        @self.router.get("/instrument")
+        def instrument():
+            """The instrument's state as a file: layout, tuning, FFT size, traces and references (the "state_load" plot op
+            recalls it)"""
+            return Response(self.parent.save_state(), media_type="application/json",
+                            headers={"Content-Disposition": 'attachment; filename="pyspecan-state.json"'})
+
         @self.router.get("/export/{pid}")
         def export(pid: str, what: str = "csv"):
             """A plot's latest frame as a file: what=csv its traces, table its marker table, json all of it"""

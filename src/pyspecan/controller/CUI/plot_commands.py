@@ -48,6 +48,21 @@ class PlotCommands:
         path.write_text(self.save_layout() + "\n")
         print(f"  saved {path}")
 
+    def cmd_savestate(self, args):
+        self._need(args, 1, "savestate <file>")
+        path = pathlib.Path(" ".join(args)).expanduser()
+        path.write_text(self.save_state() + "\n")
+        print(f"  saved {path}")
+
+    def cmd_recall(self, args):
+        self._need(args, 1, "recall <file>")
+        try:
+            self.load_state(pathlib.Path(" ".join(args)).expanduser().read_text())
+        finally: # a state recalled with a problem has still replaced the plots
+            self.frames.clear()
+            self.scrollers.clear()
+        self.cmd_plots([])
+
     def cmd_load(self, args):
         self._need(args, 1, "load <file>")
         self.load_layout(pathlib.Path(" ".join(args)).expanduser().read_text())

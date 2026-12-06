@@ -167,6 +167,48 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             self.redraw()
         self.state_changed()
 
+    def save_state(self) -> str:
+        """The instrument as json: the layout, the model's tuning, FFT size, overlap and sweep time, and what the plots'
+        traces and references hold (`plots.instrument`), for load_state"""
+        from ..plots import instrument
+        with self.lock:
+            m = self.model
+            fs = m.get_fs()
+            model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
+                     "sweep": m.get_sweep_samples() / fs * 1000.0}
+            held = [instrument.capture_plot(self.plots.get(pid)) for pid in self.plots.order()]
+            return instrument.dumps(layout.to_dict(self.plots.to_spec()), model, held)
+
+    def load_state(self, text: str):
+        """Recall a saved state: the layout, then the model's settings and the traces. Nothing changes when the file is
+        invalid; a setting the source will not take (a radio controlled elsewhere) is reported after the rest is in"""
+        from ..plots import instrument
+        d = instrument.loads(text)
+        spec = layout.from_dict(d["layout"])
+        layout.validate(spec, self.plot_types)
+        instrument.check(d["plots"])
+        problems = []
+        with self.lock:
+            for key, now in (("fs", self.model.get_fs()), ("cf", self.model.get_cf())):
+                if key in d["model"] and d["model"][key] != now:
+                    try:
+                        self.setting(key, d["model"][key])
+                    except Exception as e:
+                        problems.append(f"{key}: {e}")
+            for key in ("nfft_exp", "overlap", "sweep"):
+                if key in d["model"]:
+                    try:
+                        self.setting(key, d["model"][key])
+                    except Exception as e:
+                        problems.append(f"{key}: {e}")
+            self.plots.apply(spec) # after the settings: they reset the plots
+            for pid, held in zip(self.plots.order(), d["plots"], strict=False):
+                problems += instrument.restore_plot(self.plots.get(pid), held)
+            self.redraw()
+        self.state_changed()
+        if problems:
+            raise ValueError("state recalled, but " + "; ".join(problems))
+
     def link_plot(self, pid: str, target: str) -> str:
         """Link `pid` to `target`: they share level / processing settings, the auto ref level and markers"""
         with self.lock:

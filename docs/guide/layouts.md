@@ -61,6 +61,16 @@ processing) values, also across tabs, and `globals` (calibration, the DSP analys
 global flag given on the command line (`--cal_db`) wins over the layout's. Files saved by pyspecan 0.7 (`"rows"` of
 plots) still load, as one tab.
 
+## Saving the whole instrument
+
+A layout is what to draw. A **state** is an analyzer's save / recall: the layout, the tuning (`fs`, `cf`), FFT size,
+overlap and sweep time, and what every plot's traces and stored reference hold, so a max hold or a frozen trace comes
+back as it was. In the console, `savestate <file>` and `recall <file>`; on the web, `GET /api/instrument` downloads it and
+the `state_load` plot operation recalls it; from Python, `Controller.save_state()` and `load_state(text)`. A state
+that is not valid changes nothing. A setting the source will not take (a radio controlled elsewhere) is reported after the
+rest is in. Traces are kept for the FFT size they were measured with: a plot that comes back with another size drops
+them on its first block.
+
 ## From Python
 
 The same layout from the file and from `--plot` / `--row` / `--tab` items, applied to a `PlotSet`, rearranged and saved

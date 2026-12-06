@@ -531,3 +531,39 @@ def test_export_limits_is_the_log_of_the_limit_verdicts(capture):
     c.command("next")
     lines = c.export(pid, "limits").splitlines()
     assert lines[0] == "time,marker,verdict,margin_db,freq_hz" and lines[1].split(",")[1:3] == ["M1", "FAIL"]
+
+def test_state_recalls_the_layout_model_and_traces(capture):
+    import json
+
+    import numpy as np
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.set_plot(pid, "t2_mode", "max hold")
+    c.set_plot(pid, "vbw", "0")
+    c.command("next")
+    c.command("next")
+    held = np.array(c.plots.get(pid)._traces[1].data)
+    c.plots.get(pid).act("store ref")
+    text = c.save_state()
+    d = json.loads(text)
+    assert d["format"] == "pyspecan-state" and d["model"]["nfft_exp"] == 8 and d["plots"][0]["traces"]["2"]["n"] == 256
+    assert "ref" in d["plots"][0] and "1" in d["plots"][0]["traces"]
+    c.setting("nfft_exp", 9)
+    c.setting("overlap", 0.25)
+    c.load_layout('{"tabs": [{"name": "Main", "layout": {"type": "Scope"}}]}') # another layout altogether
+    c.load_state(text)
+    assert c.model.get_nfft() == 256 and c.model.get_overlap() == pytest.approx(d["model"]["overlap"])
+    back = c.plots.get(c.plots.visible()[0])
+    assert back.NAME == "PSD" and back.mode(1) == "max hold"
+    assert np.allclose(back._traces[1].data, held, atol=1e-3) # a held trace comes back (float32)
+    assert back.ref is not None and back.ref[2] == back.unit
+    for bad, match in (("{}", "not a pyspecan state"), ('{"format": "pyspecan-state", "version": 9}', "version"),
+                       ("nope", "not valid json")):
+        with pytest.raises(ValueError, match=match):
+            c.load_state(bad)
+    broken = json.loads(text)
+    broken["plots"][0]["traces"]["2"]["y"] = "!!"
+    with pytest.raises(ValueError, match="base64"):
+        c.load_state(json.dumps(broken))
+    assert c.plots.get(c.plots.visible()[0]) is back # nothing changed by the failed recall

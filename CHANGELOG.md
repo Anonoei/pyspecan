@@ -29,6 +29,9 @@ PyPI.
 
 ### Added
 
+- Save and recall the whole instrument: `savestate <file>` / `recall <file>` (console), `GET /api/instrument` and the
+  `state_load` operation (web), `Controller.save_state()` / `load_state()`: the layout, tuning, FFT size, overlap and sweep
+  time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
 - An `average` display detector (the mean of the envelope), and the **quasi-peak** and **cispr average** trace modes with
