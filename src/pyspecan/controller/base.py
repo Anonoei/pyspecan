@@ -31,6 +31,8 @@ def args_controller(parser):
     ctrl = args.get_group(parser, "Playback")
     ctrl.add_argument("--show", default=ControllerConfig.show, type=float, help="[ms] time between frames")
     ctrl.add_argument("--autoplay", action="store_true", help="start playing at launch, without waiting for a play command (the web view still pauses while no browser is connected)")
+    ctrl.add_argument("--scpi", default=None, metavar="[HOST:]PORT",
+                      help="serve SCPI commands on this port (127.0.0.1 unless a host is given: anyone who can connect drives the analyzer), see pyspecan.controller.scpi")
     ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
@@ -71,6 +73,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         self.no_status = bool(kwargs.get("no_status", False))
         self.record_dir = pathlib.Path(kwargs.get("record_dir") or ".").expanduser()
         self.thread: threading.Thread | None = None
+        self.scpi = None
+        if kwargs.get("scpi"):
+            from . import scpi
+            self.scpi = scpi.start(self, kwargs["scpi"])
+            self.log.info("SCPI on %s:%s", *self.scpi.server_address[:2])
 
     # what the controller owns is read only: a view changes it through the controller's methods, under `lock`
     @property

@@ -123,6 +123,9 @@ class PlaybackMixin:
         self.running = False
         self.playing = False
         self.stop_console()
+        if self.scpi is not None:
+            self.scpi.stop()
+            self.scpi = None
         t = self.thread
         if t is not None and t is not threading.current_thread() and t.is_alive():
             t.join(timeout=self.QUIT_WAIT) # closing the radio under a read in progress would fail that read

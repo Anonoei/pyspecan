@@ -29,6 +29,9 @@ PyPI.
 
 ### Added
 
+- SCPI over TCP (`--scpi [HOST:]PORT`, 127.0.0.1 by default, no login): IEEE 488.2 basics and the error queue, the
+  tuning, FFT size, sweep time, a plot's RBW, VBW, detector, window, unit and reference level, any plot setting, trace
+  data, markers and state store / recall (`pyspecan.controller.scpi`).
 - Save and recall the whole instrument: `savestate <file>` / `recall <file>` (console), `GET /api/instrument` and the
   `state_load` operation (web), `Controller.save_state()` / `load_state()`: the layout, tuning, FFT size, overlap and sweep
   time, and what the traces and references hold.
