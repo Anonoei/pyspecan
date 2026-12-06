@@ -377,8 +377,9 @@ class PlotSet:
                 } for pid, plot in self.plots.items()},
             }
 
-    def update(self, log=None) -> dict:
-        """Run the plots of the active tab on the source's current block, returns {pid: Frame}"""
+    def update(self, on_error=None) -> dict:
+        """Run the plots of the active tab on the source's current block, returns {pid: Frame}. A plot that fails is
+        skipped, on_error(what, exception) says so (without it the traceback goes to stderr: failures are not silent)"""
         frames = {}
         with self.lock:
             for pid in self.visible():
@@ -386,10 +387,11 @@ class PlotSet:
                 t0 = time.perf_counter()
                 try:
                     frame = plot.update()
-                except Exception: # one broken plot shouldn't stop the others
-                    traceback.print_exc() # the logger is off by default
-                    if log:
-                        log.error("plot %s failed", pid)
+                except Exception as e: # one broken plot shouldn't stop the others
+                    if on_error:
+                        on_error(f"plot {pid} ({plot.NAME})", e)
+                    else:
+                        traceback.print_exc()
                     continue
                 if frame is not None:
                     frame.ptime = time.perf_counter() - t0

@@ -10,7 +10,7 @@ import pysdrlib.tcpiq
 from pysdrlib import err as _err
 
 from ...obj import Frequency
-from .sink import Sink, SinkConfig
+from .sink import Sink
 
 
 def args_tcpiq(sink):
@@ -48,8 +48,8 @@ class SinkTcpIq(Sink):
         # the port actually bound (listening on port 0 picks one)
         self.address = f"{host or '0.0.0.0'}:{self.dev.port if listen and self.dev.port else port}"
         # the stream's rate and frequency can't be set from here, they're what we say it is
-        cf = None if int(self._cf.raw) == int(SinkConfig.cf) else self._cf.raw
-        Fs = None if int(self._Fs.raw) == int(SinkConfig.Fs) else self._Fs.raw
+        cf = None if not self.asked["cf"] else self._cf.raw
+        Fs = None if not self.asked["Fs"] else self._Fs.raw
         self.dev.initialize(freq=cf, rate=Fs)
         self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
         self._cf = Frequency.get(self.dev.get_rx_freq())

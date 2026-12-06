@@ -101,7 +101,6 @@ class View(_View):
 
         self.draw_cl()
         self.sink.finish_cl()
-        self.sink.finish_cl()
         self.main.add(self.fr_cl)
 
         self.main.add(self.fr_view, weight=1)

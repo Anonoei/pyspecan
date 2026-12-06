@@ -5,7 +5,6 @@ frames reach the main thread through a queue (tk widgets must not be touched fro
 the playback thread).
 """
 import collections
-import math
 import signal
 import threading
 import time
@@ -171,7 +170,7 @@ class Controller(_Controller):
         v.tb_var_show.set(f"{self.time_show:02.3f}")
         v.cl_var_fs.set(str(m.get_fs()))
         v.cl_var_cf.set(str(m.get_cf()))
-        v.cl_var_nfft_exp.set(str(int(math.log2(m.get_nfft()))))
+        v.cl_var_nfft_exp.set(str(m.get_nfft().bit_length() - 1))
         v.cl_lbl_nfft.config(text=str(m.get_nfft()))
         v.cl_var_overlap.set(f"{m.get_overlap():.2f}")
         v.cl_lbl_block_size.configure(text=str(m.get_block_size()))

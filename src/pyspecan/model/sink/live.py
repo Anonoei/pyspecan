@@ -9,7 +9,7 @@ from pysdrlib import targets as _targets
 from pysdrlib.base.antennas import format_antenna
 
 from ...obj import Frequency
-from .sink import Sink, SinkConfig
+from .sink import Sink
 
 PROGRAM = "pyspecan" # what a pysdrlib server shows next to a radio this program holds
 SERVERS_ENV = "PYSPECAN_SERVERS" # known pysdrlib servers when --servers is not given (else pysdrlib's PYSDRLIB_SERVERS)
@@ -166,9 +166,9 @@ class SinkLive(Sink):
     def _wanted(self) -> dict:
         """The need/want a server picks a radio by: what was asked for is a need, the defaults only a wish"""
         need = {}
-        if int(self._cf.raw) != int(SinkConfig.cf):
+        if self.asked["cf"]:
             need["freq"] = self._cf.raw
-        if int(self._Fs.raw) != int(SinkConfig.Fs):
+        if self.asked["Fs"]:
             need["rate"] = self._Fs.raw
         return {"need": need, "want": {"freq": self._cf.raw, "rate": self._Fs.raw}}
 
@@ -219,9 +219,9 @@ class SinkLive(Sink):
             self.server = target.server
             self.dev = self._connect_remote(target)
             if self.controlling:
-                if int(self._cf.raw) != int(SinkConfig.cf): # only what was asked for, a hosted radio keeps its gain
+                if self.asked["cf"]: # only what was asked for, a hosted radio keeps its gain
                     self.dev.set_rx_freq(self._cf.raw)
-                if int(self._Fs.raw) != int(SinkConfig.Fs):
+                if self.asked["Fs"]:
                     self.dev.set_rx_sample_rate(self._Fs.raw)
             self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
             self._cf = Frequency.get(self.dev.get_rx_freq())
@@ -233,8 +233,8 @@ class SinkLive(Sink):
                 self.log.warning("watching %s: it is controlled elsewhere (or nobody), use --claim to take it", name)
             return
         self.dev = self._open_local(name)
-        cf = None if int(self._cf.raw) == int(SinkConfig.cf) else self._cf.raw
-        Fs = None if int(self._Fs.raw) == int(SinkConfig.Fs) else self._Fs.raw
+        cf = None if not self.asked["cf"] else self._cf.raw
+        Fs = None if not self.asked["Fs"] else self._Fs.raw
         self.dev.set_rx_freq(cf)
         self.dev.set_rx_sample_rate(Fs)
         self._Fs = Frequency.get(self.dev.get_rx_sample_rate())

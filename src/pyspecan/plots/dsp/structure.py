@@ -67,7 +67,7 @@ class Hopping(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("hopping")
+        self.job = Job.renew(self.__dict__.get("job"), "hopping")
         self.visits: dict[float, int] = {} # channel (absolute Hz) -> dwells seen there
         self._counted = None                # the result the visits include
 
@@ -152,7 +152,7 @@ class Bursts(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("bursts")
+        self.job = Job.renew(self.__dict__.get("job"), "bursts")
         self._for = None
 
     def render(self):
@@ -271,7 +271,7 @@ class FrameRaster(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("frame raster")
+        self.job = Job.renew(self.__dict__.get("job"), "frame raster")
         self._baud = 0.0
         self.restart(None)
 
@@ -345,9 +345,9 @@ class FrameRaster(DSPPlot):
             if self.job.submit(find_frames, self.syms.copy(), lk.mod, np.asarray(lk.points)):
                 self._since = 0.0
         readout = [*self.sel_readout(sel), ("Mod", lk.mod), ("Baud", fmt_hz(lk.baud).replace("Hz", "Bd"))]
-        res = self.job.result
-        if self.job.runs != self._runs:
-            self._runs = self.job.runs
+        res, _, _, runs = self.job.snapshot() # one moment: a run finishing between two reads would be counted unseen
+        if runs != self._runs:
+            self._runs = runs
             self.confirm(res)
         if res is not None:
             readout.append(("Symbols", str(res[4])))

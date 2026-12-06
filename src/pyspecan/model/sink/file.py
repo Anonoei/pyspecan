@@ -7,7 +7,7 @@ from pysdrlib import Formats as _Formats
 from pysdrlib import err as _err
 
 from ...obj import Frequency
-from .sink import Sink, SinkConfig
+from .sink import Sink
 
 # IQ formats only: real formats would yield real samples
 FORMATS = [f.name for f in _Formats if f.is_complex]
@@ -44,7 +44,7 @@ class SinkFile(Sink):
         fmt = kwargs.get("fmt", None)
         self.fmt = None if fmt is None else format_name(fmt) # the format asked for, None: each file's own (SigMF, extension)
         # rate and frequency given at launch hold for the file given with them, over what its SigMF metadata says
-        self.given = {"Fs": int(self._Fs.raw) != int(SinkConfig.Fs), "cf": int(self._cf.raw) != int(SinkConfig.cf)}
+        self.given = dict(self.asked)
         self.note = "" # what was assumed about the file, for the views to say
         self.dev = _File(fmt=self.fmt or DEFAULT_FORMAT)
         self.set_path(kwargs.get("path", None))

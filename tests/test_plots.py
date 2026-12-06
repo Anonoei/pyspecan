@@ -5,7 +5,7 @@ import pytest
 
 from pyspecan.obj import Frequency
 from pyspecan.plots import PLOTS, PlotSet, Scroller, Source, available
-from pyspecan.plots.frame import Image
+from pyspecan.plots.frame import Frame, Image
 from pyspecan.plots.freq import to_psd
 from pyspecan.plots.settings import HAVE_RPPS
 from pyspecan.plots.source import Stream
@@ -1437,6 +1437,17 @@ def test_update_every_skips_blocks_but_not_redraws():
     assert all(any(s.key == "every" for s in PLOTS.get(n).SETTINGS) for n in PLOTS.names()) # every plot has it
     layout.validate(layout.parse_inline(["Persistence every=4"]))
 
+def test_update_every_keeps_a_plots_own_state():
+    """Persistence keeps its histogram in _seen: the every counter must not share that name"""
+    model = FakeModel(nfft=256)
+    src = Source(model)
+    p = PLOTS.get("Persistence")(src, every=2)
+    drawn = []
+    for i in range(4):
+        feed(src, model, _two_tones(1024, nfft=256, seed=i))
+        drawn.append(p.update() is not None)
+    assert drawn == [True, False, True, False]
+
 # --- export --- #
 def test_export_traces_table_and_json():
     import csv
@@ -1553,3 +1564,18 @@ def test_autocorrelation_finds_a_repetition():
     assert frame.axes[0].markers[0].x == pytest.approx(0.05)
     ac.set("scale", "dB")
     assert ac.update().axes[0].ymax == 0.0
+
+def test_a_failing_plot_is_reported_and_the_others_still_draw(capsys):
+    model = FakeModel(nfft=256)
+    plots = PlotSet(Source(model))
+    bad, good = plots.add("PSD"), plots.add("FFT")
+    def boom():
+        raise RuntimeError("broken")
+    plots.get(bad).update = boom
+    frame = Frame([])
+    plots.get(good).update = lambda: frame
+    seen = []
+    assert plots.update(lambda what, e: seen.append((what, str(e)))) == {good: frame}
+    assert seen == [(f"plot {bad} (PSD)", "broken")]
+    plots.update() # nobody listening: not silent, the traceback goes to stderr
+    assert "RuntimeError: broken" in capsys.readouterr().err

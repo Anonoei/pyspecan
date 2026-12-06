@@ -18,6 +18,7 @@ import threading
 import time
 
 from .. import logger
+from ..model.base import ModelConfig
 from ..model.model import Model
 from ..model.sink.file import FORMATS
 from ..obj import Frequency
@@ -180,7 +181,7 @@ class Controller:
 
     def render(self) -> dict:
         """The plots' frames for the current block, kept as each one's latest"""
-        frames = self.plots.update(self.log)
+        frames = self.plots.update(self.report_error)
         self.latest.update(frames)
         for pid in [p for p in self.latest if p not in self.plots.plots]: # removed plots
             del self.latest[pid]
@@ -285,7 +286,7 @@ class Controller:
                 "fs": str(sink.get_fs()),
                 "cf": str(sink.get_cf()),
                 "nfft": self.model.get_nfft(),
-                "nfft_exp": int(math.log2(self.model.get_nfft())),
+                "nfft_exp": self.model.get_nfft().bit_length() - 1,
                 "overlap": self.model.get_overlap(),
                 "block_size": self.model.get_block_size(),
                 "sweep": round(self.model.get_sweep_time(), 3),
@@ -325,8 +326,6 @@ class Controller:
                     raise ValueError("no file selected" if self.sink.SEEKABLE else "no device")
                 self.playing = True
                 self.message = ""
-            elif cmd == "stop":
-                self.playing = False
             elif cmd == "reset":
                 self.playing = False
                 self.model.reset()
@@ -386,8 +385,9 @@ class Controller:
                 self.state_changed()
             elif key == "nfft_exp":
                 exp = int(value)
-                if not 2 <= exp <= 20:
-                    raise ValueError("nfft exponent must be 2-20")
+                lo, hi = ModelConfig.nfft_exp_min, ModelConfig.nfft_exp_max
+                if not lo <= exp <= hi:
+                    raise ValueError(f"nfft exponent must be {lo}-{hi}")
                 self.model.set_nfft(2**exp)
                 self.reset_plots()
             elif key == "overlap":

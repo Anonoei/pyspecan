@@ -58,8 +58,11 @@ def test_model_validation(capture):
     m = make(capture).model
     with pytest.raises(ValueError):
         m.set_overlap(1.0)
-    with pytest.raises(ValueError):
-        m.set_nfft(2)
+    for bad in (2, 1000, 0, 2**21):
+        with pytest.raises(ValueError):
+            m.set_nfft(bad) # a power of two from 4 to 2**20, so the exponent shown restores the size
+    m.set_nfft(2048)
+    assert m.get_nfft() == 2048
 
 # --- playback --- #
 def test_spectrogram_adds_one_row_per_refresh(capture):
@@ -457,3 +460,13 @@ def test_console_tab_and_layout_commands(capture, capsys):
         c.cmd_tab(["x"])
     c.cmd_tab(["del", "Spectrum"])
     assert [t.name for t in c.plots.tabs] == ["Main"] and "p1" not in c.plots.plots
+
+def test_a_rate_equal_to_the_default_still_counts_as_given(capture):
+    """Whether Fs / cf were asked for is known from them being given, not from differing from the defaults"""
+    kw = dict(path=str(capture), fmt="cf32", nfft=256)
+    sink = GetModel(Sink.FILE)(Fs="1", cf="0", **kw).sink
+    assert sink.asked == {"Fs": True, "cf": True} and sink.given == {"Fs": False, "cf": False} # a file opened later brings its own
+    assert GetModel(Sink.FILE)(**kw).sink.asked == {"Fs": False, "cf": False}
+    sink = GetModel(Sink.FILE)(Fs="1", **kw).sink
+    sink.set_cf(5)
+    assert sink.asked == {"Fs": True, "cf": True} # setting one later is asking for it

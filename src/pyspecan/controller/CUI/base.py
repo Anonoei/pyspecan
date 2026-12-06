@@ -4,6 +4,7 @@ import shlex
 import shutil
 import textwrap
 
+from ...model.base import ModelConfig, check_nfft
 from ...model.model import Model
 from ...plots import PLOTS, Scroller, layout, tree
 from ...plots.frame import IMAGE, LINE, SCATTER, Frame
@@ -287,10 +288,8 @@ class Controller(_Controller):
     def cmd_nfft(self, args):
         self._need(args, 1, "nfft <n>")
         n = int(args[0])
-        if n > 20: # a size, not an exponent
-            if n & (n - 1):
-                raise ValueError("nfft must be a power of two")
-            n = n.bit_length() - 1
+        if n > ModelConfig.nfft_exp_max: # a size, not an exponent
+            n = check_nfft(n).bit_length() - 1
         self.setting("nfft_exp", n)
 
     def cmd_sweep(self, args):

@@ -103,6 +103,7 @@ class Analyzer:
         self._bb_block = np.zeros(0, np.complex64) # all of this block's baseband
         self._bb_Fs = 0.0
         self._locks: dict = {}  # this block's Lock per lock key
+        self._nolocks: dict = {} # this block's why-not per lock key: a search that failed is not repeated by each plot
         self._found: dict = {}  # lock key -> the rpps.sync.Lock followed from block to block
         self._checked: dict = {} # lock key -> time.monotonic() of the last modulation recheck
 
@@ -112,6 +113,7 @@ class Analyzer:
             self._tick = tick
             self._survey = None
             self._locks = {}
+            self._nolocks = {}
         return tick
 
     # --- signals --- #
@@ -214,6 +216,8 @@ class Analyzer:
         key = (sel.key, mod, baud, Fs)
         if key in self._locks:
             return self._locks[key]
+        if key in self._nolocks:
+            raise NoLock(self._nolocks[key])
         prev = self._found.get(key)
         try:
             if prev is not None and not prev.stale:
@@ -233,6 +237,7 @@ class Analyzer:
                 self._checked[key] = time.monotonic()
         except RppsNoLock as e:
             self._found.pop(key, None)
+            self._nolocks[key] = str(e)
             raise NoLock(str(e)) from None
         self._found[key] = lk
         out = self._locks[key] = Lock.of(lk, x, Fs)

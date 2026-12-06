@@ -12,14 +12,14 @@ class SinkConfig:
     cf = 0
 
 def args_sink(parser):
-    parser.add_argument("-fs", "--Fs", default=SinkConfig.Fs, type="frequency", help="sample rate")
-    parser.add_argument("-cf", "--cf", default=SinkConfig.cf, type="frequency", help="center frequency")
+    parser.add_argument("-fs", "--Fs", default=None, type="frequency", help=f"sample rate (default {SinkConfig.Fs})")
+    parser.add_argument("-cf", "--cf", default=None, type="frequency", help=f"center frequency (default {SinkConfig.cf})")
 
 class Sink:
     SEEKABLE = False # can jump around in the stream (files)
     __slots__ = (
         "log", "model",
-        "_samples", "_cf", "_Fs", "contiguous", "block_index", "block_time"
+        "_samples", "_cf", "_Fs", "asked", "contiguous", "block_index", "block_time"
     )
     def __init__(self, model, **kwargs):
         self.log = logger.new(f"model.{type(self).__name__}")
@@ -27,8 +27,12 @@ class Sink:
         self.contiguous = True # the last block read follows the one before it, nothing lost or skipped in between
         self.block_index = None # the stream index of the last block's first sample (None: not known)
         self.block_time = None  # its time [s, wall clock or a file's own], None when not known
-        self._cf: Frequency = Frequency.get(kwargs.get("cf", SinkConfig.cf))
-        self._Fs: Frequency = self._valid_fs(Frequency.get(kwargs.get("Fs", SinkConfig.Fs)))
+        # what the user gave (a command line option left out arrives as None), as against the defaults: a radio is asked
+        # for the first and keeps its own of the second, a file's own metadata does not override the first
+        cf, Fs = kwargs.get("cf"), kwargs.get("Fs")
+        self.asked = {"Fs": Fs is not None, "cf": cf is not None}
+        self._cf: Frequency = Frequency.get(SinkConfig.cf if cf is None else cf)
+        self._Fs: Frequency = self._valid_fs(Frequency.get(SinkConfig.Fs if Fs is None else Fs))
         self._samples = np.empty((), dtype=np.complex64)
 
     def reset(self):
@@ -82,6 +86,7 @@ class Sink:
         self._valid_fs(Frequency.get(fs))
         fs = self._set_fs(fs)
         self._Fs = Frequency.get(fs)
+        self.asked["Fs"] = True
     def get_fs(self):
         return self._Fs
     def set_cf(self, cf):
@@ -90,6 +95,7 @@ class Sink:
             cf = Frequency.get(cf).raw
         cf = self._set_cf(cf)
         self._cf = Frequency.get(cf)
+        self.asked["cf"] = True
 
     def get_cf(self):
         return self._cf

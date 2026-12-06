@@ -97,8 +97,8 @@ class Decode(Plot):
         if dec is not None:
             try:
                 self.msgs.extend(dec.close())
-            except Exception:
-                pass
+            except Exception as e: # pylint: disable=broad-exception-caught
+                self._error = f"closing the decoder: {type(e).__name__}: {e}" # shown in the readout
 
     def _channel(self) -> tuple[float, float | None, str]:
         """(offset from the center, the channel's width or None, what it is for the readout)"""
@@ -141,8 +141,9 @@ class Decode(Plot):
             failed = len(new) - good
             self._error = ""
         except Exception as e: # a rate too low for the profile, a kind it does not give, nothing selected...
+            self.close() # the decoder and its queued messages, not leaked
+            self._key = None
             self._error = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, LookupError)) else str(e)
-            self._key, self._dec = None, None
         self.counts.append((good, failed))
         return self.frame(where)
 

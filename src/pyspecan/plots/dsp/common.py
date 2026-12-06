@@ -145,12 +145,40 @@ class Job:
     the samples), never the source or the analyzer. A failure is kept as `error` (shown in the plot's readout)"""
     def __init__(self, name: str):
         self.name = name
-        self.result = None
-        self.error = ""
-        self.took: float | None = None  # seconds the last run took
-        self.runs = 0
-        self._gen = 0                   # bumped by clear(): a run started before it is dropped
+        self._out: tuple = (None, "", None, 0) # (result, error, seconds the last run took, runs): swapped whole, so a
+        self._gen = 0                          # reader never sees half of one run; bumped by clear(): older runs drop
+        self._lock = threading.Lock()          # makes "still the current generation" and the swap one step
         self._thread: threading.Thread | None = None
+
+    @classmethod
+    def renew(cls, old: "Job | None", name: str) -> "Job":
+        """The job for a plot that is starting over: a new one the first time, after that the same one, cleared. A new
+        Job beside a run still under way would start a second analysis on top of it"""
+        if old is None:
+            return cls(name)
+        old.clear()
+        return old
+
+    @property
+    def result(self):
+        return self._out[0]
+
+    @property
+    def error(self) -> str:
+        return self._out[1]
+
+    @property
+    def took(self) -> float | None:
+        return self._out[2]
+
+    @property
+    def runs(self) -> int:
+        """Finished runs whose result was kept, counting up"""
+        return self._out[3]
+
+    def snapshot(self) -> tuple:
+        """(result, error, took, runs) of one moment: read these together when they must agree"""
+        return self._out
 
     @property
     def busy(self) -> bool:
@@ -169,17 +197,18 @@ class Job:
                 out, err = None, str(e)
             except Exception as e: # pylint: disable=broad-exception-caught
                 out, err = None, f"{type(e).__name__}: {e}"
-            if gen == self._gen:
-                self.result, self.error, self.took = out, err, time.monotonic() - t0
-                self.runs += 1
+            with self._lock:
+                if gen == self._gen:
+                    self._out = (out, err, time.monotonic() - t0, self._out[3] + 1)
         self._thread = threading.Thread(target=run, name=f"pyspecan {self.name}", daemon=True)
         self._thread.start()
         return True
 
     def clear(self):
         """Forget the result; a run under way finishes unseen"""
-        self._gen += 1
-        self.result, self.error, self.took = None, "", None
+        with self._lock:
+            self._gen += 1
+            self._out = (None, "", None, self._out[3])
 
     def wait(self, timeout: float | None = None):
         """Until the run under way (if any) is done"""

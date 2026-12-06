@@ -194,10 +194,10 @@ class Plot:
         every = self._cfg.get("every", 1)
         if every > 1:
             seq = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
-            if seq != self.__dict__.get("_seen"): # a new block: counted once, skipped unless it is the Nth
-                self._seen = seq
-                count = self.__dict__.get("_blocks", 0)
-                self._blocks = count + 1
+            if seq != self.__dict__.get("_every_seq"): # a new block: counted once, skipped unless it is the Nth
+                self._every_seq = seq
+                count = self.__dict__.get("_every_count", 0)
+                self._every_count = count + 1
                 if count % every:
                     return None
             # the same block again is a redraw after a change: it renders, skipped or not

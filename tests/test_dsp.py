@@ -643,3 +643,35 @@ def test_a_job_drops_the_result_of_an_old_selection():
     job.submit(lambda: (_ for _ in ()).throw(ValueError("why not")))
     job.wait(5)
     assert job.error == "why not" and dict(job.readout())["Analysis"] == "why not"
+
+@need_rpps
+def test_a_job_is_reused_not_replaced_and_publishes_one_moment():
+    import threading
+
+    from pyspecan.plots.dsp.common import Job
+    job, go = Job.renew(None, "test"), threading.Event()
+    assert Job.renew(job, "test") is job # starting over beside a run under way must not make a second job
+    job.submit(lambda: go.wait(5) and "old")
+    assert Job.renew(job, "test") is job and job.busy
+    go.set()
+    job.wait(5)
+    assert job.snapshot() == (None, "", None, 0) # the cleared run finished unseen: no result, no run counted
+    job.submit(lambda: "new")
+    job.wait(5)
+    result, error, took, runs = job.snapshot()
+    assert (result, error, runs) == ("new", "", 1) and took is not None
+
+@need_rpps
+def test_a_failed_search_runs_once_a_block_however_many_plots_ask(monkeypatch):
+    from rpps.sync import Lock as RppsLock
+    calls = []
+    find = RppsLock.find
+    def counted(*a, **k):
+        calls.append(1)
+        return find(*a, **k)
+    monkeypatch.setattr(RppsLock, "find", staticmethod(counted))
+    model, src, plots = setup("Constellation", "Constellation Density", "Error Vector", dsp_freq="-200k", dsp_bw="20k") # the tone
+    run(model, src, plots, capture(), blocks=1)
+    assert len(calls) == 1 # not one a plot
+    run(model, src, plots, capture(), blocks=1)
+    assert len(calls) == 2 # and again with the next block

@@ -69,7 +69,7 @@ class WaveformID(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("waveform id")
+        self.job = Job.renew(self.__dict__.get("job"), "waveform id")
         self._for = None
         self.spec: np.ndarray | None = None
 
@@ -185,7 +185,7 @@ class SignalProfile(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("signal profile")
+        self.job = Job.renew(self.__dict__.get("job"), "signal profile")
         self.start_capture()
 
     def start_capture(self):
@@ -227,7 +227,12 @@ class SignalProfile(DSPPlot):
                 sel = analyzer(src).selection(self.dsp_freq, self.dsp_bw) # type: ignore
                 if sel is None:
                     return Frame([Axis(xfmt="freq", ylabel="dB")], title=self.TITLE, readout=[("Signal", "none found")])
-            if self._capture():
+            if self._capture() and self.job.busy: # a run cleared by "run" still ends: keep the capture, do not lose it
+                x = np.concatenate(self.parts)[-MAX_CAPTURE:]
+                self.parts, self.have = [x], len(x)
+                readout.append(("Status", "waiting for the earlier run to end"))
+                self.spec = self.spectrum(x[:1 << 20])
+            elif self.have >= min(self.capture * src.fs, MAX_CAPTURE): # type: ignore
                 x = np.concatenate(self.parts)[:MAX_CAPTURE]
                 self.parts = []
                 self.capturing = False
