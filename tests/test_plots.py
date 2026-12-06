@@ -1757,3 +1757,42 @@ def test_model_block_holds_a_frame_of_the_biggest_fft_asked_for():
     assert m.get_block_size() >= 65536 > small
     m.floor_nfft = 0
     assert m.get_block_size() == small
+
+def test_vbw_in_hz_is_the_same_bandwidth_for_every_rbw():
+    model, src, plots, (a, b) = _linked("PSD", "PSD")
+    model.fs = 1e6
+    plots.set(b, "rbw", "500")
+    plots.link(a, b)
+    pa, pb = plots.get(a), plots.get(b)
+    plots.set(a, "vbw", "5")
+    assert pa.vbw == 5.0 and pa.vbw_bins() == 5.0 # a bare number is bins, as it was
+    plots.set(a, "vbw", "10k")
+    assert pa.vbw == "10k"
+    bins_a, bins_b = pa.vbw_bins(), pb.vbw_bins() # linked: 10 kHz in bins of each plot's own FFT
+    assert bins_a == pytest.approx(10e3 / (1e6 / 1024)) and bins_b == pytest.approx(10e3 / (1e6 / pb.plot_nfft()))
+    assert bins_b > bins_a
+    plots.set(a, "vbw", "0")
+    assert pa.vbw_bins() == 0 and plots.get(b).vbw_bins() == 0
+    for bad in ("-1", "fast", "-3k"):
+        with pytest.raises(ValueError):
+            plots.set(a, "vbw", bad)
+
+def test_linked_plots_with_different_rbws_find_their_own_auto_ref_level():
+    model, src, plots, (a, b) = _linked("PSD", "PSD")
+    for pid in (a, b):
+        plots.set(pid, "unit", "dBFS")
+    plots.set(b, "rbw", "200")
+    plots.link(a, b)
+    n = 8192
+    model.samples = (np.exp(2j * np.pi * 100 * np.arange(n) / 1000) + 1e-3 * np.random.default_rng(0).standard_normal(n)).astype(np.complex64)
+    src.tick()
+    frames = plots.update()
+    pa, pb = plots.get(a), plots.get(b)
+    assert pa.level_key() != pb.level_key()
+    assert frames[a].axes[0].ymax != frames[b].axes[0].ymax or pa.level_key() != pb.level_key()
+    plots.set(b, "rbw", "auto") # the same RBW again: they share one
+    assert pa.level_key() == pb.level_key()
+    model.samples = model.samples[:]
+    src.tick()
+    frames = plots.update()
+    assert frames[a].axes[0].ymax == frames[b].axes[0].ymax

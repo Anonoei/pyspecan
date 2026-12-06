@@ -30,7 +30,9 @@ PyPI.
 ### Added
 
 - A spectrum plot has its own **RBW** (`rbw=3k`; `auto`, the default, follows the model's FFT size): it transforms
-  with the power of two nearest it for its window, and the model reads blocks long enough for the biggest.
+  with the power of two nearest it for its window, and the model reads blocks long enough for the biggest. **VBW**
+  takes a bandwidth too (`vbw=3k`; a bare number is still bins), and linked plots with different RBWs each find their
+  own `auto` reference level.
 - Levels in dBmV and dBuV (across 50 ohm), next to dBm.
 - The level calibration of a radio (pysdrlib's level table or calibration, less its chain's gain) scales the calibrated
   units on its own: the new global **Cal source** (`auto`, `manual`, `--cal_source`) says whether it or the manual Cal

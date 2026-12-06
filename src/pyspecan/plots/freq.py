@@ -8,7 +8,7 @@ from ..measure.windows import WindowLUT
 from ..utils.vbw import vbw_rows
 from .base import Plot
 from .frame import Frame
-from .parse import fmt_hz, hz, rbw_text, ref_level
+from .parse import fmt_hz, hz, rbw_text, ref_level, vbw_value
 from .settings import Setting
 from .source import SWEPT
 
@@ -35,7 +35,8 @@ class FreqPlot(Plot):
         Setting("rbw", "RBW", "text", default="auto", coerce=rbw_text, hint="auto", reset=True, help="resolution bandwidth: 'auto' "
                 "follows the FFT size, a frequency like 3k gives this plot the FFT size nearest it (a power of two) for its window",
                 group="Processing", scope="plot"),
-        Setting("vbw", "VBW", "number", default=10.0, min=0, step=1, reset=True, help="video bandwidth",
+        Setting("vbw", "VBW", "text", default=10.0, coerce=vbw_value, reset=True, hint="bins or Hz",
+                help="video bandwidth: a number of bins (0: off), or a bandwidth like 3k, which each plot turns into bins of its own FFT",
                 group="Processing", scope="link"),
         Setting("window", "Window", "select", default="blackman", options=tuple(WindowLUT), reset=True, help="FFT window function",
                 group="Processing", scope="link"),
@@ -54,7 +55,8 @@ class FreqPlot(Plot):
         return self.link.markers if self.link is not None and self.link.markers is not None else self.own_markers
 
     def reset(self):
-        self._auto = None # resolved level while ref_level is "auto"
+        self._auto = None # resolved level while ref_level is "auto", and what it was resolved for (level_key)
+        self._auto_key = None
         self.last = None
 
     def changed(self, key):
@@ -65,7 +67,16 @@ class FreqPlot(Plot):
 
     def smooth(self, psd: np.ndarray) -> np.ndarray:
         """`psd` ((n,) or (k, n)) smoothed by the vbw"""
-        return vbw_rows(psd, self.vbw) if self.vbw > 0 and len(psd) else psd
+        bins = self.vbw_bins()
+        return vbw_rows(psd, bins) if bins > 0 and len(psd) else psd
+
+    def vbw_bins(self) -> float:
+        """The VBW in bins of this plot's spectrum: as given, or a bandwidth over the width of a bin (so linked plots
+        with different RBWs smooth by the same bandwidth)"""
+        v = self.vbw # type: ignore
+        if isinstance(v, str):
+            return hz(v, 0) / (self.source.fs / self.plot_nfft())
+        return float(v)
 
     def psd_rows(self, mode: str = SWEPT, smooth: bool = True, last: bool = False) -> np.ndarray:
         """(k, nfft) psd of the frames in this tick's block (swept: back to back, rt: overlapped), smoothed by the vbw.
@@ -139,7 +150,7 @@ class FreqPlot(Plot):
         if link.markers is not None:
             self.own_markers = link.markers if last else link.markers.copy()
         if link.auto is not None:
-            self._auto = link.auto
+            self._auto, self._auto_key = link.auto, link.auto_key
 
     def marker_context(self):
         """What the markers measure: the latest trace and what they may know of this plot"""
@@ -180,16 +191,24 @@ class FreqPlot(Plot):
         """The numeric ref level, "auto" is resolved from the first data seen"""
         if self.ref_level != "auto":
             return self.ref_level
-        link = self.link
-        auto = link.auto if link is not None else self._auto
-        if auto is None: # linked plots use the level the first of them to render resolved
-            vmax = float(np.nanmax(values)) if np.isfinite(values).any() else 0.0
-            auto = int(vmax * 0.9) if vmax < 0 else int(vmax * 1.1)
-            if link is not None:
-                link.auto = auto
-            else:
-                self._auto = auto
+        link, key = self.link, self.level_key()
+        if link is not None and link.auto is not None and link.auto_key == key:
+            return link.auto
+        if self._auto is not None and self._auto_key == key:
+            return self._auto
+        # the first of a link's members to render sets the level the others use, when their levels compare
+        vmax = float(np.nanmax(values)) if np.isfinite(values).any() else 0.0
+        auto = int(vmax * 0.9) if vmax < 0 else int(vmax * 1.1)
+        if link is not None and link.auto is None:
+            link.auto, link.auto_key = auto, key
+        else:
+            self._auto, self._auto_key = auto, key
         return auto
+
+    def level_key(self):
+        """What decides whether another plot's levels compare with this one's: a density does whatever the RBW, a
+        power reads higher with a wider one, so plots linked with different RBWs each find their own auto ref level"""
+        return None if units.is_density(self.unit) else self.plot_nfft()
 
     def y_range(self, values) -> tuple[float, float]:
         top = self.resolve_ref(values)

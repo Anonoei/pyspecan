@@ -102,7 +102,10 @@ A spectrum plot's **RBW** is `auto` by default: the model's FFT size (`-n`) and 
 shares them. Give a plot an RBW (`rbw=3k`, in `--plot` or its settings) and it transforms with the power of two nearest
 it for its window, whatever the others use, so a wide PSD and a narrow one can sit side by side on one capture. The
 readout shows the RBW it got. The block read per tick grows to hold a frame of the biggest FFT any shown plot wants, so
-a very narrow RBW at a high rate means long blocks (and slow ticks). VBW stays in bins of the plot's own FFT.
+a very narrow RBW at a high rate means long blocks (and slow ticks), and the plot shows nothing for the first tick or two
+while a block grows to hold a frame. **VBW** is a number of bins (`vbw=5`, as before) or a bandwidth (`vbw=3k`), which
+each plot turns into bins of its own FFT, so linked plots with different RBWs smooth by the same bandwidth. Plots linked
+with different RBWs each find their own `auto` reference level: a power reads higher through a wider RBW.
 
 ## Levels, units and calibration
 

@@ -29,6 +29,29 @@ def rbw_text(value) -> str:
         raise ValueError(f"an RBW is above 0 Hz, not {s!r}")
     return s
 
+def vbw_value(value) -> float | str:
+    """coerce for the VBW setting: a bare number is bins of the plot's own spectrum (0: off), with a unit (3k, 500 Hz) it
+    is a bandwidth, kept as text and made into bins for each plot's FFT size"""
+    if isinstance(value, bool):
+        raise ValueError(f"a VBW is a number of bins or a bandwidth like 3k, not {value!r}")
+    if isinstance(value, (int, float)):
+        out = float(value)
+    else:
+        s = str(value).strip()
+        try:
+            out = float(s)
+        except ValueError:
+            try:
+                out = units.parse_hz(s)
+            except Exception:
+                raise ValueError(f"a VBW is a number of bins or a bandwidth like 3k, not {s!r}") from None
+            if out < 0:
+                raise ValueError(f"a VBW is not negative, not {s!r}")
+            return s
+    if not out >= 0 or out == float("inf"):
+        raise ValueError(f"a VBW is not negative, not {value!r}")
+    return out
+
 def hz(value: str, default: float) -> float:
     """A freq_text setting as Hz, `default` when blank"""
     return units.parse_hz(value) if str(value).strip() else float(default)

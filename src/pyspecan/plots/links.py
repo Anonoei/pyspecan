@@ -9,7 +9,8 @@ class Link:
         self.id = lid
         self.members: list[str] = []
         self.values = values  # link scope key -> value
-        self.auto = None      # the ref level "auto" resolved to, shared by the members
+        self.auto = None      # the ref level "auto" resolved to, shared by the members whose levels compare
+        self.auto_key = None  # what it was resolved for (FreqPlot.level_key)
         self.markers = markers
 
 
