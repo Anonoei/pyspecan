@@ -201,6 +201,14 @@ class PlotCommands:
         path.write_text(text, encoding="utf-8")
         print(f"  saved {path}")
 
+    def cmd_calibrate(self, args):
+        self._need(args, 2, "calibrate <id> <dBm>")
+        try:
+            level = float(args[1])
+        except ValueError:
+            raise ValueError(f"calibrate <id> <dBm>: {args[1]!r} is not a number") from None
+        print(f"  {self.calibrate(args[0], level)}")
+
     def cmd_report(self, args):
         self._need(args, 1, "report <file> [title]")
         path = pathlib.Path(args[0]).expanduser()

@@ -50,7 +50,7 @@ class Pulse(FreqPlot):
         n = int(self.average) or max(1, len(x) // 2000) # type: ignore
         db = trigger.power_db(x, n)
         cal, ext = self.calibration()
-        off = units.level_offset(self.unit, cal, ext, 1.0) # type: ignore
+        off = units.level_offset(self.unit, cal, ext, 1.0) + float(self.factor(src.cf)) # type: ignore
         env = 10.0 ** (db / 20.0) # amplitude: the edges are the 10, 50 and 90% of it
         depth = float(self.min_depth) # type: ignore
         pulses, base, top = pulse.measure(env, fs, min_amplitude=1.0 - 10.0 ** (-depth / 20.0))

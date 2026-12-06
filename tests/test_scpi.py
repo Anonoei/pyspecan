@@ -114,3 +114,13 @@ def test_report_is_stored_to_a_file(instrument, tmp_path):
     out = tmp_path / "r.html"
     s.execute(f'MMEM:STOR:REP "{out}"')
     assert s.execute("SYST:ERR?") == '0,"No error"' and out.read_text().startswith("<!DOCTYPE html>")
+
+def test_calibration_level_sets_cal_from_the_strongest_peak(instrument):
+    c, s = instrument
+    s.execute("UNIT:POW DBM")
+    s.execute("INIT")
+    s.execute("CAL:LEV -20")
+    assert s.execute("SYST:ERR?") == '0,"No error"'
+    assert c.plots.globals["cal_source"] == "manual" and s.execute("CAL:LEV?") == s.fmt(c.plots.globals["cal_db"])
+    s.execute("CAL:LEV abc")
+    assert s.execute("SYST:ERR?").startswith("-")

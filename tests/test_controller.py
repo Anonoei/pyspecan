@@ -599,3 +599,44 @@ def test_report_draws_images_and_leaves_out_what_a_page_cannot_show():
     # a log axis, a log y and nan points must not break the drawing
     ax = Axis(xmin=10, xmax=1e5, ymin=-9, ymax=-3, xlog=True, yfmt="log10", traces=[Trace(np.array([-5.0, np.nan, -7.0]), np.array([10.0, 100.0, 1e4]))])
     assert "<polyline" in report.axis_svg(ax) and "1e-6" in report.axis_svg(ax)
+
+
+def test_calibrate_reads_the_strongest_peak_as_a_known_power(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.command("next")
+    with pytest.raises(ValueError, match="power unit"):
+        c.calibrate(pid, -30.0) # dB/Hz: no power to read
+    c.set_plot(pid, "unit", "dBm")
+    c.set_plot(pid, "window", "rect")
+    c.command("next")
+    msg = c.calibrate(pid, -30.0)
+    assert "set to -30.00 dBm" in msg and c.plots.globals["cal_source"] == "manual"
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(-30.0, abs=1.0) # the 0 dBFS tone now reads -30 dBm
+    c.set_plot(pid, "unit", "dBuV")
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(-30.0 + 90 + 10 * np.log10(50), abs=1.0) # the same level in dBuV
+    with pytest.raises(ValueError):
+        c.calibrate("p99", -30.0)
+
+def test_transducer_table_adds_to_every_calibrated_unit(capture, tmp_path):
+    t = tmp_path / "cable.csv"
+    t.write_text("-5k, 3\n5k, 3\n") # a 3 dB cable
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.set_plot(pid, "unit", "dBm")
+    c.set_plot(pid, "window", "rect")
+    c.command("next")
+    plain = float(np.max(c.plots.get(pid).last))
+    c.setting("transducer", str(t))
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(plain + 3.0, abs=0.2)
+    assert "Transducer" in dict(c.latest[pid].readout)
+    c.set_plot(pid, "unit", "dBFS") # an uncalibrated unit has nothing to add the cable to
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(plain, abs=0.2)
+    with pytest.raises(ValueError):
+        c.setting("transducer", str(tmp_path / "missing.csv"))

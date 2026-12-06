@@ -280,6 +280,31 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             raise ValueError(f"{pid} has no {what} to export")
         return text
 
+    def calibrate(self, pid: str, level_dbm: float) -> str:
+        """Calibrate the levels against a source of known power: plot `pid`'s strongest peak is read as `level_dbm`. Sets the manual
+        Cal (and Cal source to manual) so the plot's unit reads that level, and returns what it did. A power unit is needed
+        (dBm, dBmV, dBuV), and the source has to be the strongest signal in the span"""
+        import numpy as np
+
+        from ..measure import units
+        with self.lock:
+            plot = self.plots.get(pid)
+            last = getattr(plot, "last", None)
+            if last is None or not len(last):
+                raise ValueError(f"{pid} has no trace yet: step or play first")
+            unit = getattr(plot, "unit", None)
+            if unit not in units.LEVEL_OFFSET or units.is_density(unit):
+                raise ValueError(f"calibrate needs a power unit (dBm, dBmV, dBuV), {pid} is in {unit}")
+            read_dbm = float(np.max(last)) - units.LEVEL_OFFSET[unit]
+            if not np.isfinite(read_dbm) or read_dbm < -250:
+                raise ValueError("no signal to calibrate against")
+            cal = plot.calibration()[0]
+            new = cal + (level_dbm - read_dbm)
+            self.plots.set_global("cal_source", "manual")
+            self.plots.set_global("cal_db", new)
+            self.redraw()
+            return f"Cal {cal:.2f} -> {new:.2f} dB: the strongest peak read {read_dbm:.2f} dBm, set to {level_dbm:.2f} dBm (Cal source: manual)"
+
     def report(self, title: str = "pyspecan report") -> str:
         """The latest frames of the plots shown as an HTML page (`plots.report`): the instrument's tuning, and for each plot
         its drawing, readout, table and the log of its limit verdicts"""

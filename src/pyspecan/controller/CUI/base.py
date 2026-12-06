@@ -74,6 +74,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("unlink",), "unlink <id>", "take a plot out of its link", self.cmd_unlink),
             (("cal",), "cal <key> <value>", "set a global (every plot) setting: cal_db, ext_gain", self.cmd_cal),
             (("save",), "save <file>", "save the tabs, plots, their settings, links and markers (relaunch with --layout <file>)", self.cmd_save),
+            (("calibrate",), "calibrate <id> <dBm>", "read the strongest peak of plot <id> as a known power (a calibrated source): sets Cal", self.cmd_calibrate),
             (("report",), "report <file> [title]", "write the plots as an HTML report: drawings, readouts, tables, limit logs", self.cmd_report),
             (("savestate",), "savestate <file>", "save the layout, tuning, FFT size and what the traces and references hold", self.cmd_savestate),
             (("recall",), "recall <file>", "recall a saved state: layout, tuning, FFT size, traces and references", self.cmd_recall),

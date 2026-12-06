@@ -26,6 +26,7 @@ The commands (`PLOT` below is the plot picked by the suffix):
     CALCulate:MARKer<m>:VALue? "level"   a number a marker measured; CALCulate:MARKer<m>:STATe OFF removes it
     MMEMory:STORe:STATe "file"      MMEMory:LOAD:STATe "file"      save / recall the instrument state (savestate / recall)
     MMEMory:STORe:REPort "file"     write the plots as an HTML report (report)
+    CALibration[<n>]:LEVel <dBm>    read PLOT's strongest peak as a known power: sets Cal (calibrate)
 """
 import re
 import socketserver
@@ -364,6 +365,10 @@ class Scpi:
                     c.redraw()
                 else:
                     raise ScpiError(-224, "CALCulate:MARKer:ADD adds a marker, STATe only takes OFF")
+        def calibrate(ns, args, q):
+            if q:
+                return self.fmt(c.plots.globals["cal_db"])
+            c.calibrate(self.plot(ns), number(self.arg(args)))
         def store_report(ns, args, q):
             import pathlib
             pathlib.Path(text(self.arg(args))).expanduser().write_text(c.report(), encoding="utf-8")
@@ -384,7 +389,7 @@ class Scpi:
             "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:RLEVel": rlevel, "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:PDIVision": pdiv,
             "PLOT#:SETTING": plot_setting, "TRACe#[:DATA]": trace,
             "CALCulate#:MARKer:ADD": marker_add, "CALCulate#:MARKer#:VALue": marker_value, "CALCulate#:MARKer#:STATe": marker_state,
-            "MMEMory:STORe:REPort": store_report, "MMEMory:STORe:STATe": store_state, "MMEMory:LOAD:STATe": load_state,
+            "CALibration#:LEVel": calibrate, "MMEMory:STORe:REPort": store_report, "MMEMory:STORe:STATe": store_state, "MMEMory:LOAD:STATe": load_state,
         }
 
 class _Handler(socketserver.StreamRequestHandler):

@@ -85,17 +85,24 @@ class FreqPlot(Plot):
         cal, ext = self.calibration()
         n = self.plot_nfft()
         psd = self.source.psd(mode, self.window, self.unit, cal, ext, nfft=n, last=last)
-        if self.unit == "dBuV/m":
-            psd = psd + self.factor(self.bin_freqs(n)).astype(psd.dtype) # a copy: the rows are shared and read-only
+        if self.has_factor():
+            psd = psd + np.asarray(self.factor(self.bin_freqs(n))).astype(psd.dtype) # a copy: the rows are shared and read-only
         return self.smooth(psd) if smooth else psd
 
+    def has_factor(self) -> bool:
+        return self.unit == "dBuV/m" or bool(self.transducer and self.unit in units.LEVEL_OFFSET) # type: ignore
+
     def factor(self, freqs) -> np.ndarray | float:
-        """dB the unit adds at each frequency in `freqs`: the antenna factor table for dBuV/m, nothing for the rest"""
-        if self.unit != "dBuV/m":
-            return 0.0
-        if not self.antenna: # type: ignore
-            raise ValueError("dBuV/m needs an antenna factor: set Antenna to a CSV of 'frequency, dB' points")
-        return correction.load(self.antenna).at(freqs) # type: ignore
+        """dB added to the level at each frequency in `freqs`: the antenna factor table for dBuV/m, and the transducer table
+        (a cable's loss, a filter) for any calibrated unit"""
+        total: np.ndarray | float = 0.0
+        if self.unit == "dBuV/m":
+            if not self.antenna: # type: ignore
+                raise ValueError("dBuV/m needs an antenna factor: set Antenna to a CSV of 'frequency, dB' points")
+            total = correction.load(self.antenna).at(freqs) # type: ignore
+        if self.transducer and self.unit in units.LEVEL_OFFSET: # type: ignore
+            total = total + correction.load(self.transducer).at(freqs) # type: ignore
+        return total
 
     def calibration(self) -> tuple[float, float]:
         """(cal_db, ext_gain) this tick: the radio's own level calibration when it has one (see Source.calibration)"""
@@ -148,7 +155,9 @@ class FreqPlot(Plot):
         own = cal is not None and cal["offset"] is not None
         out = [("Cal", "radio" if own else "manual")]
         if self.unit == "dBuV/m":
-            out.append(("Antenna", self.antenna_note()))
+            out.append(("Antenna", self.antenna_note(self.antenna)))
+        if self.transducer: # type: ignore
+            out.append(("Transducer", self.antenna_note(self.transducer)))
         if own and cal["accuracy"] is not None: # type: ignore
             out[0] = ("Cal", f"radio, ±{cal['accuracy']:.2g} dB") # type: ignore
         top = None if cal is None else cal["max_input_dbm"]
@@ -158,9 +167,9 @@ class FreqPlot(Plot):
                 out.append(("Overload", f"{peak:.1f} dBm is above the input limit {top:.1f} dBm"))
         return out
 
-    def antenna_note(self) -> str:
-        """The antenna factor table in use, and a warning when the span goes beyond its points (it is held at the ends)"""
-        table = correction.load(self.antenna) # type: ignore
+    def antenna_note(self, path: str) -> str:
+        """A correction table in use, and a warning when the span goes beyond its points (it is held at the ends)"""
+        table = correction.load(path)
         lo, hi = self.source.freq_range()
         note = f"{len(table.freq)} points, {fmt_hz(table.span()[0])} to {fmt_hz(table.span()[1])}"
         return note if table.covers(lo, hi) else note + " (the span goes beyond them: held at the ends)"

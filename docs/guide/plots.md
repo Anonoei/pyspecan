@@ -193,6 +193,14 @@ header line and `#` comments are fine) that is interpolated between its points a
 the readout when the span goes beyond them. Choose the file in the Calibration settings (`--antenna file.csv`). pysdrlib
 has no antenna factor, so this is the only place it comes from. A unit of `dBuV/m` with no table is an error, not a guess.
 
+**Transducer** is a second table of the same kind (`--transducer cable.csv`) added to every calibrated unit: a cable's loss as
+a positive number of dB, a preamp's gain as a negative one. It stacks with the antenna factor.
+
+**Calibrating against a source:** with a power unit and a source of known level (a signal generator, a calibrated noise
+or comb source) as the strongest signal, `calibrate <id> <dBm>` in the console (SCPI `CALibration:LEVEL <dBm>`, Python
+`Controller.calibrate`) reads its peak as that level: it sets the manual Cal, and Cal source to manual, so the unit reads it.
+Set the level at the reference plane the transducer table leaves you at.
+
 A limit through points is a mask: it is drawn, tested between its first and last point, and its margin is the least
 distance to it. The example reads a carrier and a spur in dBuV against a stepped mask, and prints the log.
 

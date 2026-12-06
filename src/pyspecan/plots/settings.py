@@ -152,6 +152,9 @@ GLOBAL_SETTINGS = (
             help="auto: the radio's own level calibration (pysdrlib) when it has one, else Cal; manual: always Cal"),
     Setting("ext_gain", "Ext gain (dB)", "number", default=0.0, step=1, reset=True, flags=("--ext_gain",), scope="global", group="Calibration",
             help="gain ahead of the receiver, removed from dBm readings"),
+    Setting("transducer", "Transducer", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--transducer",), scope="global",
+            group="Calibration", help="a CSV of 'frequency, dB' points added to every calibrated level (dBm, dBmV, dBuV, dBuV/m): a cable's "
+            "loss as a positive number, a preamp's gain as a negative one; interpolated, held at its ends"),
     Setting("antenna", "Antenna factor", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--antenna",), scope="global",
             group="Calibration", help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
             "interpolated between points"),
