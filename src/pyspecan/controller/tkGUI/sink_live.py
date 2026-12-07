@@ -100,6 +100,8 @@ class SinkLive(Sink):
         parts = []
         if live["dropped"]:
             parts.append(f"{live['dropped']:,} samples lost by the radio")
+        if live.get("overload"):
+            parts.append(f"OVERLOAD: {live['overload']}")
         rec = live["recording"]
         if rec:
             parts.append(f"Recording {rec['seconds']:.1f} s to {rec['path']}")

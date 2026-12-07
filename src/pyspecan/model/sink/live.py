@@ -1,6 +1,8 @@
 import atexit
+import math
 import time
 
+import numpy as np
 import pysdrlib
 from pysdrlib import devices as _devices
 from pysdrlib import err as _err
@@ -36,7 +38,7 @@ class SinkLive(Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "inverted", "granted", "dc_block", "bias_t", "startup", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
+        "inverted", "granted", "dc_block", "bias_t", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
     )
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
@@ -49,6 +51,11 @@ class SinkLive(Sink):
         self.serial, self.label, self.init, self.open_args = want.serial, want.label, want.init, want.open_args
         self.dc_block = not kwargs.get("no_dc_block", False) # the radio removes its DC offset from what it delivers (`Device.dc_correction`)
         self.startup = self._startup_options(kwargs) # [(key, value)] applied when a radio is opened (--gain, --option)
+        self.clip = 0.0       # share of the last block's samples at full scale (pysdrlib's clip_fraction)
+        self.peak = 0.0       # its largest I or Q, a fraction of full scale
+        self.gain_db = None   # the radio's total gain at the last block
+        self._opts = None     # (time, options) of the radio's controls: asked of the radio at most every OPTIONS_TTL s, and after a change
+        self._cal = None      # what pysdrlib says of the levels at the antenna, until the tuning or a control changes it
         self.bias_t = False   # power on the antenna connector, as last set (a radio cannot be asked)
         self.claim = bool(kwargs.get("claim", False)) # remote: take control of a free hosted radio
         self.servers = parse_servers(kwargs.get("servers")) # known pysdrlib servers, looked at when no radio is attached here
@@ -224,6 +231,7 @@ class SinkLive(Sink):
 
     def set_device(self, name: str):
         self.log.debug("set_device(%s)", name)
+        self._opts = self._cal = None
         self.close()
         self.remote = self.hosted = False
         self.target = name
@@ -342,6 +350,9 @@ class SinkLive(Sink):
             self.lag = max(0.0, time.monotonic() - meta.time - n/fs) if meta.time else 0.0
             shown = n - count # the newest `count` are shown
             x = x[shown:]
+            self.clip = pysdrlib.clip_fraction(x)
+            self.peak = float(max(np.abs(x.real).max(), np.abs(x.imag).max())) if len(x) else 0.0
+            self.gain_db = meta.gain_db
             # the stream index counts lost samples too: a block follows the last one shown when it starts where that
             # ended (meta.next_index), with nothing lost inside it
             start = meta.index_at(shown)
@@ -355,16 +366,16 @@ class SinkLive(Sink):
         return True
 
     # --- recording --- #
-    def start_record(self, path) -> str:
+    def start_record(self, path, note: str | None = None) -> str:
         """Write every sample received from now on to `path`: a SigMF recording (format cf32) unless its extension names
-        a format (.cfile, .cs16, .cu8...). Returns the path of the samples"""
+        a format (.cfile, .cs16, .cu8...). `note` is what the recording says it is. Returns the path of the samples"""
         from pysdrlib import FileSink, Formats
         if self.recorder is not None:
             raise ValueError(f"already recording to {self.recorder.path}")
         path = str(path)
         sigmf = Formats.from_extension(path) is None # no format in its name: SigMF says what it is
         sink = FileSink(path, sigmf=sigmf, scale=True, clip=True, rate=self._Fs, freq=self._cf,
-                        hw=self.dev.id or self.name)
+                        hw=self.dev.id or self.name, description=note)
         sink.open()
         self.recorder, self.record_error = sink, ""
         self._next_index = None # what was queued is read whole: the display starts over
@@ -426,8 +437,25 @@ class SinkLive(Sink):
         r, self.retuned = self.retuned, False
         return r
 
+    CLIP_WARN = 1e-4 # share of samples at full scale that is called clipping (pysdrlib's find_gain allows the same)
+
+    def overload(self) -> str | None:
+        """Why the input is too strong (None: it is not): samples at full scale, or more than the unit should be given"""
+        if self.clip > self.CLIP_WARN:
+            return f"input clipping: {self.clip * 100:.2g}% of the samples are at full scale, lower the gain"
+        if self.peak > 0:
+            if self._cal is None:
+                self._cal = self.level_calibration() or {}
+            top, offset = self._cal.get("max_input_dbm"), self._cal.get("offset")
+            if top is not None and offset is not None:
+                dbm = 20 * math.log10(self.peak) + offset
+                if dbm > top:
+                    return f"input about {dbm:.0f} dBm, above the {top:g} dBm this unit should be given"
+        return None
+
     def _read_inverted(self):
         """Does the radio's spectrum come mirrored (an LNB or converter with its LO above the signal, see pysdrlib's `Chain`)"""
+        self._cal = None # the tuning or a chain changed: the level offset may have
         self.inverted = bool(self.dev.get_rx_inverted())
 
     # --- antennas --- #
@@ -486,22 +514,36 @@ class SinkLive(Sink):
             "control": control, "device": self.name, "server": self.server, "id": self.dev.id if self.dev is not None else None,
             **self.live_status(),
             "can_claim": self.remote and not self.controlling, "inverted": self.inverted,
-            "antennas": self.antennas(), "antenna": self.get_antenna(), "options": [o.json() for o in radio_options.options(self)],
+            "antennas": self.antennas(), "antenna": self.get_antenna(), "options": self.options(),
         }
 
     def live_status(self) -> dict:
         """What changes block to block: how far behind, samples lost (by the radio) and skipped (to show the newest), the radio's
         clock at the last block (radios that keep one), the recording"""
         return {"lag": round(self.lag, 3), "skipped": self.skipped, "dropped": self.dropped, "hw_time": self.hw_time,
+                "clip": round(self.clip, 6), "peak_dbfs": None if self.peak <= 0 else round(20 * math.log10(self.peak), 1),
+                "gain_db": self.gain_db, "overload": self.overload(), "idle": bool(self._idle),
                 "recording": self.recording(), "record_error": self.record_error}
 
     def radios(self) -> list[dict]:
         """Radios that can be chosen: [{label, target}], those attached here and the server's"""
         return radio_choices(addresses(self.server, self.servers))
 
+    OPTIONS_TTL = 2.0 # [s] a radio on a server answers each control with a round trip: asked again only when this old
+
+    def options(self) -> list[dict]:
+        """The radio's controls for a view (`radio_options.options`), as of at most OPTIONS_TTL s ago, or since the last change made here"""
+        now = time.monotonic()
+        if self._opts is None or now - self._opts[0] > self.OPTIONS_TTL:
+            self._opts = (now, [o.json() for o in radio_options.options(self)])
+        return self._opts[1]
+
     def set_option(self, key: str, value):
         """Set one of the radio's controls (`radio_options`): returns what the radio chose. A change of tuning follows it"""
-        got = radio_options.apply(self, key, value)
+        try:
+            got = radio_options.apply(self, key, value)
+        finally:
+            self._opts = self._cal = None
         self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq()) # a reference error or clock moves what it is tuned to
         return got
 

@@ -85,7 +85,8 @@ def options(sink) -> list[Option]:
         add(f"set:{name}", _label(name), _kind(setting), value,
             choices=tuple(setting.choices) if setting.choices is not None else None, doc=setting.doc)
     add("dc", "DC correction", "bool", bool(dev.dc_correction),
-        doc="remove the receiver's DC offset (the spike at the center, a slow running mean) from what it delivers")
+        doc="remove the receiver's DC offset (the spike at the center, a slow running mean) from what it delivers, here. A radio may also "
+        "correct it in its hardware: that is its own setting below (DC offset auto)")
     return found
 
 

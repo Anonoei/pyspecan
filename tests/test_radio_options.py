@@ -203,3 +203,69 @@ def test_the_web_page_shows_the_radios_controls_and_sets_them():
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+def test_an_input_that_clips_or_is_too_strong_is_called_overload():
+    sink = radio().sink
+    try:
+        sink.next(2048)
+        live = sink.live_status()
+        assert live["peak_dbfs"] is not None and live["clip"] < 1e-4 and live["overload"] is None and live["idle"] is False
+        sink.clip = 0.02 # 2% of the samples at full scale
+        assert "clipping" in sink.live_status()["overload"] and "lower the gain" in sink.live_status()["overload"]
+        sink.clip, sink.peak = 0.0, 0.5 # -6 dBFS, and the unit says what it should be given
+        sink._cal = {"offset": 0.0, "max_input_dbm": -30.0}
+        assert "above the -30 dBm" in sink.live_status()["overload"]
+        sink._cal = {"offset": -60.0, "max_input_dbm": -30.0}
+        assert sink.live_status()["overload"] is None
+    finally:
+        sink.close()
+
+def test_the_options_are_not_asked_of_the_radio_again_until_they_are_old_or_changed():
+    sink = radio().sink
+    try:
+        first = sink.options()
+        assert sink.options() is first # cached
+        sink.set_option("ppm", 1)
+        again = sink.options()
+        assert again is not first and {o["key"]: o for o in again}["ppm"]["value"] == 1.0
+        sink._opts = (sink._opts[0] - sink.OPTIONS_TTL - 1, sink._opts[1])
+        assert sink.options() is not again
+    finally:
+        sink.close()
+
+def test_the_last_seconds_can_be_kept_and_saved_with_a_note(tmp_path):
+    import numpy as np
+
+    from pyspecan.controller.keeper import Keeper
+
+    keep = Keeper(0.5)
+    fs = 1000.0
+    for k in range(10):
+        keep.feed(np.full(100, k, np.complex64), fs, 1e6) # 0.1 s each: only the last 0.5 s stay
+    assert keep.held_seconds() == pytest.approx(0.5, abs=0.11) and keep.ring[0][0].real >= 4
+    keep.feed(np.zeros(100, np.complex64), fs, 1e6, contiguous=False) # samples lost: what came before does not join
+    assert keep.held == 100
+    path = keep.save(tmp_path / "event", "a spur at 2 s")
+    meta = json.loads((tmp_path / "event.sigmf-meta").read_text())
+    assert path.endswith("sigmf-data") and meta["global"]["core:description"] == "a spur at 2 s"
+    assert meta["global"]["core:sample_rate"] == fs
+    with pytest.raises(ValueError, match="nothing is kept"):
+        Keeper(1).save(tmp_path / "none")
+    with pytest.raises(ValueError, match="more than"):
+        Keeper(1e6).feed(np.zeros(10, np.complex64), 1e6, 0.0)
+
+def test_the_controller_keeps_while_playing_and_saves_on_request(tmp_path):
+    kw = dict(keep=1.0, record_dir=str(tmp_path))
+    c = Recorder(radio(), nfft=256, **kw)
+    try:
+        with pytest.raises(ValueError, match="start with --keep"):
+            Recorder(radio(), nfft=256).save_buffer()
+        c.command("next")
+        c.command("next")
+        assert c.keeper.held > 0 and "kept" in c.get_status()
+        c.setting("record_note", "ringing at 100k")
+        path = c.save_buffer()
+        assert path.startswith(str(tmp_path)) and json.loads(path.replace("-data", "-meta") and open(path.replace("-data", "-meta")).read())["global"]["core:description"] == "ringing at 100k"
+        assert c.get_state()["record_note"] == "ringing at 100k" and c.get_state()["keep"] == 1.0
+    finally:
+        c.quit()

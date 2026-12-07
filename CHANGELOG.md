@@ -13,6 +13,13 @@ PyPI.
   radio's own settings. They are built from what pysdrlib says the radio has, work on a radio on a server for who controls it,
   and are in saved states (`savestate` / `recall`; bias-T is not recalled). The web view and the console had no gain
   control before.
+- **Overload**: the web view, tkGUI and console show when the input clips (more than 1e-4 of the samples at full scale) or
+  peaks above the station's maximum input, with a level meter; **Auto gain** sets the highest gain that does not clip.
+- **Web view**: zoom a plot's frequency axis with the wheel or a two-finger pinch (shift or middle-drag pans, **1:1**
+  resets), keyboard shortcuts (`?` lists them), a first-visit welcome card, `#plot=p2` links to a plot, unit keys in
+  number fields (`2.4G`, `100k`, `5m`) with unit chips, gain sliders and a `?` help on each radio control.
+- **`--keep SECONDS`** holds the last seconds shown; **Save last** (web) or `savebuffer` (console) writes them to SigMF, and
+  **`note`** sets the description of the next recording.
 
 ### Changed
 

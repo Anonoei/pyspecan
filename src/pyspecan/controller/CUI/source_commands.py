@@ -52,6 +52,16 @@ class SourceCommands:
         for a in self.sink.antennas():
             print(f"  {'*' if a['selected'] else ' '} {a['label']}{'  (spectrum mirrored, corrected)' if a['inverted'] else ''}")
 
+    def cmd_savebuffer(self, args):
+        """savebuffer [path]: write the last --keep seconds to a SigMF file"""
+        print(f"  saved to {self.save_buffer(' '.join(args) or None)}")
+
+    def cmd_note(self, args):
+        """note [text]: what the next recording says it is"""
+        if args:
+            self.setting("record_note", " ".join(args))
+        print(f"  note: {self.record_note or '(none)'}")
+
     def cmd_radio(self, args):
         """radio [key [value]]: the radio's controls and their values, or set one (see `radio_options`)"""
         self._need_radio()

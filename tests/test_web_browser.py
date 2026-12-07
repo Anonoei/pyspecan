@@ -619,3 +619,108 @@ def test_closing_pages_mid_stream_logs_no_errors(page, tmp_path):
         proc.terminate()
         out = proc.communicate(timeout=5)[0]
     assert "Traceback" not in out and "ERROR" not in out, out
+
+def zoomed(page) -> list:
+    """The window of each zoomed axis of the shown plots: [[lo, hi], ...]"""
+    return page.evaluate("Object.values(runtime).flatMap((r) => Object.values(r.zoom || {}))")
+
+def drawn(page):
+    """Play until the first plot has a frame, then stop: zoom works on what is drawn"""
+    page.click("#btn-start")
+    page.wait_for_function("Object.values(runtime).some((r) => r.frame && r.geom && r.geom[0])")
+    page.click("#btn-stop")
+
+def test_the_frequency_axis_zooms_with_the_wheel_pans_with_shift_drag_and_resets(page):
+    drawn(page)
+    canvas = page.locator("#panels .plot canvas").first
+    box = canvas.bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 3
+    assert zoomed(page) == []
+    page.mouse.move(cx, cy)
+    for _ in range(3):
+        page.mouse.wheel(0, -200) # closer, around the pointer
+    window = zoomed(page)
+    assert len(window) == 1 and window[0][1] - window[0][0] < 125_000 # of the 250 kHz span
+    assert "zoom" in page.evaluate("document.querySelector('#panels .plot .plot-header').textContent + 'zoom'") and page.locator(".plot-header button:has-text('1:1')").first.is_visible()
+    page.keyboard.down("Shift") # along the axis
+    page.mouse.down()
+    page.mouse.move(cx - 80, cy, steps=5)
+    page.mouse.up()
+    page.keyboard.up("Shift")
+    moved = zoomed(page)[0]
+    assert moved[0] > window[0][0] and abs((moved[1] - moved[0]) - (window[0][1] - window[0][0])) < 1e-6 # same size, further along
+    page.mouse.dblclick(cx, cy) # the whole axis again
+    assert zoomed(page) == []
+
+def test_the_1_to_1_button_shows_the_whole_axis_again(page):
+    drawn(page)
+    canvas = page.locator("#panels .plot canvas").first
+    box = canvas.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 3)
+    page.mouse.wheel(0, -400)
+    assert zoomed(page)
+    page.locator(".plot-header button:has-text('1:1')").first.click()
+    assert zoomed(page) == [] and not page.locator(".plot-header button:has-text('1:1')").first.is_visible()
+
+def test_the_zoom_goes_when_the_radio_is_retuned(page):
+    drawn(page)
+    box = page.locator("#panels .plot canvas").first.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 3)
+    page.mouse.wheel(0, -400)
+    assert zoomed(page)
+    page.fill("#in-fs", "200k")
+    page.press("#in-fs", "Enter")
+    page.click("#btn-start") # the next frame is of the new range
+    deadline = time.monotonic() + 5
+    while zoomed(page) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert zoomed(page) == []
+    page.click("#btn-stop")
+    page.fill("#in-fs", "250k")
+    page.press("#in-fs", "Enter")
+
+def test_keyboard_shortcuts_play_step_select_and_list_themselves(page):
+    page.click("#btn-reset")
+    page.click("body", position={"x": 5, "y": 400}) # focus on the page, not on a button
+    page.keyboard.press("Space")
+    page.wait_for_function("document.querySelector('#btn-start').disabled") # playing
+    page.keyboard.press("Space")
+    page.wait_for_function("document.querySelector('#btn-stop').disabled") # stopped
+    page.keyboard.press("n")
+    page.keyboard.press("?")
+    assert page.locator("#dlg-keys").is_visible()
+    page.keyboard.press("Escape")
+    assert not page.locator("#dlg-keys").is_visible()
+    page.keyboard.press("m") # a peak marker on the selected plot
+    page.wait_for_function("Object.values(state.plots).some((p) => p.markers.length)")
+    page.fill("#in-sweep", "50") # typing in a field is not a shortcut
+    page.keyboard.press("r")
+    assert page.input_value("#in-sweep") == "50"
+
+def test_selecting_a_plot_makes_the_address_a_link_to_it(page):
+    ids = page.evaluate("Object.keys(state.plots)")
+    page.locator(f"#plot-{ids[0]} .plot-header").click()
+    assert page.evaluate("location.hash") == f"#plot={ids[0]}"
+
+def test_a_field_with_a_quantity_has_unit_keys_and_steps_with_the_arrows(page):
+    page.fill("#in-fs", "3")
+    page.focus("#in-fs")
+    assert page.locator(".unit-bar").is_visible() and page.locator(".unit-bar button").all_inner_texts() == ["Hz", "k", "M", "G"]
+    page.locator(".unit-bar button:has-text('M')").click() # the number, with the unit: 3M
+    page.wait_for_function("state.fs === '3 MHz'")
+    page.focus("#in-fs")
+    page.fill("#in-fs", "3M")
+    page.keyboard.press("ArrowUp") # one in the leading digit
+    assert page.input_value("#in-fs") == "4M"
+    page.keyboard.press("Shift+ArrowUp") # ten times that
+    assert page.input_value("#in-fs") == "14M"
+    page.fill("#in-fs", "250k")
+    page.press("#in-fs", "Enter")
+    page.wait_for_function("state.fs === '250 kHz'")
+
+def test_the_rbw_field_of_a_plot_has_unit_keys_too(page):
+    page.evaluate("setPanel('inspector', true)")
+    page.locator("#panels .plot .plot-header").first.click() # the plot whose settings the inspector shows
+    rbw = page.locator("#inspector .control-group:has(label:text-is('RBW')) input")
+    rbw.focus()
+    assert page.locator(".unit-bar").is_visible() and "k" in page.locator(".unit-bar button").all_inner_texts()

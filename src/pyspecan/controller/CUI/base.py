@@ -63,6 +63,8 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("reconnect",), "reconnect", "connect to the radio again", lambda a: self._radio_cmd("reconnect")),
             (("record", "rec"), "record [path|stop]", "record what the radio delivers while playing (default: SigMF in --record_dir)",
              self.cmd_record),
+            (("savebuffer",), "savebuffer [path]", "write the last --keep seconds shown to a SigMF file (with the note)", self.cmd_savebuffer),
+            (("note",), "note [text]", "what the next recording says it is (its SigMF description): show it, or set it", self.cmd_note),
             (("fs",), "fs <rate|measured>", "sample rate, e.g. 250k; `measured`: the rate a TCP IQ stream arrives at", self.cmd_fs),
             (("cf",), "cf <freq>", "center frequency", self.cmd_cf),
             (("nfft",), "nfft <n>", "FFT size, a power of two (or its exponent)", self.cmd_nfft),

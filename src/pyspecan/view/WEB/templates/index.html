@@ -24,6 +24,7 @@
             <input type="range" id="sld-samp" min="0" max="1" value="0" title="where in the file: drag to jump">
             <span id="lbl-time" class="muted" title="where in the file / its length"></span>
         </span>
+        <button id="btn-overload" class="overload-badge" title="the input is too strong: click to find the highest gain that does not clip" hidden>⚠ Overload</button>
         <span id="lbl-message" class="warning"></span>
         <span class="right">
             <span class="add-menu">
@@ -33,6 +34,7 @@
                     <div id="add-menu-info" class="add-menu-info"></div>
                 </div>
             </span>
+            <button id="btn-keys" class="desktop-only" title="keyboard shortcuts (?)">⌨</button>
             <a id="btn-layout-save" class="button" href="/api/layout" download="pyspecan-layout.json" title="save the tabs, plots, their settings, links and markers (relaunch with --layout)">Save layout</a>
             <button id="btn-layout-load" title="replace the tabs and plots by a saved layout">Load layout</button>
             <input type="file" id="in-layout" accept=".json,application/json" hidden>
@@ -57,7 +59,9 @@
                         <div class="path muted" id="lbl-radio"></div>
                         <div class="control-group" id="grp-antenna" hidden><label for="sel-antenna">Antenna</label><select id="sel-antenna" title="the radio's receive antenna ports, and what is fitted on each"></select></div>
                         <div class="control-group"><button id="btn-claim">Claim</button><button id="btn-reconnect" title="connect to the radio again">Reconnect</button></div>
-                        <div class="control-group"><button id="btn-record" title="write every sample the radio delivers to a SigMF recording on the machine running pyspecan">Record</button></div>
+                        <div class="control-group"><button id="btn-record" title="write every sample the radio delivers to a SigMF recording on the machine running pyspecan">Record</button>
+                            <button id="btn-savebuffer" title="write the last seconds kept (--keep) to a SigMF file: catch an event after it happened" hidden>Save last</button></div>
+                        <div class="control-group"><label for="in-note">Note</label><input id="in-note" data-set="record_note" placeholder="what the next recording is" spellcheck="false"></div>
                         <div class="path muted" id="lbl-radio-live"></div>
                     </div>
                     <div class="control-group file-only" hidden><label>File</label><button id="btn-open">Open…</button></div>
@@ -73,7 +77,16 @@
             </details>
             <details class="section radio-only" id="sec-radio" hidden open>
                 <summary>Radio</summary>
-                <div class="section-body" id="radio-options"></div>
+                <div class="section-body">
+                    <div class="control-group" title="the strongest sample of the last block, in dB below full scale: keep it under -3 dBFS and the input is not clipping">
+                        <label for="meter-level">Input level</label>
+                        <meter id="meter-level" min="-80" max="0" low="-40" high="-6" optimum="-20" value="-80"></meter>
+                        <span id="lbl-meter" class="muted"></span>
+                    </div>
+                    <div id="lbl-overload" class="overload" role="alert" hidden></div>
+                    <div class="control-group"><button id="btn-autogain" title="the highest gain that does not clip what is there now (pysdrlib's find_gain)">Auto gain</button></div>
+                    <div id="radio-options"></div>
+                </div>
             </details>
             <details class="section" open>
                 <summary>Acquisition</summary>
@@ -88,6 +101,11 @@
             <div id="globals"></div>
         </div>
         <div class="panels" id="panels"></div>
+        <div id="welcome" class="welcome" role="status" hidden>
+            <h3 id="welcome-title"></h3>
+            <p id="welcome-text" class="muted"></p>
+            <div id="welcome-actions"></div>
+        </div>
         <aside class="inspector" id="inspector" aria-label="settings of the selected plot">
             <div id="inspector-body" class="inspector-body"></div>
         </aside>
@@ -95,6 +113,24 @@
     <div id="popup-menu" class="popup-menu" role="menu" hidden></div>
     <div id="sheet-backdrop" class="sheet-backdrop"></div>
 </div>
+
+<dialog id="dlg-keys">
+    <form method="dialog">
+        <h3>Keyboard shortcuts</h3>
+        <table class="keys">
+            <tr><td><kbd>Space</kbd></td><td>start / stop</td></tr>
+            <tr><td><kbd>n</kbd> <kbd>p</kbd></td><td>next / previous block (a file)</td></tr>
+            <tr><td><kbd>r</kbd></td><td>reset: back to the start, clear the plots' history</td></tr>
+            <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>select the previous / next plot</td></tr>
+            <tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></td><td>zoom the selected plot in / out / whole axis (also: wheel, pinch, shift-drag to pan)</td></tr>
+            <tr><td><kbd>m</kbd></td><td>a peak marker on the selected plot</td></tr>
+            <tr><td><kbd>g</kbd></td><td>auto gain (a radio)</td></tr>
+            <tr><td><kbd>s</kbd> <kbd>i</kbd></td><td>show / hide Source and Inspector</td></tr>
+            <tr><td><kbd>?</kbd></td><td>this list</td></tr>
+        </table>
+        <div class="dialog-buttons"><button>Close</button></div>
+    </form>
+</dialog>
 
 <dialog id="dlg-file">
     <form method="dialog" id="frm-file">

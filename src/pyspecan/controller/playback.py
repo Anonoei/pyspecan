@@ -30,11 +30,21 @@ class PlaybackMixin:
         self.deliver(self.render(), self.get_status())
         if self.trigrec is not None:
             self._feed_trigrec()
+        if self.keeper is not None:
+            self._feed_keeper()
         if self.listener is not None:
             self._feed_listener()
         if self.console is not None:
             self.console.frame()
         return True
+
+    def _feed_keeper(self):
+        """Give the buffer this block. A failure (more samples than it may hold) turns it off, says so"""
+        try:
+            self.keeper.feed(self.source.samples, self.source.fs, self.source.cf, bool(self.sink.contiguous))
+        except Exception as e:
+            self.keeper = None
+            self.report_error("keeping samples stopped", e)
 
     def _feed_trigrec(self):
         """Give the trigger recorder this block, and whether anything triggered on it. A failure turns it off, says so"""
@@ -166,6 +176,8 @@ class PlaybackMixin:
         live = sink.live_status() # a radio: how far behind it is, what it lost, what is recorded
         if live is not None:
             parts.append(f"lag {live['lag']:.2f} s")
+            if live.get("overload"):
+                parts.append("OVERLOAD")
             if live["dropped"] or live["skipped"]:
                 parts.append(f"lost {units.format(live['dropped'], '')}, skipped {units.format(live['skipped'], '')}")
             if live["recording"]:

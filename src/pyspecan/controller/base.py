@@ -20,6 +20,7 @@ from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
 from ..utils.units import parse_ms
 from .commands import CommandMixin
+from .keeper import Keeper
 from .playback import PlaybackMixin
 from .state import StateMixin
 
@@ -42,6 +43,8 @@ def args_controller(parser):
     ctrl.add_argument("--hislip", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
                       help="serve the SCPI commands over HiSLIP too (VISA's TCPIP::host::hislip0::INSTR), 127.0.0.1:4880 unless given (no login, like --scpi), see pyspecan.controller.hislip")
     ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
+    ctrl.add_argument("--keep", default=0.0, metavar="SECONDS", type=float,
+                      help="keep the last SECONDS of samples shown in memory, so `savebuffer` (web: Save last) can write an event to a SigMF file after it happened (0: off; 64 million samples at most)")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
 
@@ -76,6 +79,9 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
         self.listener = None # the audio Listener while listening (see listen)
         self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
+        keep = float(kwargs.get("keep") or 0.0)
+        self.keeper = Keeper(keep) if keep > 0 else None # the last seconds shown, for `save_buffer`
+        self.record_note = "" # what a recording says it is (SigMF's description), for the next one
         self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""

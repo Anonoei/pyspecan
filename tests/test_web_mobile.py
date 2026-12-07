@@ -73,3 +73,81 @@ def test_a_phone_shows_one_plot_and_sheets(url, device):
         assert pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
         assert errors == []
         browser.close()
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_two_fingers_zoom_and_pan_the_frequency_axis(url, device):
+    with sync_api.sync_playwright() as p:
+        browser = _browser(p)
+        context = browser.new_context(**p.devices[device])
+        pg = context.new_page()
+        errors: list[str] = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(url)
+        pg.wait_for_selector(".plot")
+        pg.click("#btn-more") # Reset is in the ⋮ menu: the file may have been played to its end by a test before
+        pg.locator("#popup-menu >> text=Reset").click()
+        pg.click("#btn-start")
+        pg.wait_for_function("Object.values(runtime).some((r) => r.frame && r.geom && r.geom[0])")
+        pg.click("#btn-stop")
+        box = pg.locator("#panels .plot canvas").first.bounding_box()
+        cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 3
+        cdp = context.new_cdp_session(pg)
+
+        def touch(kind, points):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
+
+        def zoomed():
+            return pg.evaluate("Object.values(runtime).flatMap((r) => Object.values(r.zoom || {}))")
+
+        assert zoomed() == []
+        touch("touchStart", [(cx - 30, cy), (cx + 30, cy)]) # spread: closer
+        for step in range(1, 9):
+            touch("touchMove", [(cx - 30 - step * 12, cy), (cx + 30 + step * 12, cy)])
+        touch("touchEnd", [])
+        window = zoomed()
+        assert len(window) == 1 and window[0][1] - window[0][0] < 125_000 # under half of the 250 kHz span
+        touch("touchStart", [(cx - 60, cy), (cx + 60, cy)]) # both fingers along: pan
+        for step in range(1, 7):
+            touch("touchMove", [(cx - 60 + step * 10, cy), (cx + 60 + step * 10, cy)])
+        touch("touchEnd", [])
+        moved = zoomed()[0]
+        assert moved[0] < window[0][0] and abs((moved[1] - moved[0]) - (window[0][1] - window[0][0])) < 2000 # the window followed the fingers
+        assert pg.locator(".plot-header button:has-text('1:1')").first.is_visible()
+        pg.locator(".plot-header button:has-text('1:1')").first.click() # (a tap after the synthesized touches is not delivered as one)
+        pg.wait_for_function("Object.values(runtime).every((r) => !Object.keys(r.zoom || {}).length)")
+        assert zoomed() == []
+        assert errors == []
+        browser.close()
+
+def test_with_no_source_a_card_says_how_to_get_one():
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+    proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-s", "file"], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            try:
+                httpx.get(f"http://127.0.0.1:{port}/api/status")
+                break
+            except Exception:
+                time.sleep(0.1)
+        with sync_api.sync_playwright() as p:
+            browser = _browser(p)
+            pg = browser.new_context(**p.devices["Pixel 7"]).new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(f"http://127.0.0.1:{port}/")
+            pg.wait_for_selector("#welcome:not([hidden])")
+            assert "No file open" in pg.inner_text("#welcome") and pg.locator("#welcome button:has-text('Open file')").is_visible()
+            assert errors == []
+            browser.close()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

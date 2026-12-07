@@ -18,6 +18,8 @@ class StateMixin:
     def get_status(self) -> dict:
         """The parts of the state that change while streaming"""
         status = {"playing": self.playing, "message": self.message}
+        if self.keeper is not None:
+            status["kept"] = round(self.keeper.held_seconds(), 1)
         radio = self.sink.live_status()
         if radio is not None: # what changes block to block, the rest of the radio is in the state
             status["radio_live"] = radio
@@ -52,6 +54,9 @@ class StateMixin:
             state = {
                 **self.get_status(),
                 "sink": type(sink).__name__,
+                "record_note": self.record_note,
+                "keep": None if self.keeper is None else self.keeper.seconds,
+                "ready": bool(sink.ready()), # a file chosen, a radio open, a stream connected: else a view says how to get one
                 "fs": units.format(sink.get_fs(), "Hz"),
                 "cf": units.format(sink.get_cf(), "Hz"),
                 "nfft": self.model.get_nfft(),

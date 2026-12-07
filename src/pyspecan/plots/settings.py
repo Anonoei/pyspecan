@@ -15,6 +15,8 @@ from .parse import antenna_text, baud_text, freq_text
 KINDS = ("number", "int", "text", "select", "check")
 SCOPES = ("plot", "link", "global") # where a value lives: in the plot, shared by its link group, shared by every plot
 
+QUANTITY_OF = {"freq_text": "hz", "rbw_text": "hz", "time_text": "time", "dwell_text": "time"} # a text setting's parser -> its quantity
+
 @dataclass(frozen=True)
 class Setting:
     key: str
@@ -33,8 +35,11 @@ class Setting:
     group: str = "General"         # section views show it in
     scope: str = "plot"            # see SCOPES
     advanced: bool = False         # folded away under the section's "Advanced"
+    unit: str = ""                 # "hz" or "time": a quantity written with a unit (100M, 2m), views help type and step it
 
     def __post_init__(self):
+        if not self.unit and self.coerce is not None: # said by the parser it uses
+            object.__setattr__(self, "unit", QUANTITY_OF.get(getattr(self.coerce, "__name__", ""), ""))
         if self.kind not in KINDS:
             raise ValueError(f"unknown setting kind {self.kind!r}")
         if self.scope not in SCOPES:
@@ -75,6 +80,8 @@ class Setting:
             v = getattr(self, k)
             if v not in (None, ""):
                 d[k] = v
+        if self.unit:
+            d["unit"] = self.unit
         if self.kind == "select":
             d["options"] = list(self.options)
         return d

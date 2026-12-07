@@ -15,12 +15,12 @@ class CommandMixin:
     """Commands and settings of a Controller, one place for what each does and which values it takes"""
     QUIET_COMMANDS = ("next", "prev") # stepping block by block: logged at debug
     # what a command or setting is called by a view -> the method that does it, `_cmd_*(self)` and `_set_*(self, value)`
-    COMMANDS = {"start": "_cmd_start", "reset": "_cmd_reset", "record": "_cmd_record", "record_stop": "_cmd_record_stop",
+    COMMANDS = {"start": "_cmd_start", "reset": "_cmd_reset", "record": "_cmd_record", "record_stop": "_cmd_record_stop", "save_buffer": "_cmd_save_buffer",
                 "claim": "_cmd_claim", "release": "_cmd_release", "reconnect": "_cmd_reconnect",
                 "next": "_cmd_next", "prev": "_cmd_prev", "trigger": "_cmd_trigger"}
     SETTINGS = {"fs": "_set_tuning", "cf": "_set_tuning", "device": "_set_device", "antenna": "_set_antenna",
                 "nfft_exp": "_set_nfft_exp", "overlap": "_set_overlap", "sweep": "_set_sweep", "show": "_set_show",
-                "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt"}
+                "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt", "record_note": "_set_record_note"}
 
     def command(self, cmd: str):
         (self.log.debug if cmd in self.QUIET_COMMANDS else self.log.info)("command %s", cmd)
@@ -212,10 +212,30 @@ class CommandMixin:
         with self.lock:
             self._need_radio()
             path = pathlib.Path(path).expanduser() if path else self.record_path()
-            written = self.sink.start_record(path)
+            written = self.sink.start_record(path, self.record_note or None)
             self.playing = True
             self.message = f"recording to {written}"
         self.log.info("recording to %s", written)
+        self.state_changed()
+        return written
+
+    def _cmd_save_buffer(self, _cmd):
+        self.save_buffer()
+
+    def _set_record_note(self, value):
+        self.record_note = str(value).strip()
+        self.state_changed()
+
+    def save_buffer(self, path=None) -> str:
+        """Write the last `--keep` seconds shown to `path` (default: record_path()) as a SigMF recording, with the note. Returns the path"""
+        with self.lock:
+            if self.keeper is None:
+                raise ValueError("nothing is being kept: start with --keep SECONDS")
+            path = pathlib.Path(path).expanduser() if path else self.record_path()
+            held = self.keeper.held_seconds()
+            written = self.keeper.save(path, self.record_note or None)
+            self.message = f"saved the last {held:.1f} s to {written}"
+        self.log.info("%s", self.message)
         self.state_changed()
         return written
 
