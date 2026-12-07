@@ -3,7 +3,11 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.8.1 (Unreleased)
+## 0.8.1 (2026-12-07)
+
+### Upgrading
+
+- Install rpps 0.10.1 or later for the DSP plots (the new Decode standards use its newer profiles); pysdrlib 0.8.0 is enough.
 
 ### Breaking
 
@@ -13,7 +17,7 @@ PyPI.
 
 - **Decode standards** from RPPS's newer profiles: BLE coded, Bluetooth BR and EDR (channels 0-78), DECT (carriers 0-9),
   Wi-Fi 11ac / 11ax / 11be headers, 802.15.4g, Z-Wave, LoRa, Sigfox uplink, GPS L1 C/A, L1C, L2C and L5, TETRA, UMTS and cdma2000.
-  A standard whose profile rpps does not have says the profile is missing. They need RPPS after 0.10.0.
+  A standard whose profile rpps does not have says the profile is missing. They need rpps 0.10.1.
 - **Radio controls** in the web view's Radio section, tkGUI, the console (`radio [key [value]]`), SCPI (`[SENSe:]RADio:OPTion`)
   and `--gain` / `--option KEY=VALUE`: gain (`auto` finds the highest that does not clip, a fraction or `30dB`) and its stages,
   gain mode (AGC), analog filter bandwidth, reference error (ppm), clock source, bias-T, DC correction, and each of the
