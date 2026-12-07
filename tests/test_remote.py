@@ -438,14 +438,16 @@ def test_antennas_of_a_local_radio():
 
 def test_quitting_while_streaming_a_claimed_radio_is_quick_and_frees_it(server):
     c = Recorder(make(server, claim=True))
-    c.start_stream()
-    c.playing = True
-    end = time.monotonic() + 5
-    while len(c.ticks) < 3 and time.monotonic() < end:
-        time.sleep(0.05)
-    assert c.ticks
-    t0 = time.monotonic()
-    c.quit()
+    try:
+        c.start_stream()
+        c.playing = True
+        end = time.monotonic() + 30 # a slow runner takes a while to start streaming
+        while len(c.ticks) < 3 and time.monotonic() < end:
+            time.sleep(0.05)
+        assert c.ticks
+    finally:
+        t0 = time.monotonic()
+        c.quit() # also when it failed above: the radio must not stay claimed for the tests after it
     assert time.monotonic() - t0 < 2.0 and not c.thread.is_alive()
     end = time.monotonic() + 5 # the server frees it as it sees the connection close
     while hosted(server)["sim-0"]["controlled"] and time.monotonic() < end:
