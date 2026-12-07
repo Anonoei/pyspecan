@@ -31,7 +31,7 @@ def server():
         port = s.getsockname()[1]
     address = f"tcp://127.0.0.1:{port}"
     proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "server", "--bind", address, "--devices", "sim", "--open", "sim", "--no-shm"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # a pipe nobody reads fills, and then the server blocks (Windows: at 4 KB)
     try:
         for _ in range(100):
             try:
@@ -45,7 +45,7 @@ def server():
         yield address
     finally:
         proc.terminate()
-        proc.communicate(timeout=10)
+        proc.wait(timeout=10)
 
 def hosted(address):
     with remote.Client(address, 2.0) as c:
@@ -140,7 +140,7 @@ def start_server(*extra):
         port = s.getsockname()[1]
     address = f"tcp://127.0.0.1:{port}"
     proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "server", "--bind", address, "--devices", "sim", "--no-shm", *extra],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # a pipe nobody reads fills, and then the server blocks (Windows: at 4 KB)
     for _ in range(100):
         try:
             with remote.Client(address, 1.0) as c:
@@ -156,7 +156,7 @@ def empty_server():
     address, proc = start_server() # hosts nothing, can open a sim
     yield address
     proc.terminate()
-    proc.communicate(timeout=10)
+    proc.wait(timeout=10)
 
 def test_list_shows_hosted_radios_with_the_option_that_picks_each(server):
     from pyspecan.model.sink.radios import list_devices
@@ -390,7 +390,7 @@ def frontend_server(tmp_path):
     address, proc = start_server("--frontends", str(f))
     yield address
     proc.terminate()
-    proc.communicate(timeout=10)
+    proc.wait(timeout=10)
 
 def test_a_radio_behind_an_inverting_converter_is_flipped_back(frontend_server, monkeypatch):
     sink = GetModel(Sink.LIVE)(device=frontend_server, nfft=256).sink

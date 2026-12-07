@@ -750,3 +750,12 @@ def test_listen_writes_the_demodulated_signal_to_a_wav_file(capture, tmp_path):
     c.listen("am", 1e6, None, str(tmp_path / "x.wav"))
     c.step()
     assert c.listener is None and c.message.startswith("ERROR")
+
+
+def test_a_console_line_keeps_the_backslashes_of_a_windows_path():
+    from pyspecan.controller.CUI.base import split_line
+    assert split_line(r'report C:\Users\me\out.html "a b" # note', windows=True) == ["report", r"C:\Users\me\out.html", "a b"]
+    assert split_line(r"open 'my file.cf32'", windows=True) == ["open", "my file.cf32"]
+    assert split_line(r'report a\ b "c d"', windows=False) == ["report", "a b", "c d"]
+    with pytest.raises(ValueError):
+        split_line('report "unclosed', windows=True)

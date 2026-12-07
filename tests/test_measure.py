@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pytest
 
@@ -357,6 +359,7 @@ def test_correction_table_parses_interpolates_and_rejects_bad_files(tmp_path):
     f.write_text("1M, 5\n2M, 7\n")
     assert correction.load(str(f)).at([1.5e6])[0] == pytest.approx(6.0)
     f.write_text("1M, 5\n2M, 9\n")
+    os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 2_000_000_000)) # a coarse clock (Windows) can give both writes one time
     assert correction.load(str(f)).at([1.5e6])[0] == pytest.approx(7.0) # read again after a change
     with pytest.raises(ValueError, match="can not read"):
         correction.load(str(tmp_path / "missing.csv"))

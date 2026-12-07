@@ -14,6 +14,9 @@ from pyspecan.utils.notify import notify
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+needs_unix = pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="systemd's notify socket is a unix socket")
+
+@needs_unix
 def test_notify_writes_to_the_socket_systemd_names(tmp_path, monkeypatch):
     path = str(tmp_path / "notify")
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as srv:
@@ -57,6 +60,7 @@ def test_autoplay_starts_playing_when_there_is_something_to_play(tmp_path):
     empty = dict(fmt="cf32", Fs="10k", nfft=256)
     assert not Controller(GetModel(Sink.FILE)(**empty), None, autoplay=True, **empty).playing # no file yet: nothing to play
 
+@needs_unix
 def test_a_stopped_service_lets_go_of_its_source_and_says_so(tmp_path):
     pytest.importorskip("fastapi")
     path = tmp_path / "x.cf32"

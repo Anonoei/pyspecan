@@ -1,4 +1,5 @@
 """CUI Controller: a command line over the shared controller core, plots are drawn as text"""
+import os
 import shlex
 import shutil
 import textwrap
@@ -13,6 +14,15 @@ from ..base import Controller as _Controller
 from .plot_commands import PlotCommands
 from .source_commands import SourceCommands
 
+
+def split_line(line: str, windows: bool | None = None) -> list[str]:
+    """A console line as words: shell quoting, `#` comments. On Windows a backslash is part of a path, not an escape (C:\\data\\a.cf32)"""
+    if windows is None:
+        windows = os.name == "nt"
+    words = shlex.split(line, comments=True, posix=not windows)
+    if windows: # quotes are kept by the non-posix split
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+    return words
 
 def args_ctrl(parser):
     args_view(parser)
@@ -123,7 +133,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
     def execute(self, line: str) -> bool:
         """Run one console command line, False (after saying why) when it failed. A blank line or a # comment does nothing"""
         try:
-            argv = shlex.split(line, comments=True)
+            argv = split_line(line)
         except ValueError as e:
             print(f"error: {e}")
             return False
