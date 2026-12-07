@@ -8,6 +8,7 @@ from ..base import About, Plot, plot
 from ..frame import GREEN, LINE, RED, Axis, Frame, Table, TableRow, Trace
 from ..parse import baud_text, fmt_hz, freq_text, hz
 from ..settings import Setting
+from . import standards
 from .analyzer import analyzer, baud_of, fmt_baud
 
 HISTORY = 200 # blocks the message counts are drawn over
@@ -69,6 +70,11 @@ class Decode(Plot):
     SETTINGS = (
         Setting("profile", "Profile", "text", default="", coerce=_profile, hint="none: list them", reset=True,
                 group="Decode", help="the rpps profile to decode with (adsb/mode_s, ble/adv, lte/downlink...)"),
+        Setting("standard", "Standard", "select", default="", options=("", *standards.NAMES), reset=True, group="Decode",
+                help="a wireless standard: its profile, and with a channel number its frequency (Wi-Fi, BLE, ZigBee); the "
+                     "cellular ones decode the tuned frequency. A Profile or Channel set below wins"),
+        Setting("number", "Channel number", "int", default=0, min=0, max=200, reset=True, group="Decode",
+                help="the standard's channel (Wi-Fi 6, BLE 38, ZigBee 15); 0: its default"),
         Setting("channel", "Channel", "text", default="", coerce=freq_text, hint="center", reset=True, group="Decode",
                 help="the signal's frequency, blank for the center frequency"),
         Setting("follow", "Follow selection", "check", default=False, reset=True, group="Decode",
@@ -100,6 +106,10 @@ class Decode(Plot):
             except Exception as e: # pylint: disable=broad-exception-caught
                 self._error = f"closing the decoder: {type(e).__name__}: {e}" # shown in the readout
 
+    def active_profile(self) -> str:
+        """The profile set, or the standard's"""
+        return self.profile or (standards.standard(self.standard).profile if self.standard else "") # type: ignore
+
     def _channel(self) -> tuple[float, float | None, str]:
         """(offset from the center, the channel's width or None, what it is for the readout)"""
         cf = self.source.cf
@@ -108,7 +118,13 @@ class Decode(Plot):
             if sel is None:
                 raise LookupError("no signal selected")
             return sel.freq - cf, sel.width, f"{fmt_hz(sel.freq)}, {fmt_hz(sel.width)} (selection)"
-        f = hz(self.channel, cf)
+        f = hz(self.channel, 0.0)
+        if not f and self.standard: # type: ignore
+            f = standards.frequency(self.standard, int(self.number)) or 0.0 # type: ignore
+        f = f or cf
+        lo, hi = self.source.freq_range()
+        if not lo <= f <= hi:
+            raise ValueError(f"{fmt_hz(f)} is outside the span {fmt_hz(lo)} to {fmt_hz(hi)}: tune the center frequency there")
         return f - cf, None, fmt_hz(f)
 
     def decoder(self, offset: float, bw):
@@ -117,15 +133,15 @@ class Decode(Plot):
         fs, cf = self.source.fs, self.source.cf
         baud = baud_of(self.baud)
         kinds = [k.strip() for k in self.kinds.split(",") if k.strip()] or None
-        key = (self.profile, baud, tuple(kinds or ()), round(offset, 1), bw, fs, cf, self.fill, self.source.epoch)
+        key = (self.active_profile(), baud, tuple(kinds or ()), round(offset, 1), bw, fs, cf, self.fill, self.source.epoch)
         if key != self._key:
             self.close()
             self._key = key
-            self._dec = Decoder(self.profile, fs, offset=offset, cf=cf, baud=baud, bw=bw, fill=self.fill, kinds=kinds)
+            self._dec = Decoder(self.active_profile(), fs, offset=offset, cf=cf, baud=baud, bw=bw, fill=self.fill, kinds=kinds)
         return self._dec
 
     def render(self):
-        if not self.profile:
+        if not self.active_profile():
             return self.catalogue()
         x = np.asarray(self.source.samples)
         if not len(x):
@@ -154,7 +170,9 @@ class Decode(Plot):
         ax = Axis(xmin=-(HISTORY - 1.0), xmax=0.0, ymin=0.0, ymax=top, xlabel="Blocks ago", ylabel="Messages",
                   traces=[Trace(counts[:, 0], k, color=GREEN, name="good"), Trace(counts[:, 1], k, color=RED, name="failed")]
                   if len(counts) else [])
-        readout = [("Profile", self.profile)]
+        readout = [("Profile", self.active_profile())]
+        if self.standard: # type: ignore
+            readout.insert(0, ("Standard", self.standard)) # type: ignore
         if where:
             readout.append(("Channel", where))
         if self._error:

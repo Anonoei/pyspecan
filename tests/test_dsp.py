@@ -675,3 +675,60 @@ def test_a_failed_search_runs_once_a_block_however_many_plots_ask(monkeypatch):
     assert len(calls) == 1 # not one a plot
     run(model, src, plots, capture(), blocks=1)
     assert len(calls) == 2 # and again with the next block
+
+
+# --- the wireless standards as Decode presets --- #
+def test_standards_turn_a_channel_number_into_a_frequency():
+    from pyspecan.plots.dsp import standards as st
+    assert st.frequency("BLE advertising", 38) == 2426e6 and st.frequency("BLE advertising") == 2402e6
+    assert st.frequency("Wi-Fi 2.4 GHz 11n", 1) == 2412e6 and st.frequency("Wi-Fi 2.4 GHz 11n") == 2437e6
+    assert st.frequency("Wi-Fi 2.4 GHz 11b", 14) == 2484e6
+    assert st.frequency("Wi-Fi 5 GHz 11a", 36) == 5180e6 and st.frequency("Wi-Fi 5 GHz 11n", 149) == 5745e6
+    assert st.frequency("ZigBee 802.15.4", 11) == 2405e6 and st.frequency("ZigBee 802.15.4", 26) == 2480e6
+    assert st.frequency("LTE downlink") is None # the cell is where the analyzer is tuned
+    for name, bad in (("BLE advertising", 10), ("Wi-Fi 2.4 GHz 11n", 15), ("Wi-Fi 5 GHz 11a", 37), ("Wi-Fi 5 GHz 11a", 148), ("ZigBee 802.15.4", 27)):
+        with pytest.raises(ValueError):
+            st.frequency(name, bad)
+    with pytest.raises(ValueError, match="unknown standard"):
+        st.standard("Nope")
+
+@need_rpps
+def test_every_standard_names_a_profile_rpps_has():
+    from pyspecan.plots.dsp import standards as st
+    from pyspecan.plots.dsp.decode import catalogue
+    have = {p.name for p in catalogue()}
+    assert all(s.profile in have for s in st.STANDARDS.values())
+
+@need_rpps
+def test_decode_reads_ble_advertising_by_the_standard_at_its_channel_offset(tmp_path):
+    import rpps as rp
+    from pysdrlib import FileSink
+    rng = np.random.default_rng(11)
+    p = rp.profile.load("ble/adv", channel=38)
+    tx, waves, pdus = p.tx(), [], [bytes(rng.integers(0, 256, n).astype(np.uint8)) for n in (6, 20, 12)]
+    for pdu in pdus:
+        waves.append(tx(rp.Data(pdu, Fs=1e6, sps=1), fields={"type": 2, "txadd": 1}).data)
+    last = tx.flush()
+    fs = last.Fs
+    x = np.concatenate([np.zeros(4000, np.complex64)] + waves + [last.data, np.zeros(40000, np.complex64)]).astype(np.complex64)
+    x = x * np.exp(-2j * np.pi * 1e6 * np.arange(len(x)) / fs).astype(np.complex64) # channel 38 sits 1 MHz below the tuning
+    x = (x + 0.01 * (rng.standard_normal(len(x)) + 1j * rng.standard_normal(len(x)))).astype(np.complex64)
+    with FileSink(tmp_path / "ble.sigmf", rate=fs, freq=2427e6) as out:
+        out.write(x)
+    c, pid = decoding(tmp_path / "ble.sigmf-meta", standard="BLE advertising", number=38)
+    while c.step():
+        pass
+    f = c.latest[pid]
+    r = dict(f.readout)
+    assert r["Standard"] == "BLE advertising" and r["Profile"] == "ble/adv" and r["Channel"].startswith("2.426")
+    assert r["Messages"].startswith("3 good"), r
+    assert {row.cells[4] for row in f.table.rows} >= {pdus[1].hex()[:64]}
+    c.set_plot(pid, "number", 39) # 2.48 GHz is outside the span: says so
+    c.command("reset")
+    c.step()
+    assert "outside the span" in dict(c.latest[pid].readout)["Decode"]
+    c.set_plot(pid, "number", 38)
+    c.set_plot(pid, "profile", "ble/adv_2m") # a profile set wins over the standard's
+    c.command("reset")
+    c.step()
+    assert dict(c.latest[pid].readout)["Profile"] == "ble/adv_2m"

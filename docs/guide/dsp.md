@@ -43,7 +43,11 @@ even when it is installed).
   at the center frequency, at `channel`, or with `follow` at the analysed signal; `kinds` keeps only some messages
   (and skips the work the others need); failed checks are listed with `failed`. The readout has the decoder's state
   (measuring, searching, locked, lost) and its load: over 100% it can not keep up. Messages carry the radio's time
-  (its clock when it has a date, else the host's), or a SigMF recording's.
+  (its clock when it has a date, else the host's), or a SigMF recording's. **Standard** is the quick way in: pick
+  BLE advertising, Wi-Fi 2.4 / 5 GHz (11a, 11b, 11n), ZigBee 802.15.4, GSM, LTE or NR downlink and the profile follows;
+  with a **channel number** (Wi-Fi 6, BLE 38, ZigBee 15) so does the frequency, which must be inside the span (tune the
+  center frequency near it). The cellular ones decode the tuned frequency. A `profile` or `channel` set by hand wins.
+  Each profile needs a sample rate (BLE 4 MS/s, Wi-Fi 20 MS/s, LTE 15.36 MS/s): the readout says when the radio's is short.
 - The "Analysis" globals (`--dsp_freq`, `--dsp_bw`, `--dsp_mod`, `--dsp_baud`) pick the signal and, when known, its
   modulation and symbol rate. Blank picks the strongest signal and finds the rest.
 

@@ -44,6 +44,8 @@ PyPI.
   measurements work on the uneven grid.
 - **EMI Scan**: a sweep through the CISPR bands' 6 dB filters (Gaussian approximation) with a limit line and a **final** measurement
   of the strongest peaks (dwell time, peak, quasi-peak, average, margin to the limit).
+- **Decode standards**: pick BLE advertising, Wi-Fi (11a/b/n, 2.4 and 5 GHz), ZigBee, GSM, LTE or NR and a channel number, and Decode
+  sets the RPPS profile and the frequency.
 - **HiSLIP** (`--hislip`): the SCPI commands as a VISA instrument (`TCPIP::host::hislip0::INSTR`).
 - **VXI-11** (`--vxi11`): the same as `TCPIP::host::inst0::INSTR`, for VISA clients without HiSLIP (portmapper on port 111, or the port given).
 - **Listening**: `listen am|fm|nfm|usb|lsb [freq] [bw] [file.wav]` demodulates a signal to the speakers (`pyspecan[audio]`) or a WAV file.
