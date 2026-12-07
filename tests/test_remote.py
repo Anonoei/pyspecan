@@ -447,6 +447,9 @@ def test_quitting_while_streaming_a_claimed_radio_is_quick_and_frees_it(server):
     t0 = time.monotonic()
     c.quit()
     assert time.monotonic() - t0 < 2.0 and not c.thread.is_alive()
+    end = time.monotonic() + 5 # the server frees it as it sees the connection close
+    while hosted(server)["sim-0"]["controlled"] and time.monotonic() < end:
+        time.sleep(0.05)
     assert not hosted(server)["sim-0"]["controlled"]
 
 # --- giving the radio up while nobody watches --- #
