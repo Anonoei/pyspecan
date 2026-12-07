@@ -31,6 +31,11 @@ PyPI.
 - **`--keep SECONDS`** holds the last seconds shown; **Save last** (web) or `savebuffer` (console) writes them to SigMF, and
   **`note`** sets the description of the next recording.
 
+### Fixed
+
+- A saved state (`savestate`, the web view's state download, `/api/instrument`) failed with a Persistence plot in the layout: the plot's
+  drawing helper had the name of the trace list a state reads.
+
 ### Changed
 
 - DC offset removal is pysdrlib's (`Device.dc_correction`, a running mean), a control instead of the block average pyspecan took

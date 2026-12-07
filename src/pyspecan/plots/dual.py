@@ -102,7 +102,7 @@ class DualGain(PairPlot):
 
     def readout(self, m, bad, freqs) -> list[tuple[str, str]]:
         offset = self.source.gain_offset_b
-        out = [("Gain difference", "not known" if offset is None else f"{abs(offset):.1f} dB (the second channel's gain is {'lower' if offset > 0 else 'higher'})"),
+        out = [("Gain difference", "not known: set a gain on each channel (Gain and Second channel gain)" if offset is None else f"{abs(offset):.1f} dB (the second channel's gain is {'lower' if offset > 0 else 'higher'})"),
                ("Low gain floor", f"{m.floor:.1f} dB"), ("From low gain", f"{int(m.from_low.sum())} of {len(m.level)} bins")]
         if offset is not None and offset < 0:
             out.append(("Gains", "the second channel has the higher gain: set it lower than the first for the merge to extend the range"))

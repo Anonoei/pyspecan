@@ -167,3 +167,12 @@ def test_a_saved_pair_and_its_gain_come_back_in_a_state():
         assert {o["key"]: o["value"] for o in b.sink.status()["options"]}["gain_b"] in ("0.28", "0.30", "0.29", "0.27", "0.31")
     finally:
         b.quit()
+
+def test_a_state_with_a_persistence_plot_saves():
+    c = Recorder(pair(), nfft=256)
+    try:
+        c.add_plot("Persistence")
+        c.step()
+        assert "Persistence" in c.save_state() # its drawing helper once hid the traces list a state reads
+    finally:
+        c.quit()
