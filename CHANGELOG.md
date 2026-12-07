@@ -11,6 +11,9 @@ PyPI.
 - A pyspecan on a machine that reaches a radio on a pysdrlib server needs the server upgraded too: pysdrlib 0.8.0's
   remote protocol does not talk to an older one. A USRP B2xx on a server is now `b210-0`, not `uhd-0` (`-d
   radiohost/uhd` still works).
+- New optional pieces: `pip install "pyspecan[audio]"` for listening through the speakers (a WAV file needs nothing). `--scpi`, `--hislip` and
+  `--vxi11` have no login: they listen on 127.0.0.1 unless you give another address.
+- A web view now gives its radio up after 5 minutes with no browser open (`--idle_release 0` keeps the old behavior).
 
 ### Breaking
 
@@ -29,15 +32,11 @@ PyPI.
 
 ### Added
 
+**Measurements and plots**
+
 - Marker kinds **sem** (spectrum emission mask: segments of offset from the channel edge, dBc or absolute, margin per
   segment, pass / fail in the log) and **spurs** (peaks outside the carrier against a limit), and channel presets
   (LTE, Wi-Fi 20 MHz, FM) for the channel and ACPR markers.
-- SCPI over TCP (`--scpi [HOST:]PORT`, 127.0.0.1 by default, no login): IEEE 488.2 basics and the error queue, the
-  tuning, FFT size, sweep time, a plot's RBW, VBW, detector, window, unit and reference level, any plot setting, trace
-  data, markers and state store / recall (`pyspecan.controller.scpi`).
-- Save and recall the whole instrument: `savestate <file>` / `recall <file>` (console), `GET /api/instrument` and the
-  `state_load` operation (web), `Controller.save_state()` / `load_state()`: the layout, tuning, FFT size, overlap and sweep
-  time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
 - **Sweep segments**: ranges with a resolution bandwidth and averaging of their own (`150k-30M:9k;30M-1G:120k`); markers and channel
@@ -46,34 +45,27 @@ PyPI.
   of the strongest peaks (dwell time, peak, quasi-peak, average, margin to the limit).
 - **Decode standards**: pick BLE advertising, Wi-Fi (11a/b/n, 2.4 and 5 GHz), ZigBee, GSM, LTE or NR and a channel number, and Decode
   sets the RPPS profile and the frequency.
-- **HiSLIP** (`--hislip`): the SCPI commands as a VISA instrument (`TCPIP::host::hislip0::INSTR`).
-- **VXI-11** (`--vxi11`): the same as `TCPIP::host::inst0::INSTR`, for VISA clients without HiSLIP (portmapper on port 111, or the port given).
-- **Listening**: `listen am|fm|nfm|usb|lsb [freq] [bw] [file.wav]` demodulates a signal to the speakers (`pyspecan[audio]`) or a WAV file.
-- Marker functions: **to center** and **to ref** on point, peak and counter markers tune the analyzer to the marker and put the plot's
-  reference level at it.
-- Console scripts: `run <file>` (stops at the first failing line) and `wait <seconds>`.
 - **Frequency Stability** plot: a carrier's frequency, drift and Allan deviation against averaging time.
-- **EMC limit lines**: the limit marker's `preset` has CISPR 32 class A and B radiated and conducted limits and FCC part 15 radiated limits,
-  with an `offset` for a margin.
-- **Record on trigger** (`trigrec <dir> [before] [after]`, SCPI `TRIGger:RECord`): a SigMF file around each mask, gated or external
-  trigger event, with a pre-trigger buffer.
-- **Transducer** table (`--transducer`, a CSV of `frequency, dB` added to every calibrated unit) and **calibrate** (`calibrate <id> <dBm>`,
-  SCPI `CALibration:LEVel`): read the strongest peak as a known power to set Cal.
 - **Noise correction** on the PSD (store noise, `noise_corr`): the power measurements subtract the analyzer's own noise.
   Channel power and ACPR through a root raised cosine filter (`filter` rrc, WCDMA's preset), presets for NR, Wi-Fi 40 to 160 MHz,
   Bluetooth, ZigBee and GSM, a **noise** density marker and a **counter** marker (peak frequency to a fraction of a bin).
-- **Report**: the plots' latest frames as one HTML page (drawings, readouts, tables, limit logs): the web Report button,
-  `report <file>`, SCPI `MMEMory:STORe:REPort`, `Controller.report()`.
 - **Frequency mask trigger** (`trig_mode` mask, `mask`, `mask_side` on the PSD): only the frames that break a frequency mask are
   kept, and the **probability of intercept** (the 100% duration and the chance for a given signal length) on Persistence.
 - **External trigger** for Zero Span (`trig_mode` external): a software event (`*TRG`, the web page's Trigger, the console's
   `trigger`) makes the next block the triggered one.
 - **Noise Figure** plot: the Y-factor method with a noise source (ENR as a number or a table), captured hot and cold over
   a number of blocks, with a receiver calibration for a device's own noise figure and gain.
-- **dBuV/m** level unit: dBuV plus an antenna factor table (`--antenna file.csv`, a CSV of `frequency, dB`, interpolated),
-  on the spectra, Sweep and Zero Span.
 - **Pulse** plot: each block's pulses found at the 50% crossings between the base and top levels, with width, rise and
   fall (10 to 90%), period, duty, top and peak level, droop and overshoot in a table, and the repetition rate and jitter.
+
+**Levels, units and calibration**
+
+- **EMC limit lines**: the limit marker's `preset` has CISPR 32 class A and B radiated and conducted limits and FCC part 15 radiated limits,
+  with an `offset` for a margin.
+- **Transducer** table (`--transducer`, a CSV of `frequency, dB` added to every calibrated unit) and **calibrate** (`calibrate <id> <dBm>`,
+  SCPI `CALibration:LEVel`): read the strongest peak as a known power to set Cal.
+- **dBuV/m** level unit: dBuV plus an antenna factor table (`--antenna file.csv`, a CSV of `frequency, dB`, interpolated),
+  on the spectra, Sweep and Zero Span.
 - An `average` display detector (the mean of the envelope), and the **quasi-peak** and **cispr average** trace modes with
   the time constants of CISPR band A, B or C/D (`cispr_band`, `auto` from the center frequency); the readout warns when
   the RBW is not the band's.
@@ -88,6 +80,28 @@ PyPI.
 - A limit marker can follow a line through `freq:level` points (`1M:-40, 2M:-50`, a step by repeating a frequency); the
   line is drawn, the margin is the least distance to it, and every change of verdict is logged. `export <id> limits
   <file>` (and `?what=limits` on the web API) saves the log as CSV.
+
+**Controlling it and getting results out**
+
+- SCPI over TCP (`--scpi [HOST:]PORT`, 127.0.0.1 by default, no login): IEEE 488.2 basics and the error queue, the
+  tuning, FFT size, sweep time, a plot's RBW, VBW, detector, window, unit and reference level, any plot setting, trace
+  data, markers and state store / recall (`pyspecan.controller.scpi`).
+- Save and recall the whole instrument: `savestate <file>` / `recall <file>` (console), `GET /api/instrument` and the
+  `state_load` operation (web), `Controller.save_state()` / `load_state()`: the layout, tuning, FFT size, overlap and sweep
+  time, and what the traces and references hold.
+- **HiSLIP** (`--hislip`): the SCPI commands as a VISA instrument (`TCPIP::host::hislip0::INSTR`).
+- **VXI-11** (`--vxi11`): the same as `TCPIP::host::inst0::INSTR`, for VISA clients without HiSLIP (portmapper on port 111, or the port given).
+- **Listening**: `listen am|fm|nfm|usb|lsb [freq] [bw] [file.wav]` demodulates a signal to the speakers (`pyspecan[audio]`) or a WAV file.
+- Marker functions: **to center** and **to ref** on point, peak and counter markers tune the analyzer to the marker and put the plot's
+  reference level at it.
+- Console scripts: `run <file>` (stops at the first failing line) and `wait <seconds>`.
+- **Record on trigger** (`trigrec <dir> [before] [after]`, SCPI `TRIGger:RECord`): a SigMF file around each mask, gated or external
+  trigger event, with a pre-trigger buffer.
+- **Report**: the plots' latest frames as one HTML page (drawings, readouts, tables, limit logs): the web Report button,
+  `report <file>`, SCPI `MMEMory:STORe:REPort`, `Controller.report()`.
+
+**Running it**
+
 - Radio options matching pysdrlib's: `--remote SERVER`, `--label`, `--init KEY=VALUE` and `--arg KEY=VALUE`; `-d`
   takes a pysdrlib target (`radiohost`, `radiohost/hackrf-0`, `radiohost:5556/hackrf@SERIAL`, `tcp://host:port`).
 - `--idle_release TIME` (default 5 minutes, `0` never): the web view gives its radio up after that long with no browser open (a hosted
