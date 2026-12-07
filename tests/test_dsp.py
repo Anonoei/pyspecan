@@ -766,17 +766,17 @@ def test_decode_says_when_rpps_lacks_the_standards_profile(tmp_path, monkeypatch
         out.write(np.zeros(40000, np.complex64))
     c, pid = decoding(tmp_path / "x.sigmf-meta", standard="LoRa")
     c.step()
-    assert "is not in rpps" in dict(c.latest[pid].readout)["Decode"]
+    assert "is missing from rpps" in dict(c.latest[pid].readout)["Decode"]
 
 @need_rpps
-def test_decode_without_rpps_config_says_so_and_does_not_crash(tmp_path, monkeypatch):
+def test_decode_without_any_profiles_says_so_and_does_not_crash(tmp_path, monkeypatch):
     import rpps.profile
     from pysdrlib import FileSink
 
     from pyspecan.plots.dsp import decode
     from pyspecan.plots.dsp import standards as st
     monkeypatch.setattr(decode, "_CATALOGUE", [])
-    monkeypatch.setattr(rpps.profile, "catalogue", lambda: []) # RPPS_CONFIG_SHIPPED=0: nothing shipped
+    monkeypatch.setattr(rpps.profile, "catalogue", lambda: []) # rpps with nothing to list
     monkeypatch.setitem(st.STANDARDS, "LoRa", st.Standard("lora/not_shipped"))
     with FileSink(tmp_path / "x.sigmf", rate=4e6, freq=2.4e9) as out:
         out.write(np.zeros(40000, np.complex64))
@@ -787,4 +787,4 @@ def test_decode_without_rpps_config_says_so_and_does_not_crash(tmp_path, monkeyp
         c.set_plot(pid, "profile", "adsb/mode_s")
     c.set_plot(pid, "standard", "LoRa") # a standard names a profile that is not there to load
     c.step()
-    assert "no profiles" in dict(c.latest[pid].readout)["Decode"]
+    assert "is missing from rpps" in dict(c.latest[pid].readout)["Decode"]

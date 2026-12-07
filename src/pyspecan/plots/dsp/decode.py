@@ -23,7 +23,7 @@ def catalogue() -> list:
         _CATALOGUE.extend(read())
     return _CATALOGUE
 
-NO_PROFILES = "rpps has no profiles: its shipped config is missing or turned off (RPPS_CONFIG_SHIPPED=0), so there is nothing to decode with"
+NO_PROFILES = "rpps has no profiles"
 
 def _profile(value) -> str:
     """coerce: a profile rpps has (blank: none, the table lists them)"""
@@ -169,10 +169,8 @@ class Decode(Plot):
         except Exception as e: # a rate too low for the profile, a kind it does not give, nothing selected...
             self.close() # the decoder and its queued messages, not leaked
             self._key = None
-            if isinstance(e, FileNotFoundError): # a profile this rpps does not have (a standard from a newer one)
-                import rpps
-                self._error = (f"{self.active_profile()} is not in rpps {rpps.__version__}: update rpps" if catalogue()
-                               else NO_PROFILES)
+            if isinstance(e, FileNotFoundError): # a profile rpps does not have
+                self._error = f"profile {self.active_profile()} is missing from rpps"
             else:
                 self._error = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, LookupError)) else str(e)
         self.counts.append((good, failed))

@@ -48,7 +48,7 @@ even when it is installed).
   802.15.4, DECT or a tuned-frequency one (802.15.4g, Z-Wave, LoRa, Sigfox, GPS L1 C/A, L1C, L2C and L5, TETRA, GSM, UMTS,
   cdma2000, LTE, NR) and the profile follows; with a **channel number** (Wi-Fi 6, BLE 38, Bluetooth 12, ZigBee 15, DECT 3) so
   does the frequency, which must be inside the span (tune the center frequency near it). Those without a channel plan decode
-  the tuned frequency. A standard whose profile the installed rpps lacks says so (update rpps). A `profile` or `channel` set by hand wins.
+  the tuned frequency. A standard whose profile rpps does not have says the profile is missing. A `profile` or `channel` set by hand wins.
   Each profile needs a sample rate (BLE 4 MS/s, Wi-Fi 20 MS/s, LTE 15.36 MS/s): the readout says when the radio's is short.
 - The "Analysis" globals (`--dsp_freq`, `--dsp_bw`, `--dsp_mod`, `--dsp_baud`) pick the signal and, when known, its
   modulation and symbol rate. Blank picks the strongest signal and finds the rest.
