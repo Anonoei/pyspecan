@@ -109,13 +109,15 @@ class EmiScan(Sweep):
         nfft = cispr.nfft(fs, band.bw6, self.window)
         hop = max(nfft // 4, 1) # overlapped, so the weighting sees frames well inside its time constants
         count = int(min(max(self.dwell_s() * fs, nfft * 8), MAX_SAMPLES))
-        ((_, x),) = self.source.sweep([f], count)
+        # not tuned onto the signal: a radio's DC offset (and the DC block that takes it out) sits at the middle of the band
+        shift = fs / 4.0
+        ((_, x),) = self.source.sweep([f + shift], count)
         starts = np.arange(0, len(x) - nfft + 1, hop)
         frames = np.stack([x[s:s + nfft] for s in starts]) * windows.window(self.window, nfft)
         spectra = np.fft.fftshift(np.fft.fft(frames, axis=1), axes=1)
         rows = to_psd(spectra, fs, self.window, self.unit, *self.calibration())
         rbw = units.rbw(fs, nfft, windows.window(self.window, nfft))
-        env = cispr.centre(rows, fs / nfft, band.bw6, rbw, units.is_density(self.unit)) + self.factor(np.array([f]))
+        env = cispr.centre(rows, fs / nfft, band.bw6, rbw, units.is_density(self.unit), -shift) + self.factor(np.array([f]))
         out: dict = {"freq": f, "band": band.name, **cispr.readings(env, hop / fs, f), "seconds": len(x) / fs}
         if line is not None:
             pts, unit, det = line

@@ -496,6 +496,8 @@ def test_the_cispr_bands_and_their_6db_filter():
     assert cispr.apply(noise, df, 9e3, df)[1000] == pytest.approx(-100 + 10 * np.log10(cispr.enbw(9e3) / df), abs=0.01)
     assert cispr.apply(noise - 10 * np.log10(df), df, 9e3, df, density=True)[1000] == pytest.approx(-100 - 10 * np.log10(df), abs=0.01)
     assert cispr.centre(tone[None, :], df, 9e3, df)[0] == pytest.approx(0.0, abs=0.01)
+    assert cispr.centre(tone[None, :], df, 9e3, df, offset=-500e3)[0] < -100 # a filter 500 kHz off the tone reads the floor
+    assert cispr.centre(tone[None, :], df, 9e3, df, offset=0.0)[0] > -1
 
 def test_cispr_readings_of_a_steady_and_a_pulsed_envelope():
     from pyspecan.measure import cispr

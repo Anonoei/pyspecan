@@ -60,12 +60,12 @@ def apply(level_db, df: float, bw6: float, rbw: float, density: bool = False) ->
     power = np.convolve(padded, k, mode="valid") * df # W through the filter
     return lin_to_db(power / enbw(bw6) if density else power)
 
-def centre(rows_db, df: float, bw6: float, rbw: float, density: bool = False) -> np.ndarray:
-    """The level a CISPR filter centered on the middle bin reads, for each of the (k, n) rows of a spectrum of bins `df` apart
-    (the middle bin, n // 2, is the frequency measured). `apply` for one frequency, over every frame of a dwell"""
+def centre(rows_db, df: float, bw6: float, rbw: float, density: bool = False, offset: float = 0.0) -> np.ndarray:
+    """The level a CISPR filter reads, for each of the (k, n) rows of a spectrum of bins `df` apart, centered on the frequency
+    `offset` Hz from the middle bin (n // 2): `apply` for one frequency, over every frame of a dwell"""
     rows = np.atleast_2d(np.asarray(rows_db, dtype=float))
     n = rows.shape[-1]
-    mid = n // 2
+    mid = int(np.clip(n // 2 + round(offset / df), 0, n - 1))
     half = min(int(np.ceil(1.5 * bw6 / df)), mid, n - 1 - mid)
     k = np.exp(-_SLOPE * (np.arange(-half, half + 1) * df / bw6) ** 2)
     lin = db_to_lin(rows[:, mid - half:mid + half + 1])
