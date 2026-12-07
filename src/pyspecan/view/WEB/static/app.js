@@ -194,6 +194,8 @@ function setValue(el, value) {
     else el.value = value;
 }
 
+const newRuntime = (id) => ({id, frame: null, images: {}, tool: "channel", zoom: {}, zoomFull: {}});
+
 function fillSelect(el, options, label = (o) => o) {
     if (el.options.length === options.length && options.every((o, i) => el.options[i].value === o)) return;
     el.replaceChildren(...options.map((o) => new Option(label(o), o)));
@@ -405,7 +407,7 @@ function applyRadio(r) {
     const ants = r.antennas || [];
     $("grp-antenna").hidden = !ants.length;
     const asel = $("sel-antenna");
-    asel.replaceChildren(...ants.map((a) => new Option(a.label, a.port)));
+    fillSelect(asel, ants.map((a) => a.port), (port) => ants.find((a) => a.port === port).label);
     const cur = ants.find((a) => a.selected);
     asel.value = cur ? cur.port : "";
     asel.disabled = r.control === "watching";
@@ -787,7 +789,7 @@ function bindDrag(id, container, header) {
 
 // a plot's box, built once and moved around the tree (its canvas and images stay); rebuilt when its type or link changes
 function plotBox(id, p) {
-    const rt = runtime[id] || (runtime[id] = {id, frame: null, images: {}, tool: "channel", zoom: {}, zoomFull: {}});
+    const rt = runtime[id] || (runtime[id] = newRuntime(id));
     const sig = JSON.stringify([p.name, p.link]);
     if (rt.container && rt.boxSig === sig) {
         rt.container.classList.toggle("selected", selected === id);
@@ -1119,7 +1121,7 @@ function applyFrame(data) {
     applyStatus(data.status);
     for (const [id, frame] of Object.entries(data.plots)) {
         // a plot not on the page (the others while one fills a small screen) keeps its latest frame for when it is shown
-        const rt = runtime[id] || (state && state.plots[id] ? (runtime[id] = {id, frame: null, images: {}, tool: "channel", zoom: {}, zoomFull: {}}) : null);
+        const rt = runtime[id] || (state && state.plots[id] ? (runtime[id] = newRuntime(id)) : null);
         if (!rt) continue;
         rt.frame = frame;
         if (!rt.container) { // its box is built when it is shown, from this frame
@@ -1228,7 +1230,7 @@ const zoomAround = (id, i, at, factor) => { // factor < 1: closer; `at` stays wh
 function startPinch(rt) {
     const [a, b] = [...rt.pointers.values()], i = axisAt(rt, (a[1] + b[1]) / 2), g = rt.geom[i];
     rt.drag = rt.pan = null; // the first finger was only starting a marker
-    rt.pinch = g && !g.is3d && !g.xlog && zoomable(rt.frame.axes[i])
+    rt.pinch = g && zoomable(rt.frame.axes[i])
         ? {i, dist: Math.max(Math.abs(a[0] - b[0]), 20), mid: (a[0] + b[0]) / 2, lo: g.xmin, hi: g.xmax, g: {...g}} : null;
 }
 function movePinch(id, rt) {
@@ -1387,12 +1389,12 @@ function bindCanvas(id, canvas) {
         const rt = runtime[id];
         if (!rt.frame) return;
         const [px, py] = pointerPos(rt, ev);
-        rt.pointers.set(ev.pointerId, [px, py]);
+        if (ev.pointerType === "touch") rt.pointers.set(ev.pointerId, [px, py]); // a mouse never pinches (and a missed release would leave it counted)
         if (rt.pointers.size === 2) { canvas.setPointerCapture(ev.pointerId); startPinch(rt); ev.preventDefault(); return; }
         if (rt.pointers.size > 2 || rt.pinch) return;
         const at = axisAt(rt, py);
         const panAxis = rt.geom[at];
-        if ((ev.button === 1 || (ev.button === 0 && ev.shiftKey)) && panAxis && !panAxis.is3d && !panAxis.xlog && zoomable(rt.frame.axes[at])) {
+        if ((ev.button === 1 || (ev.button === 0 && ev.shiftKey)) && panAxis && zoomable(rt.frame.axes[at])) {
             rt.pan = {i: at, px, lo: panAxis.xmin, hi: panAxis.xmax, g: {...panAxis}};
             canvas.setPointerCapture(ev.pointerId);
             ev.preventDefault();

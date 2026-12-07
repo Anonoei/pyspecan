@@ -92,7 +92,7 @@ def test_showing_the_pair_channel_drops_the_pair():
 def test_dual_gain_and_cross_spectrum_draw_with_two_channels_and_say_why_not_with_one():
     c = Recorder(pair(pair=1), nfft=256)
     try:
-        c.set_gain("0.9")
+        c.set_radio("gain", "0.9")
         c.setting("radio:gain_b", "0.2")
         dg, cs = c.add_plot("Dual Gain"), c.add_plot("Cross Spectrum")
         for _ in range(4):
@@ -110,3 +110,60 @@ def test_dual_gain_and_cross_spectrum_draw_with_two_channels_and_say_why_not_wit
         assert "off" in dict(c.ticks[-1][0][dg].readout)["Second channel"]
     finally:
         c.quit()
+
+def test_redrawing_a_block_does_not_average_it_again():
+    c = Recorder(pair(pair=1), nfft=256)
+    try:
+        cs = c.add_plot("Cross Spectrum")
+        c.set_plot(cs, "avg", 100000)
+        c.step()
+        plot = c.plots.plots[cs]
+        count = plot.cross.count
+        for _ in range(5):
+            plot.render() # a marker edit, a setting change: the same block
+        assert plot.cross.count == count
+        c.step()
+        assert plot.cross.count > count
+    finally:
+        c.quit()
+
+def test_a_pair_the_radio_refuses_leaves_the_stream_as_it_was():
+    sink = pair().sink
+    try:
+        real = sink.dev.start_rx
+        def refuse(channels=None, **kw):
+            if channels is not None and len(channels) > 1:
+                raise ValueError("cannot stream those together")
+            return real(channels=channels, **kw)
+        sink.dev.start_rx = refuse
+        with pytest.raises(ValueError, match="together"):
+            sink.set_pair(1)
+        assert sink.pair is None and sink.channel == 0 and sink.dev.state["rx"]
+        assert sink.next(2048) and sink.samples_b is None
+    finally:
+        sink.close()
+
+def test_channel_and_pair_options_are_checked_at_the_start():
+    with pytest.raises(ValueError, match="channel shown"):
+        pair(channel=1, pair=1)
+    with pytest.raises(ValueError, match="0-1"):
+        pair(pair=5)
+
+def test_a_radio_that_refuses_a_startup_option_is_not_left_open():
+    with pytest.raises(ValueError, match="nope"):
+        GetModel(Sink.LIVE)(device="sim", nfft=256, option=["set:nope=1"])
+
+def test_a_saved_pair_and_its_gain_come_back_in_a_state():
+    a = Recorder(pair(pair=1), nfft=256)
+    try:
+        a.setting("radio:gain_b", "0.3")
+        text = a.save_state()
+    finally:
+        a.quit()
+    b = Recorder(pair(), nfft=256)
+    try:
+        b.load_state(text)
+        assert b.sink.pair == 1
+        assert {o["key"]: o["value"] for o in b.sink.status()["options"]}["gain_b"] in ("0.28", "0.30", "0.29", "0.27", "0.31")
+    finally:
+        b.quit()

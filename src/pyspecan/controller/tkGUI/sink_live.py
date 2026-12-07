@@ -71,11 +71,15 @@ class SinkLive(Sink):
                     widget.bind("<<ComboboxSelected>>", lambda _e, k=key: self.set_option(k))
                     widget.bind("<Return>", lambda _e, k=key: self.set_option(k))
                     widget.bind("<FocusOut>", lambda _e, k=key: self.set_option(k))
+        try:
+            focused = self.ctrl.view.root.focus_get()
+        except KeyError: # a combobox's list holds the focus (tkinter cannot name its window)
+            focused = None
         for o in options:
             value = o["value"]
             shown = bool(value) if o["kind"] == "bool" else ("" if value is None else str(value))
             self.option_shown[o["key"]] = shown
-            if v.cl_option_widgets[o["key"]] is not self.ctrl.view.root.focus_get(): # not what is being typed in
+            if v.cl_option_widgets[o["key"]] is not focused: # not what is being typed in
                 v.cl_option_vars[o["key"]].set(shown)
             v.cl_option_widgets[o["key"]].state(["disabled"] if watching and o["key"] != "dc" else ["!disabled"])
 
@@ -167,7 +171,7 @@ class SinkLive(Sink):
 
     def set_rx(self, gain):
         try:
-            self.ctrl.set_gain(gain)
+            self.ctrl.set_radio("gain", gain)
         except Exception as e:
             self.draw_cl()
             return self._failed(e)
@@ -175,7 +179,7 @@ class SinkLive(Sink):
 
     def set_rx_stage(self, name, gain):
         try:
-            self.ctrl.set_gain(gain, name)
+            self.ctrl.set_radio(f"gain:{name}", gain)
         except Exception as e:
             self.draw_cl()
             return self._failed(e)

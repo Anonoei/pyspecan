@@ -69,7 +69,7 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
     | `ppm` | the error of the radio's reference clock, which pysdrlib corrects frequencies and rates by |
     | `clock` | the reference clock source |
     | `bias_t` | power on the antenna connector for an LNA or LNB; never recalled from a saved state |
-    | `dc` | remove the radio's DC offset (the spike at the center): pysdrlib's `dc_correction`, on by default, `--no-dc-block` starts with it off |
+    | `dc` | remove the radio's DC offset (the spike at the center): pysdrlib's `dc_correction`, on by default, `--no-dc-block` starts with it off. Recordings have it removed too: turn it off to keep the raw samples |
     | `set:<name>` | each of the radio's own settings (dither, test modes...), as the driver lists them |
 
   The radio refuses what it cannot do and the view says so; `--option` stops the start for a radio that refuses it.

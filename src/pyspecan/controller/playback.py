@@ -39,12 +39,14 @@ class PlaybackMixin:
         return True
 
     def _feed_keeper(self):
-        """Give the buffer this block. A failure (more samples than it may hold) turns it off, says so"""
+        """Give the buffer this block. A rate too high for the time kept stops it holding (said once), until the rate is lower"""
         try:
-            self.keeper.feed(self.source.samples, self.source.fs, self.source.cf, bool(self.sink.contiguous))
+            changed = self.keeper.feed(self.source.samples, self.source.fs, self.source.cf, bool(self.sink.contiguous))
         except Exception as e:
-            self.keeper = None
-            self.report_error("keeping samples stopped", e)
+            self.report_error("keeping samples failed", e)
+            return
+        if changed and self.keeper.refused:
+            self.report_error("keeping samples stopped", ValueError(self.keeper.refused))
 
     def _feed_trigrec(self):
         """Give the trigger recorder this block, and whether anything triggered on it. A failure turns it off, says so"""

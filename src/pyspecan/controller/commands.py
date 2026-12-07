@@ -6,6 +6,7 @@ import pathlib
 from pysdrlib import units
 
 from ..model.base import ModelConfig
+from ..model.sink import radio_options
 from ..model.sink.file import FORMATS
 from ..plots import GLOBAL_SETTINGS
 from ..utils.units import parse_ms
@@ -82,11 +83,6 @@ class CommandMixin:
     def _cmd_reconnect(self, _cmd):
         self._radio_control(self.sink.reconnect, reset=True)
 
-    def set_gain(self, gain, stage: str | None = None):
-        """The radio's gain (`auto`, a fraction of its range, or `30dB`), or one of its stages' (dB): under the lock, so it
-        never lands in the middle of a tick. Raises what the radio refuses"""
-        self.set_radio("gain" if stage is None else f"gain:{stage}", gain)
-
     def set_radio(self, option: str, value):
         """One of the radio's controls (`pyspecan.model.sink.radio_options`: gain, its stages and mode, the filter, the reference
         error, the clock, bias-T, DC correction and the radio's own settings), under the lock. Raises what the radio refuses"""
@@ -94,8 +90,7 @@ class CommandMixin:
         with self.lock:
             got = self.sink.set_option(option, value)
             self.reset_plots() # a level, a filter or a reference moves what the plots hold
-            shown = value if got is None else ("on" if got is True else "off" if got is False else f"{got:g}" if isinstance(got, float) else got)
-            self.message = f"{option} {shown}"
+            self.message = f"{option} {radio_options.show(value if got is None else got)}"
             self.state_changed()
 
     def _radio_control(self, action, reset: bool):
@@ -232,9 +227,10 @@ class CommandMixin:
             if self.keeper is None:
                 raise ValueError("nothing is being kept: start with --keep SECONDS")
             path = pathlib.Path(path).expanduser() if path else self.record_path()
-            held = self.keeper.held_seconds()
-            written = self.keeper.save(path, self.record_note or None)
-            self.message = f"saved the last {held:.1f} s to {written}"
+            snapshot, note = self.keeper.snapshot(), self.record_note or None
+        written = self.keeper.write(snapshot, path, note) # a long write holds nothing up
+        with self.lock:
+            self.message = f"saved the last {snapshot.seconds:.1f} s to {written}"
         self.log.info("%s", self.message)
         self.state_changed()
         return written

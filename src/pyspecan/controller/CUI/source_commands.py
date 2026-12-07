@@ -3,6 +3,7 @@
 from pysdrlib import units
 
 from ...model.base import ModelConfig, check_nfft
+from ...model.sink import radio_options
 from ...plots.parse import fmt_hz
 
 
@@ -70,7 +71,7 @@ class SourceCommands:
             self.set_radio(args[0], " ".join(args[1:]))
             print(f"  {self.message}")
         for o in self.sink.status()["options"]:
-            value = "" if o["value"] is None else ("on" if o["value"] is True else "off" if o["value"] is False else o["value"])
+            value = radio_options.show(o["value"])
             unit = f" {o['unit']}" if o.get("unit") else ""
             choices = f"  ({', '.join(o['choices'])})" if o.get("choices") else ""
             print(f"  {o['key']:<14} {o['label']:<18} {value}{unit}{choices}")

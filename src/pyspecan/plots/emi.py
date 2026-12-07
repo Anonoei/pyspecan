@@ -6,11 +6,12 @@ from ..utils.units import parse_ms
 from .base import About, plot
 from .frame import GREEN, RED, Marker, Table, TableRow, Trace
 from .freq import to_psd
-from .parse import fmt_hz
+from .parse import fmt_hz, quantity
 from .settings import Setting
 from .sweep import Sweep
 
 
+@quantity("time")
 def dwell_text(value) -> str:
     """coerce for the dwell: a time above 0 (milliseconds, or with a unit like 1s)"""
     text = str(value).strip()

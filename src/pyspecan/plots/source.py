@@ -198,12 +198,12 @@ class Source:
     @property
     def paired(self) -> bool:
         """The source receives a second channel at the same instants (`samples_b`)"""
-        return getattr(self.model, "samples_b", None) is not None
+        return self.model.samples_b is not None
 
     @property
     def gain_offset_b(self) -> float | None:
         """dB that puts the second channel's levels on the first's scale (None: not known)"""
-        return getattr(getattr(self.model, "sink", None), "gain_offset_b", None)
+        return self.model.gain_offset_b
 
     def _stream(self, mode: str, window: str, nfft: int | None, second: bool = False) -> Stream:
         nfft = nfft or self.nfft

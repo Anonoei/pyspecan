@@ -21,6 +21,7 @@ class FakeModel:
         import numpy as np
         self.fs, self.nfft, self.overlap = fs, nfft, overlap
         self.samples = np.zeros(0, dtype=np.complex64)
+        self.samples_b, self.gain_offset_b = None, None # one channel
     def get_fs(self):
         return float(self.fs)
     def get_cf(self):

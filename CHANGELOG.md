@@ -30,7 +30,9 @@ PyPI.
 ### Changed
 
 - DC offset removal is pysdrlib's (`Device.dc_correction`, a running mean), a control instead of the block average pyspecan took
-  off itself, and `--no-dc-block` still starts with it off.
+  off itself, and `--no-dc-block` still starts with it off. It is applied as the radio's samples are read, so recordings, the `--keep`
+  buffer and trigger recordings have the DC offset removed too (before, only the display did): turn it off (`radio dc off`) to
+  keep the raw samples.
 - EMI Scan's final measurement uses pysdrlib's `sweep(offset=)` to put the radio's DC spike off the signal, in place of tuning
   off by hand.
 

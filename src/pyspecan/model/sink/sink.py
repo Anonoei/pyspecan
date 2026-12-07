@@ -16,6 +16,7 @@ def args_sink(parser):
     parser.add_argument("-cf", "--cf", default=None, type="frequency", help=f"center frequency (default {SinkConfig.cf})")
 
 class Sink:
+    channel = 0      # the receive channel shown (a radio with several: SinkLive.channel)
     SEEKABLE = False # can jump around in the stream (files)
     RADIO = False    # a radio: status() says what it shows, a device can be chosen, claimed and tuned
     __slots__ = (
@@ -115,7 +116,7 @@ class Sink:
         if dev is None:
             return None
         try:
-            ctx = dev.get_rx_context(getattr(self, "channel", 0))
+            ctx = dev.get_rx_context(self.channel)
             offset, accuracy = ctx.antenna_level_offset, ctx.level_accuracy
             top = dev.caps.station.get("max_input_dbm")
         except Exception: # a device that can't say is one that has nothing to say

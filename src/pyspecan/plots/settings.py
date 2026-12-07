@@ -10,12 +10,10 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from . import colormap
-from .parse import antenna_text, baud_text, freq_text
+from .parse import antenna_text, baud_text, freq_text, quantity
 
 KINDS = ("number", "int", "text", "select", "check")
 SCOPES = ("plot", "link", "global") # where a value lives: in the plot, shared by its link group, shared by every plot
-
-QUANTITY_OF = {"freq_text": "hz", "rbw_text": "hz", "time_text": "time", "dwell_text": "time"} # a text setting's parser -> its quantity
 
 @dataclass(frozen=True)
 class Setting:
@@ -39,7 +37,7 @@ class Setting:
 
     def __post_init__(self):
         if not self.unit and self.coerce is not None: # said by the parser it uses
-            object.__setattr__(self, "unit", QUANTITY_OF.get(getattr(self.coerce, "__name__", ""), ""))
+            object.__setattr__(self, "unit", getattr(self.coerce, "unit", ""))
         if self.kind not in KINDS:
             raise ValueError(f"unknown setting kind {self.kind!r}")
         if self.scope not in SCOPES:
@@ -129,6 +127,7 @@ def parse_time(value) -> float:
         raise ValueError("time must not be negative")
     return v
 
+@quantity("time")
 def time_text(value) -> str:
     """coerce for text settings holding a time, blank and 'auto' stay as given"""
     parse_time(value)

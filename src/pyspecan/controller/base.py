@@ -15,6 +15,7 @@ import threading
 
 from .. import logger
 from ..model.model import Model
+from ..model.sink import radio_options
 from ..plots import PlotSet, Source, available, layout, layout_from_kwargs
 from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
@@ -51,7 +52,7 @@ def args_controller(parser):
 class Controller(StateMixin, CommandMixin, PlaybackMixin):
     """Parent controller class
 
-    The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_gain`, `add_plot`...)
+    The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_radio`, `add_plot`...)
     and reads `get_state()` / `get_status()`; it does not write to the model, the sink or the plots. Every change
     takes `lock`, which a tick holds while it reads and renders, so it lands between two blocks. `model`, `source`
     and `plots` are read only; `playing` and `message` are set only by the controller (under the lock, or on its
@@ -237,7 +238,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
                         self.setting(key, d["model"][key])
                     except Exception as e:
                         problems.append(f"{key}: {e}")
-            for key, value in (d["model"].get("radio") or {}).items() if self.sink.RADIO else ():
+            for key, value in sorted((d["model"].get("radio") or {}).items(), key=lambda kv: radio_options.apply_order(kv[0])) if self.sink.RADIO else ():
                 try:
                     self.setting(f"radio:{key}", value)
                 except Exception as e:

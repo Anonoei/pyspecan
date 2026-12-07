@@ -32,12 +32,14 @@ class PairPlot(FreqPlot):
         """(k, nfft) psd of this block's frames of a channel; the second on the first's scale (its gain difference added)"""
         cal, ext = self.calibration()
         n = self.plot_nfft()
-        psd = self.source.psd(SWEPT, self.window, self.unit, cal, ext, nfft=n, second=second)
-        if self.has_factor():
-            psd = psd + np.asarray(self.factor(self.bin_freqs(n))).astype(psd.dtype)
+        psd = self.with_factor(self.source.psd(SWEPT, self.window, self.unit, cal, ext, nfft=n, second=second))
         if second and self.source.gain_offset_b is not None:
             psd = psd + self.source.gain_offset_b
         return psd
+
+    def with_factor(self, y: np.ndarray) -> np.ndarray:
+        """`y` (rows of bins, or one) with the antenna factor and the transducer table added"""
+        return y + np.asarray(self.factor(self.bin_freqs(y.shape[-1]))).astype(y.dtype) if self.has_factor() else y
 
     def not_paired(self):
         fmin, fmax = self.source.freq_range()
@@ -69,10 +71,6 @@ class DualGain(PairPlot):
         Setting("tolerance", "Tolerance", "number", default=6.0, min=0.5, max=40.0, step=0.5, group="Measurement",
                 help="dB the channels may differ by before the bin is called a product of the receiver's own overload"),
     )
-
-    def reset(self):
-        super().reset()
-        self.last_shown = None
 
     def render(self):
         if not self.source.paired:
@@ -136,35 +134,28 @@ class CrossSpectrum(PairPlot):
 
     def reset(self):
         super().reset()
-        self.cross = dual.Cross(100)
-        self.shown = None
-
-    def changed(self, key):
-        super().changed(key)
-        if key == "avg":
-            self.cross = dual.Cross(self.avg) # type: ignore
+        self.cross = dual.Cross(self.avg) # type: ignore
+        self._seen = None # (epoch, seq) of the last block averaged: a redraw of the same block adds nothing
 
     def render(self):
         if not self.source.paired:
             return self.not_paired()
-        if self.cross.n != int(self.avg): # type: ignore
-            self.cross = dual.Cross(self.avg) # type: ignore
         n = self.plot_nfft()
-        a = self.source.spectra(SWEPT, self.window, n)
-        b = self.source.spectra(SWEPT, self.window, n, second=True)
-        if len(a) and len(b) and len(a) == len(b):
-            self.cross.add(a, b)
+        block = (self.source.epoch, self.source.seq)
+        if block != self._seen:
+            self._seen = block
+            a = self.source.spectra(SWEPT, self.window, n)
+            b = self.source.spectra(SWEPT, self.window, n, second=True)
+            if len(a) and len(b) and len(a) == len(b):
+                self.cross.add(a, b)
         if self.cross.sxy is None:
             return None
         fs = self.source.fs
         cal, ext = self.calibration()
         # |Sxy| has the units of a power spectrum: scale its square root as the amplitude of one
-        power = units.scale(np.sqrt(self.cross.power)[None], fs, windows.window(self.window, n), self.unit, cal, ext)[0]
-        if self.has_factor():
-            power = power + np.asarray(self.factor(self.bin_freqs(n))).astype(power.dtype)
-        own = units.scale(np.sqrt(self.cross.sxx)[None], fs, windows.window(self.window, n), self.unit, cal, ext)[0]
-        if self.has_factor():
-            own = own + np.asarray(self.factor(self.bin_freqs(n))).astype(own.dtype)
+        win = windows.window(self.window, n)
+        power = self.with_factor(units.scale(np.sqrt(self.cross.power)[None], fs, win, self.unit, cal, ext)[0])
+        own = self.with_factor(units.scale(np.sqrt(self.cross.sxx)[None], fs, win, self.unit, cal, ext)[0])
         self.last = power
         btm, top = self.y_range(np.maximum(power, own))
         fmin, fmax = self.source.freq_range()

@@ -95,7 +95,7 @@ def options(sink) -> list[Option]:
         add(f"set:{name}", _label(name), _kind(setting), value,
             choices=tuple(setting.choices) if setting.choices is not None else None, doc=setting.doc)
     add("dc", "DC correction", "bool", bool(dev.dc_correction),
-        doc="remove the receiver's DC offset (the spike at the center, a slow running mean) from what it delivers, here. A radio may also "
+        doc="remove the receiver's DC offset (the spike at the center, a slow running mean) from what it delivers, here: recordings and the kept buffer have it removed too, turn it off to keep the raw samples. A radio may also "
         "correct it in its hardware: that is its own setting below (DC offset auto)")
     return found
 
@@ -114,8 +114,18 @@ def _has_bias_t(dev) -> bool:
     return cls._set_bias_t is not _Device._set_bias_t or cls.set_bias_t is not _Device.set_bias_t
 
 
-def _number(value) -> float:
-    return float(value)
+def show(value) -> str:
+    """A control's value as text for a status line: on / off, a number without trailing digits"""
+    return "" if value is None else "on" if value is True else "off" if value is False else f"{value:g}" if isinstance(value, float) else str(value)
+
+
+# what a control depends on is set before it when a state is recalled: the channels, then a stage (which only takes in manual mode)
+APPLY_ORDER = {"channel": 0, "pair": 1, "gain_mode": 2}
+
+
+def apply_order(key: str) -> int:
+    """Sort key putting the controls others depend on first (see APPLY_ORDER)"""
+    return APPLY_ORDER.get(key, len(APPLY_ORDER))
 
 
 def apply(sink, key: str, value):
@@ -144,7 +154,7 @@ def apply(sink, key: str, value):
         sink.gain_frac = dev.get_rx_gain(channel=ch)
         return got
     if key.startswith("gain:"):
-        got = dev.set_rx_gain_db(_number(text), stage=key[5:], channel=ch, flush=True)
+        got = dev.set_rx_gain_db(float(text), stage=key[5:], channel=ch, flush=True)
         sink.gain_frac = dev.get_rx_gain(channel=ch)
         return got
     if key == "gain_mode":
@@ -152,7 +162,7 @@ def apply(sink, key: str, value):
     if key == "bandwidth":
         return dev.set_rx_bandwidth(None if text in (None, "", "auto") else _units.parse_hz(text), channel=ch)
     if key == "ppm":
-        return dev.set_freq_correction(_number(text), channel=ch)
+        return dev.set_freq_correction(float(text), channel=ch)
     if key == "clock":
         return dev.set_clock_source(str(text))
     if key == "bias_t":

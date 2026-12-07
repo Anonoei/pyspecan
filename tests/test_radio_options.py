@@ -90,7 +90,7 @@ def test_the_controller_sets_options_and_says_what_it_did():
     try:
         c.setting("radio:ppm", "1.5")
         assert c.message == "ppm 1.5" and options(c.sink)["ppm"]["value"] == 1.5
-        c.set_gain("auto")
+        c.set_radio("gain", "auto")
         c.setting("radio:dc", "off")
         assert c.message == "dc off"
         with pytest.raises(ValueError, match="unknown radio option"):
@@ -245,14 +245,19 @@ def test_the_last_seconds_can_be_kept_and_saved_with_a_note(tmp_path):
     assert keep.held_seconds() == pytest.approx(0.5, abs=0.11) and keep.ring[0][0].real >= 4
     keep.feed(np.zeros(100, np.complex64), fs, 1e6, contiguous=False) # samples lost: what came before does not join
     assert keep.held == 100
-    path = keep.save(tmp_path / "event", "a spur at 2 s")
+    path = keep.write(keep.snapshot(), tmp_path / "event", "a spur at 2 s")
     meta = json.loads((tmp_path / "event.sigmf-meta").read_text())
     assert path.endswith("sigmf-data") and meta["global"]["core:description"] == "a spur at 2 s"
     assert meta["global"]["core:sample_rate"] == fs
     with pytest.raises(ValueError, match="nothing is kept"):
-        Keeper(1).save(tmp_path / "none")
+        Keeper(1).snapshot()
+    big = Keeper(1e6) # a rate too high for the time: it holds nothing, says why once, and holds again when the rate is lower
+    assert big.feed(np.zeros(10, np.complex64), 1e6, 0.0) is True and "more than" in big.refused and big.held == 0
+    assert big.feed(np.zeros(10, np.complex64), 1e6, 0.0) is False
     with pytest.raises(ValueError, match="more than"):
-        Keeper(1e6).feed(np.zeros(10, np.complex64), 1e6, 0.0)
+        big.snapshot()
+    big.seconds = 1.0
+    assert big.feed(np.zeros(10, np.complex64), 1e6, 0.0) is True and big.refused == "" and big.held == 10
 
 def test_the_controller_keeps_while_playing_and_saves_on_request(tmp_path):
     kw = dict(keep=1.0, record_dir=str(tmp_path))
