@@ -59,7 +59,7 @@ class ChannelPower(_Band):
         c, bw = hz(p["freq"], ctx.cf), self.span(ctx, p)
         if ctx.outside(c - bw/2, c + bw/2):
             return Result([[f"{fmt_hz(c)} / {fmt_hz(bw)}", "outside span"]])
-        power = channel.filtered_power(ctx.density(), ctx.freqs, c, bw, self.alpha(p))
+        power = channel.filtered_power(ctx.density(), ctx.freqs, c, bw, self.alpha(p), ctx.widths)
         u = ctx.unit
         return Result([
             [f"{fmt_hz(c)} / {fmt_hz(bw)}", f"{units.lin_to_db(power):.2f} {POWER_UNIT[u]}"],
@@ -84,7 +84,7 @@ class ACPR(_Band):
         if ctx.outside(c - bw/2, c + bw/2):
             return Result([[f"{fmt_hz(c)} / {fmt_hz(bw)}", "outside span"]])
         offsets = [abs(o) for o in hz_list(p["offsets"])] or [self.spacing(p) or bw]
-        main, lower, upper = channel.acpr(ctx.density(), ctx.freqs, c, bw, offsets, adj, self.alpha(p))
+        main, lower, upper = channel.acpr(ctx.density(), ctx.freqs, c, bw, offsets, adj, self.alpha(p), ctx.widths)
         lo, hi = ctx.edges
         bands = [Band(c - bw/2, c + bw/2, self.COLOR, label=mid, owner=mid, edit=("freq", "bw"))]
         rows = [[f"{fmt_hz(c)} / {fmt_hz(bw)}", f"{units.lin_to_db(main):.2f} {POWER_UNIT[ctx.unit]}"]]
@@ -123,7 +123,7 @@ class OBW(_Band):
             bands.append(Band(c - half, c + half, YELLOW, alpha=0.04, owner=mid, edit=("freq", "span"))) # what the drag edits
             lo, hi = max(lo, c - half), min(hi, c + half)
         dens, freqs = ctx.density(), ctx.freqs
-        f_lo, f_hi, total = channel.obw(dens, freqs, lo, hi, p["pct"])
+        f_lo, f_hi, total = channel.obw(dens, freqs, lo, hi, p["pct"], ctx.widths)
         bands.append(Band(f_lo, f_hi, self.COLOR, label=mid))
         marks = [Marker(f_lo, kind="vline", color=self.COLOR), Marker(f_hi, kind="vline", color=self.COLOR)]
         rows = [[f"{p['pct']:g}%", fmt_hz(f_hi - f_lo)]]
@@ -155,7 +155,7 @@ class NoiseDensity(_Band):
         if ctx.outside(c - bw / 2, c + bw / 2):
             return Result([[fmt_hz(c), "outside span"]])
         lo, hi = max(c - bw / 2, ctx.edges[0]), min(c + bw / 2, ctx.edges[1])
-        power = channel.band_power(ctx.density(), ctx.freqs, lo, hi)
+        power = channel.band_power(ctx.density(), ctx.freqs, lo, hi, ctx.widths)
         dens = float(units.lin_to_db(power / max(hi - lo, ctx.df)))
         u = DENSITY_UNIT[ctx.unit]
         return Result([[f"{fmt_hz(c)} / {fmt_hz(hi - lo)}", f"{dens:.2f} {u}"]], [Marker(c, 0, mid, self.COLOR, kind="vline")],

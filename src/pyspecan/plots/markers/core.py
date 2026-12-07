@@ -40,6 +40,7 @@ class Context:
     source: object = None                             # the plot's Source, for kinds that analyse the samples
     globals: dict = field(default_factory=dict)       # the plot's global settings (dsp_freq...), read only
     found: dict = field(default_factory=dict)         # id -> (freq, level) of the markers evaluated so far
+    widths: np.ndarray | None = None                  # each bin's width where the grid is not one spacing (a segmented sweep)
     _density: np.ndarray | None = None
 
     @property
@@ -48,11 +49,29 @@ class Context:
 
     @property
     def df(self) -> float:
-        return self.fs / self.n
+        """The bin width (the typical one, where they differ)"""
+        return self.fs / self.n if self.widths is None else float(np.median(self.widths))
 
     @property
     def edges(self) -> tuple[float, float]:
-        return float(self.freqs[0] - self.df / 2), float(self.freqs[-1] + self.df / 2)
+        if self.widths is None:
+            return float(self.freqs[0] - self.df / 2), float(self.freqs[-1] + self.df / 2)
+        return float(self.freqs[0] - self.widths[0] / 2), float(self.freqs[-1] + self.widths[-1] / 2)
+
+    def freq_of(self, pos: float) -> float:
+        """The frequency of a (fractional) bin position, as a peak interpolation gives it"""
+        if self.widths is None:
+            return float(self.freqs[0] + pos * self.df)
+        return float(np.interp(pos, np.arange(self.n), self.freqs))
+
+    def index_of(self, freq: float) -> int:
+        """The bin nearest `freq`"""
+        if self.widths is None:
+            return int(np.clip(round((freq - self.freqs[0]) / self.df), 0, self.n - 1))
+        i = int(np.searchsorted(self.freqs, freq))
+        if i > 0 and (i == self.n or freq - self.freqs[i - 1] <= self.freqs[i] - freq):
+            i -= 1
+        return min(i, self.n - 1)
 
     def outside(self, lo: float, hi: float) -> bool:
         """The span [lo, hi] does not overlap the plot's frequency range at all (retuned away)"""
@@ -67,7 +86,7 @@ class Context:
 
     def at(self, freq: float) -> tuple[float, float]:
         """(bin frequency, level) nearest `freq`"""
-        i = int(np.clip(round((freq - self.freqs[0]) / self.df), 0, self.n - 1))
+        i = self.index_of(freq)
         return float(self.freqs[i]), float(self.trace[i])
 
     def level_value(self, level: float, noise: bool = False) -> tuple[str, float, str]:

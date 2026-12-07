@@ -40,6 +40,10 @@ PyPI.
   time, and what the traces and references hold.
 - **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
   run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **Sweep segments**: ranges with a resolution bandwidth and averaging of their own (`150k-30M:9k;30M-1G:120k`); markers and channel
+  measurements work on the uneven grid.
+- **EMI Scan**: a sweep through the CISPR bands' 6 dB filters (Gaussian approximation) with a limit line and a **final** measurement
+  of the strongest peaks (dwell time, peak, quasi-peak, average, margin to the limit).
 - **HiSLIP** (`--hislip`): the SCPI commands as a VISA instrument (`TCPIP::host::hislip0::INSTR`).
 - **VXI-11** (`--vxi11`): the same as `TCPIP::host::inst0::INSTR`, for VISA clients without HiSLIP (portmapper on port 111, or the port given).
 - **Listening**: `listen am|fm|nfm|usb|lsb [freq] [bw] [file.wav]` demodulates a signal to the speakers (`pyspecan[audio]`) or a WAV file.

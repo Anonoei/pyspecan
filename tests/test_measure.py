@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from pyspecan import measure as m
-from pyspecan.measure import windows
+from pyspecan.measure import channel, windows
 
 N = 4096
 FS = 1e6
@@ -479,3 +479,37 @@ def test_demodulator_fm_is_scaled_by_its_deviation_and_wrong_input_is_an_error()
     with pytest.raises(ValueError):
         audio.Demodulator("AM", 240_000, bw=0.5e6)
     assert len(audio.Demodulator("AM", 240_000).process(np.zeros(0, np.complex64))) == 0
+
+# --- CISPR filters and uneven grids --- #
+def test_the_cispr_bands_and_their_6db_filter():
+    from pyspecan.measure import cispr
+    assert [cispr.band_for(f).name for f in (5e3, 100e3, 1e6, 100e6, 2e9)] == ["A", "A", "B", "C/D", "E"]
+    assert cispr.band_for(0, "B").bw6 == 9e3
+    with pytest.raises(ValueError):
+        cispr.band_for(0, "Z")
+    assert cispr.response_db(4.5e3, 9e3) == pytest.approx(-6.0) and cispr.response_db(0, 9e3) == 0
+    df, n = 1e3, 2001
+    tone = np.full(n, -200.0); tone[1000] = 0.0 # 0 dBm in one bin
+    out = cispr.apply(tone, df, 9e3, df)
+    assert out[1000] == pytest.approx(0.0, abs=0.01) and out[1000 + 4] == pytest.approx(-6 * (8 / 9) ** 2, abs=0.01) # 6 dB down at half the bandwidth
+    noise = np.full(n, -100.0) # white: the filter reads the density times its noise bandwidth
+    assert cispr.apply(noise, df, 9e3, df)[1000] == pytest.approx(-100 + 10 * np.log10(cispr.enbw(9e3) / df), abs=0.01)
+    assert cispr.apply(noise - 10 * np.log10(df), df, 9e3, df, density=True)[1000] == pytest.approx(-100 - 10 * np.log10(df), abs=0.01)
+    assert cispr.centre(tone[None, :], df, 9e3, df)[0] == pytest.approx(0.0, abs=0.01)
+
+def test_cispr_readings_of_a_steady_and_a_pulsed_envelope():
+    from pyspecan.measure import cispr
+    steady = cispr.readings(np.full(2000, -40.0), 1e-4, 100e6)
+    assert steady["peak"] == -40 and steady["quasi-peak"] == pytest.approx(-40, abs=0.1) and steady["average"] == pytest.approx(-40, abs=0.1)
+    pulses = np.full(4000, -80.0); pulses[::400] = -20.0
+    r = cispr.readings(pulses, 1e-4, 100e6)
+    assert r["peak"] == -20 and r["average"] < r["quasi-peak"] < r["peak"]
+    assert cispr.readings(pulses, 1e-4, 2e9)["quasi-peak"] is None # not defined above 1 GHz
+
+def test_channel_power_on_bins_of_different_width():
+    f = np.concatenate((np.arange(0, 1000, 10.0), np.arange(1000, 2000, 50.0) + 25))
+    w = np.concatenate((np.full(100, 10.0), np.full(20, 50.0)))
+    dens = np.ones(len(f)) # 1 W/Hz everywhere
+    assert channel.band_power(dens, f, -5, 2000, w) == pytest.approx(2000.0)
+    assert channel.band_power(dens, f, 995, 1050, w) == pytest.approx(50.0) # the 5 Hz gap between the grids holds nothing
+    assert channel.obw(dens, f, -5, 2000, 50.0, w)[2] == pytest.approx(2000.0)

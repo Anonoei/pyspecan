@@ -21,16 +21,16 @@ def _strongest(ctx, n: int, excursion: float = 6.0) -> list[tuple[float, float]]
     out = []
     for i in peaks.find_peaks(ctx.trace, n, None, excursion):
         pos, lvl = peaks.interp(ctx.trace, int(i))
-        out.append((float(ctx.freqs[0] + pos * ctx.df), float(lvl)))
+        out.append((ctx.freq_of(pos), float(lvl)))
     return out
 
 def _level_near(ctx, freq: float, bins: int = 3) -> tuple[float, float]:
     """(freq, level) of the highest point within `bins` of freq (a harmonic or product a little off its ideal place)"""
-    i = int(np.clip(round((freq - ctx.freqs[0]) / ctx.df), 0, ctx.n - 1))
+    i = ctx.index_of(freq)
     lo, hi = max(0, i - bins), min(ctx.n, i + bins + 1)
     k = lo + int(np.argmax(ctx.trace[lo:hi]))
     pos, lvl = peaks.interp(ctx.trace, k)
-    return float(ctx.freqs[0] + pos * ctx.df), float(lvl)
+    return ctx.freq_of(pos), float(lvl)
 
 @marker_kind("peaks")
 class PeakTable(MarkerKind):
@@ -50,7 +50,7 @@ class PeakTable(MarkerKind):
         rows, marks, at = [], [], None
         for k, i in enumerate(found, 1):
             pos, lvl = peaks.interp(ctx.trace, int(i))
-            f = float(ctx.freqs[0] + pos * ctx.df)
+            f = ctx.freq_of(pos)
             at = at or (f, lvl)
             rows.append([f"P{k} {fmt_hz(f)}", ctx.level_text(lvl)])
             marks.append(Marker(f, lvl, f"{mid}.{k}", self.COLOR))

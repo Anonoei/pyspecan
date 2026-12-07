@@ -45,7 +45,7 @@ class Counter(MarkerKind):
             return Result([["-", "outside span"]])
         i = int(sel[np.argmax(ctx.trace[sel])])
         frac, lvl = peaks.interp(ctx.trace, i)
-        f = float(ctx.freqs[0] + frac * ctx.df)
+        f = ctx.freq_of(frac)
         return Result([[f"{f:,.1f} Hz", ctx.level_text(lvl, False)]], [Marker(f, lvl, mid, self.COLOR)], at=(f, lvl),
                       values=[("freq", f, "Hz"), ctx.level_value(lvl)])
 
@@ -73,7 +73,7 @@ class Peak(MarkerKind):
         out = []
         for i in peaks.find_peaks(ctx.trace, ctx.n, thr, p["excursion"]):
             pos, lvl = peaks.interp(ctx.trace, int(i))
-            out.append((float(ctx.freqs[0] + pos * ctx.df), float(lvl)))
+            out.append((ctx.freq_of(pos), float(lvl)))
         return out
 
     def evaluate(self, ctx, mid, p):

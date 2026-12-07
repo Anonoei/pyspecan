@@ -96,7 +96,7 @@ class Spurious(MarkerKind):
         listed = 0
         for i in peaks.find_peaks(ctx.trace, max(p["count"] * 4, 20), floor, p["excursion"]):
             pos, lvl = peaks.interp(ctx.trace, int(i))
-            f = float(ctx.freqs[0] + pos * ctx.df)
+            f = ctx.freq_of(pos)
             if abs(f - c) <= bw / 2:
                 continue # the carrier is not a spur
             listed += 1

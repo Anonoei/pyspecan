@@ -13,7 +13,7 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Spectrum | PSD, Persistence, FFT, Sweep |
 | Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
-| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure, Frequency Stability |
+| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure, Frequency Stability, EMI Scan |
 | Analog demodulation | Frequency vs Time, *Analog Demod* |
 | Digital demodulation | *Constellation*, *Vector Diagram*, *Constellation Density*, *3D Constellation*, *Eye Diagram*, *Symbol Table* |
 | Modulation quality | *Error Vector*, *Error Vector Spectrum* |
@@ -29,6 +29,10 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 - With a live radio, Sweep: a span wider than the sample rate. The radio is stepped across `start` to `stop`, the
   middle 80% of each step kept and joined into one trace with the PSD's traces and markers, then tuned back. Heavy:
   raise its "Update every" to keep the rest of a layout live.
+- **Segments**: Sweep takes `segments` instead of one range, `start-stop[:rbw[:frames]]` joined by `;`, each with the
+  resolution bandwidth and the frames averaged it names: `150k-30M:9k;30M-1G:120k:8;1G-3G:1M`. The gaps are not measured
+  (the line is drawn across them), markers and the channel measurements work on the uneven grid, and a power unit's
+  per Hz readings need one RBW (use a density unit with different ones).
 
 ## Time-frequency
 
@@ -73,6 +77,18 @@ power of the samples before the filter, whatever the frequency); the screen star
 level is a line to drag. With no crossing that leaves room for a screen it holds the last one and says it is waiting. The
 filter takes the block's ends to settle, so an RBW so narrow it settles over more than the block says to widen it or
 raise the sweep time (`-st`).
+
+## EMI Scan
+
+EMI Scan is a Sweep for a pre-compliance look: it sweeps CISPR bands (blank `segments`: 150 kHz to 30 MHz on band B,
+30 MHz to 1 GHz on band C/D) and in a segment `cispr` (or `cispr-a`, `-b`, `-cd`, `-e`) reads the band's **6 dB bandwidth**
+(200 Hz, 9 kHz, 120 kHz, 1 MHz) through a Gaussian filter of that width instead of the FFT window's. Pick a **Limit** (CISPR 32,
+FCC 15, in its unit: dBuV, or dBuV/m with an antenna factor) and its line is drawn, moved by the **Margin**. The **final**
+action then takes the strongest peaks of the latest sweep (`peaks`), tunes the radio to each, listens for the **Dwell**, and
+reads the peak, quasi-peak and CISPR average of the readings through the filter. Each is listed with its limit and margin,
+and the quasi-peak is not given above 1 GHz, where the standard has none. The filters and the weighting are approximations of
+the standard's (a Gaussian, the detectors' time constants), a front end that is not a calibrated receiver's overloads and
+leaks images: use it to find and rank the problems before the lab, not to pass.
 
 ## Pulse
 
