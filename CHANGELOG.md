@@ -111,6 +111,8 @@ PyPI.
 - A live status line on the terminal while the web and tk views play (pysdrlib's `Status`); `--no-status` turns it off.
 - A job that finds the oldest supported pysdrlib and rpps in CI, and the browser tests in the Linux jobs.
 - Contributing checklists for adding a plot, marker kind, setting and command.
+- **The web view on a phone** (tested at Android Chrome and iPhone sizes): one plot fills the screen with chips to switch between
+  plots, Source and Inspector open as bottom sheets, a ⋮ menu holds the less used buttons, and touch targets are larger.
 
 ### Changed
 

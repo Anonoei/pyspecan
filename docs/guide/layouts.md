@@ -27,6 +27,9 @@ stacked beside it:
   and export. Its ⋯ menu has the same actions, moves it to another tab or removes it. Both side panels fold away
   ("☰" and "Inspector" in the web view, "Source" and "Inspector" in tkGUI) to give the plots the room.
 - Web: ⤢ in a plot's header fills the tab with it until you click it again.
+- Phone (a screen under 760 px wide): one plot fills the screen, the chips under the tabs switch between the tab's plots,
+  "Source" and "Inspector" open as sheets (tap outside to close), and ⋮ holds Reset, Report, Trigger and the layout files.
+  Plots not shown keep their last frame.
 - Console: `layout` prints the tabs and the shown one's tree, `tab <n>` shows a tab, `tab new|rename|del`, and
   `move <id> left|right|above|below <target>`, `move <id> end`, `move <id> tab <n>`.
 

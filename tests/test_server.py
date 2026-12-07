@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,7 +13,7 @@ import pytest
 from pyspecan._internal import main as m
 from pyspecan.utils.notify import notify
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = Path(__file__).resolve().parent.parent
 
 needs_unix = pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="systemd's notify socket is a unix socket")
 
@@ -73,7 +74,7 @@ def test_a_stopped_service_lets_go_of_its_source_and_says_so(tmp_path):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as srv:
         srv.bind(sock)
         srv.settimeout(0.2)
-        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"), NOTIFY_SOCKET=sock)
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), NOTIFY_SOCKET=sock)
         proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-s", "file", "-f", str(path), "-F", "cf32",
                                  "-fs", "1M", "-p", str(port), "--autoplay", "--no-log_time"], env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)

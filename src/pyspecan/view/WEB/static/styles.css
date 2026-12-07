@@ -1,6 +1,7 @@
 body, html {
     width: 100vw;
     height: 100vh;
+    height: 100dvh; /* a phone's address bar comes and goes */
     margin: 0;
     padding: 0;
 }
@@ -270,3 +271,79 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .popup-menu .menu-item:hover, .pyspecan .popup-menu .menu-item:focus { background: var(--bg-light); outline: none; }
 .pyspecan .panel-toggle[aria-expanded="true"] { background: var(--border-muted); border-color: var(--highlight); }
 .pyspecan .controls .control-group input:not([type=checkbox]), .pyspecan .controls .control-group select { width: 6.5em; }
+
+/* --- touch: bigger targets (also a tablet with the full layout) --- */
+.pyspecan .mobile-only { display: none; }
+@media (pointer: coarse) {
+    .pyspecan input, .pyspecan select, .pyspecan button, .pyspecan a.button { min-height: 2.4rem; padding: 2px 10px; font-size: 1rem; }
+    .pyspecan button.icon { min-width: 2.4rem; padding: 0 6px; }
+    .pyspecan .tab { padding: 4px 12px; }
+    .pyspecan .plot-header { font-size: 0.95rem; }
+    .pyspecan .gutter { flex-basis: 10px; }
+    .pyspecan details.section > summary { padding: 8px 0; }
+    .pyspecan .menu-item, .pyspecan .add-menu-item { min-height: 2.6rem; }
+}
+
+/* --- a phone, or a narrow window: one plot fills the screen, the panels slide up from the bottom --- */
+@media (max-width: 760px) {
+    .pyspecan .mobile-only { display: inline-block; }
+    .pyspecan .plotbar { display: flex; }
+    .pyspecan .plotbar[hidden] { display: none; }
+    .pyspecan { font-size: 1rem; padding-bottom: env(safe-area-inset-bottom); }
+    .pyspecan div.toolbar { flex-wrap: wrap; gap: 6px; padding: 4px 8px; }
+    .pyspecan .toolbar h3, .pyspecan #btn-reset, .pyspecan #btn-report, .pyspecan #btn-trigger,
+    .pyspecan #btn-layout-save, .pyspecan #btn-layout-load { display: none; }
+    .pyspecan .toolbar #btn-start, .pyspecan .toolbar #btn-stop { min-width: 4.5rem; }
+    .pyspecan .toolbar #btn-start { border-color: var(--success); }
+    .pyspecan .toolbar .right { display: flex; align-items: center; }
+    .pyspecan #lbl-message { flex-basis: 100%; order: 9; }
+    .pyspecan .toolbar .file-only { flex-basis: 100%; order: 10; }
+    .pyspecan #sld-samp { flex: 1; width: auto; min-width: 0; }
+    .pyspecan #lbl-time { font-size: 0.8rem; }
+
+    .pyspecan .tabbar-row { padding: 4px 6px 0; gap: 6px; }
+    .pyspecan .tabbar-row .panel-toggle { margin-bottom: 4px; }
+    .pyspecan .tabbar-row .tab-add { margin-bottom: 4px; }
+    .pyspecan .tab { padding: 6px 12px; }
+    .pyspecan .tab .tab-count { display: none; }
+    .pyspecan .plotbar { gap: 6px; padding: 6px; overflow-x: auto; border-bottom: 1px solid var(--border-muted); -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+    .pyspecan .plotbar .chip { flex: none; border-radius: 16px; padding: 4px 14px; white-space: nowrap; }
+    .pyspecan .plotbar .chip.active { background: var(--border-muted); border-color: var(--info); color: var(--text); }
+
+    .pyspecan div.body { position: relative; }
+    .pyspecan div.body div.panels { padding: 0; }
+    .pyspecan .plot { border-width: 0; }
+    .pyspecan .plot-header { padding: 2px 8px; background: transparent; cursor: default; }
+    .pyspecan .plot-header .grip, .pyspecan .plot-header .plot-id, .pyspecan .plot-header .ptime,
+    .pyspecan .plot-header .link-chip, .pyspecan .plot-header button[title^="fill the tab"] { display: none; }
+    .pyspecan .plot-header .plot-name { font-size: 1rem; }
+    .pyspecan .drop-tail, .pyspecan .gutter { display: none; }
+    .pyspecan .mk-panel { max-height: 28%; }
+    .pyspecan .readout { font-size: 0.9rem; padding: 3px 8px; }
+
+    /* the source and the inspector: a sheet from the bottom, one at a time */
+    .pyspecan div.body > div.controls, .pyspecan div.body > aside.inspector {
+        position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 72dvh; z-index: 40;
+        box-sizing: border-box; padding: 16px 12px calc(12px + env(safe-area-inset-bottom));
+        background: var(--bg-dark); border: 1px solid var(--border); border-bottom: none; border-radius: 14px 14px 0 0;
+        box-shadow: 0 -8px 30px rgb(0 0 0 / 60%); overflow-y: auto; -webkit-overflow-scrolling: touch;
+    }
+    .pyspecan div.body > div.controls::before, .pyspecan div.body > aside.inspector::before { /* the handle: tap the dark area above to close */
+        content: ""; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--border);
+    }
+    .pyspecan .sheet-backdrop { display: none; position: fixed; inset: 0; z-index: 35; background: rgb(0 0 0 / 55%); }
+    .pyspecan.sheet-open .sheet-backdrop { display: block; }
+    .pyspecan .control-group { margin-bottom: 8px; }
+    .pyspecan .control-group input:not([type=checkbox]), .pyspecan .control-group select,
+    .pyspecan .controls .control-group input:not([type=checkbox]), .pyspecan .controls .control-group select { width: 55%; box-sizing: border-box; }
+    .pyspecan .mk-row input[type=text], .pyspecan .mk-row input[type=number], .pyspecan .mk-row select { width: 55%; box-sizing: border-box; }
+
+    /* the plot picker: a list across the screen, tap to add (there is no pointing at one to read about it) */
+    .pyspecan .add-menu-panel { position: fixed; left: 8px; right: 8px; top: 56px; max-height: calc(100dvh - 70px); flex-direction: column; z-index: 45; }
+    .pyspecan .add-menu-info { display: none; }
+    .pyspecan .add-menu-list { border-left: none; }
+    .pyspecan .add-menu-item { padding: 8px 12px 8px 20px; }
+    .pyspecan .popup-menu { max-width: calc(100vw - 8px); }
+    .pyspecan .popup-menu .menu-item { padding: 10px 16px 10px 20px; }
+    dialog { width: 94vw; }
+}

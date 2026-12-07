@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,7 +13,7 @@ from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Source
 from pyspecan.plots.settings import HAVE_RPPS
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = Path(__file__).resolve().parent.parent
 need_rpps = pytest.mark.skipif(not HAVE_RPPS, reason="needs rpps (pyspecan[dsp])")
 
 FS = 1e6
@@ -70,7 +71,7 @@ def run(model, src, plots, sig, blocks=4):
 
 # --- without rpps --- #
 def _py(code: str, env_extra: dict):
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"), **env_extra)
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), **env_extra)
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120, check=False)
 
 def test_pyspecan_runs_without_rpps(tmp_path):

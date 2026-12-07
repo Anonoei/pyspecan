@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0a0a0a">
     <title>pyspecan</title>
     <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -13,6 +14,7 @@
         <div id="connection-status" class="status disconnected" title="disconnected"></div>
         <button id="btn-start" title="play: read and draw block after block">Start</button>
         <button id="btn-stop" title="pause where it is">Stop</button>
+        <button id="btn-more" class="mobile-only" title="reset, report, trigger, save and load a layout" aria-haspopup="menu">⋮</button>
         <button id="btn-reset" title="stop, go back to the start and clear the plots' history (holds, averages, spectrograms)">Reset</button>
         <button id="btn-report" title="download the plots as an HTML report: drawings, readouts, tables and limit logs">Report</button>
         <button id="btn-trigger" title="an external trigger event: a plot waiting for one (Trigger: external) shows the next block">Trigger</button>
@@ -42,6 +44,8 @@
         <div id="tabbar" class="tabbar" role="tablist" aria-label="view tabs"></div>
         <button id="btn-inspector" class="panel-toggle" title="show / hide the settings of the selected plot">Inspector</button>
     </div>
+
+    <div id="plotbar" class="plotbar mobile-only" role="tablist" aria-label="plots of the tab" hidden></div>
 
     <div class="body">
         <div class="controls" id="controls">
@@ -85,6 +89,7 @@
         </aside>
     </div>
     <div id="popup-menu" class="popup-menu" role="menu" hidden></div>
+    <div id="sheet-backdrop" class="sheet-backdrop"></div>
 </div>
 
 <dialog id="dlg-file">
