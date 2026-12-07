@@ -10,7 +10,7 @@ settings), so the controls are built from that and no driver is named here. `opt
     apply(sink, "bandwidth", "1.5M")
 
 Keys: `gain` (a fraction of the range, `30dB` or `auto`, as `pysdrlib.units.parse_gain` reads it), `gain:<STAGE>` (dB),
-`gain_mode`, `bandwidth` (Hz, empty: the sample rate), `ppm` (the reference's error), `clock`, `bias_t`, `dc` (DC offset
+`gain_mode`, `bandwidth` (Hz, empty: the sample rate), `channel` (which receive channel is shown, for a radio with several), `ppm` (the reference's error), `clock`, `bias_t`, `dc` (DC offset
 removal, `Device.dc_correction`) and `set:<name>` for each of the device's own settings.
 """
 from dataclasses import asdict, dataclass
@@ -50,7 +50,7 @@ def options(sink) -> list[Option]:
     dev = sink.dev
     if dev is None:
         return []
-    caps, found = dev.caps, []
+    caps, found, ch = dev.caps, [], sink.channel
     def add(*args, **kwargs):
         found.append(Option(*args, **kwargs))
     def safe(read, default=None):
@@ -58,22 +58,26 @@ def options(sink) -> list[Option]:
             return read()
         except Exception: # a value that cannot be read back is shown as not set
             return default
-    stages = dev.rx_gain_stages()
+    count = sink.channels()
+    if count > 1:
+        add("channel", "Channel", "choice", str(ch), choices=tuple(str(i) for i in range(count)),
+            doc="which of the radio's receive channels is shown: its gain, filter, antenna and levels are that channel's")
+    stages = dev.rx_gain_stages(ch)
     add("gain", "Gain", "text", None if sink.gain_frac is None else f"{sink.gain_frac:.2f}",
         doc="auto (the highest gain that does not clip), a fraction of the range (0-1) or decibels (30dB)")
     for name, stage in stages.items():
         if len(stages) > 1 or stage.max > stage.min:
-            add(f"gain:{name}", f"{name} gain", "number", safe(lambda n=name: dev.get_rx_gain_db(n)),
+            add(f"gain:{name}", f"{name} gain", "number", safe(lambda n=name: dev.get_rx_gain_db(n, channel=ch)),
                 min=stage.min, max=stage.max, step=stage.step or None, unit="dB")
-    modes = dev.rx_gain_modes()
+    modes = dev.rx_gain_modes(ch)
     if len(modes) > 1:
-        add("gain_mode", "Gain mode", "choice", safe(dev.get_rx_gain_mode, modes[0]), choices=tuple(modes),
+        add("gain_mode", "Gain mode", "choice", safe(lambda: dev.get_rx_gain_mode(ch), modes[0]), choices=tuple(modes),
             doc="auto: the receiver sets its own gain (AGC)")
     ranges = caps.bandwidths["rx"]
     if ranges:
-        add("bandwidth", "Filter", "number", safe(dev.get_rx_bandwidth), min=min(r.lo for r in ranges),
+        add("bandwidth", "Filter", "number", safe(lambda: dev.get_rx_bandwidth(ch)), min=min(r.lo for r in ranges),
             max=max(r.hi for r in ranges), unit="Hz", doc="the analog filter, the narrowest that is at least this wide (empty: the sample rate)")
-    add("ppm", "Reference error", "number", safe(dev.get_freq_correction, 0.0), unit="ppm",
+    add("ppm", "Reference error", "number", safe(lambda: dev.get_freq_correction(ch), 0.0), unit="ppm",
         doc="the error of the radio's reference clock: frequencies and rates are corrected by it")
     if caps.clock_sources:
         add("clock", "Clock", "choice", safe(dev.get_clock_source), choices=tuple(caps.clock_sources),
@@ -81,7 +85,7 @@ def options(sink) -> list[Option]:
     if _has_bias_t(dev):
         add("bias_t", "Bias-T", "bool", sink.bias_t, doc="power on the antenna connector, for an LNA or LNB: only where what is connected takes DC")
     for name, setting in caps.settings.items():
-        value = safe(lambda n=name: dev.get_setting(n), setting.default)
+        value = safe(lambda n=name: dev.get_setting(n, channel=ch), setting.default)
         add(f"set:{name}", _label(name), _kind(setting), value,
             choices=tuple(setting.choices) if setting.choices is not None else None, doc=setting.doc)
     add("dc", "DC correction", "bool", bool(dev.dc_correction),
@@ -119,21 +123,24 @@ def apply(sink, key: str, value):
         sink.dc_block = _bool(value)
         dev.dc_correction = sink.dc_block
         return sink.dc_block
+    if key == "channel":
+        return sink.set_channel(int(text))
     sink._need_control()
+    ch = sink.channel
     if key == "gain":
-        got = dev.set_rx_gain(_units.parse_gain(text), flush=True)
-        sink.gain_frac = dev.get_rx_gain()
+        got = dev.set_rx_gain(_units.parse_gain(text), channel=ch, flush=True)
+        sink.gain_frac = dev.get_rx_gain(channel=ch)
         return got
     if key.startswith("gain:"):
-        got = dev.set_rx_gain_db(_number(text), stage=key[5:], flush=True)
-        sink.gain_frac = dev.get_rx_gain()
+        got = dev.set_rx_gain_db(_number(text), stage=key[5:], channel=ch, flush=True)
+        sink.gain_frac = dev.get_rx_gain(channel=ch)
         return got
     if key == "gain_mode":
-        return dev.set_rx_gain_mode(str(text))
+        return dev.set_rx_gain_mode(str(text), channel=ch)
     if key == "bandwidth":
-        return dev.set_rx_bandwidth(None if text in (None, "", "auto") else _units.parse_hz(text))
+        return dev.set_rx_bandwidth(None if text in (None, "", "auto") else _units.parse_hz(text), channel=ch)
     if key == "ppm":
-        return dev.set_freq_correction(_number(text))
+        return dev.set_freq_correction(_number(text), channel=ch)
     if key == "clock":
         return dev.set_clock_source(str(text))
     if key == "bias_t":
@@ -145,7 +152,7 @@ def apply(sink, key: str, value):
         spec = dev.caps.settings.get(name)
         if spec is None:
             raise ValueError(f"the radio has no setting {name!r} (it has {', '.join(dev.caps.settings) or 'none'})")
-        return dev.set_setting(name, _bool(value) if spec.kind is bool else text)
+        return dev.set_setting(name, _bool(value) if spec.kind is bool else text, channel=ch)
     raise ValueError(f"unknown radio option {key!r}")
 
 

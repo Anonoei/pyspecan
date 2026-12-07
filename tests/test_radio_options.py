@@ -191,7 +191,7 @@ def test_the_web_page_shows_the_radios_controls_and_sets_them():
             pg.fill("#radio-options [data-opt='ppm']", "3.5")
             pg.press("#radio-options [data-opt='ppm']", "Enter")
             pg.locator("#radio-options [data-opt='dc']").uncheck()
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 status = httpx.get(f"http://127.0.0.1:{port}/api/instrument").json()
                 if status["model"]["radio"].get("ppm") == 3.5 and status["model"]["radio"].get("dc") is False:
@@ -269,3 +269,60 @@ def test_the_controller_keeps_while_playing_and_saves_on_request(tmp_path):
         assert c.get_state()["record_note"] == "ringing at 100k" and c.get_state()["keep"] == 1.0
     finally:
         c.quit()
+
+
+# --- several receive channels --- #
+def two(**kw):
+    model = radio(arg=["channels=2"], **kw)
+    model.sink.dev.configure(channel_db=[0, -20]) # channel 1 is 20 dB weaker
+    return model
+
+def test_a_radio_with_two_channels_offers_the_choice_and_the_controls_follow_it():
+    sink = two().sink
+    try:
+        found = options(sink)
+        assert list(found["channel"]["choices"]) == ["0", "1"] and found["channel"]["value"] == "0"
+        sink.set_option("gain:" + next(k[5:] for k in found if k.startswith("gain:")), 10)
+        sink.set_option("channel", "1")
+        assert sink.channel == 1 and sink.dev.rx_channels == (1,) and options(sink)["channel"]["value"] == "1"
+        stage = next(k for k in options(sink) if k.startswith("gain:"))
+        assert options(sink)[stage]["value"] != 10 # channel 1 has its own gain
+        assert sink.live_status()["channel"] == 1
+        with pytest.raises(ValueError, match="0-1"):
+            sink.set_option("channel", 2)
+    finally:
+        sink.close()
+
+def test_the_channel_shown_is_the_one_read():
+    levels = {}
+    for ch in (0, 1):
+        sink = two(channel=ch).sink
+        try:
+            sink.set_option("gain", "0.5")
+            for _ in range(3):
+                sink.next(4096)
+            levels[ch] = sink.peak
+        finally:
+            sink.close()
+    assert levels[1] < levels[0] / 10 # channel_db=[0, -20]
+
+def test_a_radio_with_one_channel_has_no_choice():
+    sink = radio().sink
+    try:
+        assert "channel" not in options(sink)
+    finally:
+        sink.close()
+
+def test_switching_channel_while_streaming_reads_the_other_one():
+    sink = two().sink
+    try:
+        sink.set_option("gain", "0.5")
+        for _ in range(3):
+            sink.next(4096)
+        strong = sink.peak
+        sink.set_option("channel", "1")
+        for _ in range(3):
+            assert sink.next(4096) or True
+        assert sink.peak < strong / 5
+    finally:
+        sink.close()

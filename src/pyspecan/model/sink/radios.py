@@ -46,13 +46,13 @@ def addresses(*groups) -> list[str]:
     return out
 
 
-def radio_antennas(dev) -> list[dict]:
+def radio_antennas(dev, channel: int = 0) -> list[dict]:
     """The receive antenna ports of an open `pysdrlib.Device` with what is fitted on each (its rx_antenna_info):
     [{port, antenna, label, selected, inverted}], [] for a lone port with nothing said about it"""
     if dev is None:
         return []
     try:
-        info = dev.rx_antenna_info()
+        info = dev.rx_antenna_info(channel)
     except Exception:
         return []
     out = []

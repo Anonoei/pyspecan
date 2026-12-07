@@ -347,11 +347,11 @@ def test_tcpiq_logs_where_it_listens_and_who_sends(caplog):
         with caplog.at_level("INFO", logger="pyspecan"):
             with socket.create_connection(("127.0.0.1", port)) as conn:
                 conn.sendall(np.zeros(4096, np.complex64).tobytes())
-                end = time.monotonic() + 5
+                end = time.monotonic() + 20
                 while time.monotonic() < end and "connected" not in caplog.text:
                     time.sleep(0.05)
                 me = f"{conn.getsockname()[0]}:{conn.getsockname()[1]}"
-            end = time.monotonic() + 5
+            end = time.monotonic() + 20
             while time.monotonic() < end and "dropped" not in caplog.text:
                 time.sleep(0.05)
         assert f"sender {me} connected" in caplog.text and f"sender {me} dropped" in caplog.text

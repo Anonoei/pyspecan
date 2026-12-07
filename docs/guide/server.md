@@ -129,7 +129,7 @@ socket's `::5025::SOCKET`. It is protocol version 1.0 in synchronized mode: one 
 byte (bit 2 is the error queue), locks that are granted and keep nobody out, device clear and trigger (`*TRG`); no overlap, no
 TLS, no service requests. **It has no login, like the page and `--scpi`:** keep it on the machine or a private network. It
 was written from the specification and tested against a client written from it and against pyvisa-py's, not against a
-vendor's VISA library: report what does not connect.
+vendor's VISA library (NI-VISA, Keysight IO Libraries): report what does not connect.
 
 ### VXI-11
 
@@ -139,7 +139,7 @@ privileged process may bind: run as root, give the interpreter `CAP_NET_BIND_SER
 `net.ipv4.ip_unprivileged_port_start`), and the core channel on a port it picks. `--vxi11 :1111` or `--vxi11 host:port` puts
 the portmapper elsewhere, for a client you can tell where to look. The status byte, device clear, trigger and the locks are as
 in HiSLIP; there is no abort or interrupt channel (so no service requests) and no UDP portmapper. Prefer HiSLIP where the
-client has it. **It has no login either.** Tested against a client written from the specification and pyvisa-py's.
+client has it. **It has no login either.** Tested against a client written from the specification, pyvisa-py's and python-vxi11's (a separate implementation, against the real process).
 
 ## Other ways to use it
 

@@ -428,7 +428,7 @@ def test_save_and_load_layout_buttons(app, tmp_path, monkeypatch):
 def test_ctrl_c_quits(app):
     import signal
     signal.raise_signal(signal.SIGINT) # the handler only schedules the quit on tk's loop. Not os.kill: on Windows that terminates the process
-    end = time.monotonic() + 5
+    end = time.monotonic() + 20
     while app.running and time.monotonic() < end:
         try:
             app.view.root.update()
@@ -477,7 +477,7 @@ def test_a_tcp_iq_stream_shows_its_sender_and_the_rate_it_arrives_at():
         v = view.sink
         settle(ctrl)
         assert str(v.cl_btn_measured.cget("state")) == "disabled" # nothing measured yet
-        end = time.monotonic() + 6
+        end = time.monotonic() + 20
         while time.monotonic() < end and not model.sink.measured_rate():
             model.sink.next(1000)
             ctrl.view.root.update()

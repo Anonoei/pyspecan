@@ -103,7 +103,7 @@ class Sink:
         if dev is None:
             return None
         try:
-            ctx = dev.get_rx_context()
+            ctx = dev.get_rx_context(getattr(self, "channel", 0))
             offset, accuracy = ctx.antenna_level_offset, ctx.level_accuracy
             top = dev.caps.station.get("max_input_dbm")
         except Exception: # a device that can't say is one that has nothing to say
