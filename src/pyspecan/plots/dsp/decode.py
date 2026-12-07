@@ -23,11 +23,15 @@ def catalogue() -> list:
         _CATALOGUE.extend(read())
     return _CATALOGUE
 
+NO_PROFILES = "rpps has no profiles: its shipped config is missing or turned off (RPPS_CONFIG_SHIPPED=0), so there is nothing to decode with"
+
 def _profile(value) -> str:
     """coerce: a profile rpps has (blank: none, the table lists them)"""
     name = str(value).strip()
     if name:
         names = [p.name for p in catalogue()]
+        if not names:
+            raise ValueError(NO_PROFILES)
         if name not in names:
             raise ValueError(f"no profile {name!r}: one of {', '.join(names)}")
     return name
@@ -142,7 +146,13 @@ class Decode(Plot):
 
     def render(self):
         if not self.active_profile():
-            return self.catalogue()
+            try:
+                self._error = ""
+                return self.catalogue()
+            except Exception as e: # pylint: disable=broad-exception-caught
+                # an rpps with no profiles, or one that can't list them: said in the readout, not raised
+                self._error = str(e) if isinstance(e, LookupError) else f"{type(e).__name__}: {e}"
+                return self.frame("")
         x = np.asarray(self.source.samples)
         if not len(x):
             return None
@@ -161,7 +171,8 @@ class Decode(Plot):
             self._key = None
             if isinstance(e, FileNotFoundError): # a profile this rpps does not have (a standard from a newer one)
                 import rpps
-                self._error = f"{self.active_profile()} is not in rpps {rpps.__version__}: update rpps"
+                self._error = (f"{self.active_profile()} is not in rpps {rpps.__version__}: update rpps" if catalogue()
+                               else NO_PROFILES)
             else:
                 self._error = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, LookupError)) else str(e)
         self.counts.append((good, failed))
@@ -201,6 +212,8 @@ class Decode(Plot):
         """No profile: what there is, and whether this sample rate can run each"""
         fs = self.source.fs
         rows = []
+        if not catalogue():
+            raise LookupError(NO_PROFILES)
         for p in catalogue():
             req = p.requires
             if req.get("bw") is None:
