@@ -687,6 +687,10 @@ def test_standards_turn_a_channel_number_into_a_frequency():
     assert st.frequency("Wi-Fi 5 GHz 11a", 36) == 5180e6 and st.frequency("Wi-Fi 5 GHz 11n", 149) == 5745e6
     assert st.frequency("ZigBee 802.15.4", 11) == 2405e6 and st.frequency("ZigBee 802.15.4", 26) == 2480e6
     assert st.frequency("LTE downlink") is None # the cell is where the analyzer is tuned
+    assert st.frequency("DECT", 0) == 1897.344e6 and abs(st.frequency("DECT", 9) - 1881.792e6) < 1
+    assert st.frequency("Bluetooth BR ACL", 0) == 2402e6 and st.frequency("Bluetooth EDR", 78) == 2480e6
+    assert st.frequency("Wi-Fi 5 GHz 11ax", 149) == 5745e6 and st.frequency("BLE coded advertising", 39) == 2480e6
+    assert st.frequency("GPS L1C") is None
     for name, bad in (("BLE advertising", 10), ("Wi-Fi 2.4 GHz 11n", 15), ("Wi-Fi 5 GHz 11a", 37), ("Wi-Fi 5 GHz 11a", 148), ("ZigBee 802.15.4", 27)):
         with pytest.raises(ValueError):
             st.frequency(name, bad)
@@ -733,3 +737,15 @@ def test_decode_reads_ble_advertising_by_the_standard_at_its_channel_offset(tmp_
     c.command("reset")
     c.step()
     assert dict(c.latest[pid].readout)["Profile"] == "ble/adv_2m"
+
+@need_rpps
+def test_decode_says_when_rpps_lacks_the_standards_profile(tmp_path, monkeypatch):
+    from pysdrlib import FileSink
+
+    from pyspecan.plots.dsp import standards as st
+    monkeypatch.setitem(st.STANDARDS, "LoRa", st.Standard("lora/from_the_future")) # a standard from a newer rpps
+    with FileSink(tmp_path / "x.sigmf", rate=4e6, freq=2.4e9) as out:
+        out.write(np.zeros(40000, np.complex64))
+    c, pid = decoding(tmp_path / "x.sigmf-meta", standard="LoRa")
+    c.step()
+    assert "is not in rpps" in dict(c.latest[pid].readout)["Decode"]

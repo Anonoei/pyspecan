@@ -159,7 +159,11 @@ class Decode(Plot):
         except Exception as e: # a rate too low for the profile, a kind it does not give, nothing selected...
             self.close() # the decoder and its queued messages, not leaked
             self._key = None
-            self._error = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, LookupError)) else str(e)
+            if isinstance(e, FileNotFoundError): # a profile this rpps does not have (a standard from a newer one)
+                import rpps
+                self._error = f"{self.active_profile()} is not in rpps {rpps.__version__}: update rpps"
+            else:
+                self._error = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, LookupError)) else str(e)
         self.counts.append((good, failed))
         return self.frame(where)
 
