@@ -5,6 +5,10 @@ PyPI.
 
 ## 0.8.1 (Unreleased)
 
+### Breaking
+
+- `Controller.set_gain(gain, stage)` is `set_radio("gain", gain)` / `set_radio("gain:<stage>", gain)`: gain is one of the radio's controls now.
+
 ### Added
 
 - **Radio controls** in the web view's Radio section, tkGUI, the console (`radio [key [value]]`), SCPI (`[SENSe:]RADio:OPTion`)
