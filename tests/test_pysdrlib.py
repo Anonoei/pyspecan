@@ -382,6 +382,7 @@ def test_segments_parse_and_say_what_is_wrong():
     assert parse_segments("") == []
     assert parse_segments("30M-230M:cispr;230M-1G:120k:8;1G-2G") == [
         Segment(30e6, 230e6, None, "C/D"), Segment(230e6, 1e9, 120e3, None, 8), Segment(1e9, 2e9)]
+    assert parse_segments("1G-2G:1M")[0].rbw == 1e6 # M is mega whatever the case of the rest
     assert parse_segments("9k-150k:cispr-a")[0].band == "A" and parse_segments("1G-2G:cispr")[0].band == "E"
     for bad in ("30M", "230M-30M", "1G-2G;1.5G-3G", "1M-2M:0", "1M-2M:auto:x", "1M-2M:a:b:c", "1M-2M:cispr-z"):
         with pytest.raises(ValueError):

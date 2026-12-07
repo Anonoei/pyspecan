@@ -90,6 +90,12 @@ and the quasi-peak is not given above 1 GHz, where the standard has none. The fi
 the standard's (a Gaussian, the detectors' time constants), a front end that is not a calibrated receiver's overloads and
 leaks images: use it to find and rank the problems before the lab, not to pass.
 
+The math without a radio, on a synthetic spectrum (segments, the 6 dB filter, the detectors, the margin to a limit):
+
+```python
+--8<-- "examples/emi.py"
+```
+
 ## Pulse
 
 Pulse measures the pulses in each block: the samples' power through a short average (`average`, samples), a base and a

@@ -56,14 +56,15 @@ def parse_segments(text: str) -> list[Segment]:
         if len(fields) > 2:
             raise ValueError(f"a segment is start-stop[:rbw[:frames]], not {part.strip()!r}")
         rbw, band = None, None
-        token = fields[0].strip().lower()
+        raw = fields[0].strip()
+        token = raw.lower()
         if token.startswith("cispr"):
             name = token[5:].lstrip("-").replace("cd", "c/d").upper()
             band = cispr.band_for(lo, name or "auto").name
         elif token and token != "auto":
-            rbw = hzunits.parse_hz(token)
+            rbw = hzunits.parse_hz(raw) # not the lower case: 1M is not 1m
             if not rbw > 0:
-                raise ValueError(f"an RBW is above 0 Hz, not {token!r}")
+                raise ValueError(f"an RBW is above 0 Hz, not {raw!r}")
         frames = None
         if len(fields) == 2 and fields[1].strip():
             try:

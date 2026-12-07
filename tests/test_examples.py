@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
 
-RUN = ["quickstart", "layout", "extension", "gated", "limits", "dsp", "bursts"]
+RUN = ["quickstart", "layout", "extension", "gated", "limits", "emi", "dsp", "bursts"]
 
 @pytest.fixture
 def registries():
