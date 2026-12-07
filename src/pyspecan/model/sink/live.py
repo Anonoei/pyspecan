@@ -32,7 +32,7 @@ class SinkLive(Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "inverted", "granted", "dc_block", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed"
+        "inverted", "granted", "dc_block", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
     )
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
@@ -60,6 +60,7 @@ class SinkLive(Sink):
         self.hw_time = None   # the radio's own clock at the last block's first sample, for radios that keep one
         self.recorder = None  # pysdrlib FileSink while recording
         self.record_error = "" # why the last recording stopped by itself
+        self._idle = None     # what idle() gave up: "released" (a hosted radio's control) or "stopped" (a local radio's stream)
         self._resumed = False # playback just resumed: the next block's overflow happened while paused
         self._next_index = None # stream index after the last block shown, to tell whether the next one follows it
         self.set_device(device) # type: ignore
@@ -75,6 +76,28 @@ class SinkLive(Sink):
         wanted, so the counts say what was lost or skipped since playback resumed"""
         self.dropped = self.skipped = 0
         self._resumed = True # the first block read after it carries that overflow
+
+    def idle(self) -> bool:
+        """A hosted radio is released (it stops receiving, and another program can claim it); one attached here stops streaming
+        and stays open"""
+        if self.dev is None or self._idle or self.recorder is not None: # a recording needs the stream
+            return False
+        if self.remote:
+            if not self.controlling:
+                return False
+            self.release_control()
+            self._idle = "released"
+        else:
+            self.stop_rx()
+            self._idle = "stopped"
+        return True
+
+    def wake(self):
+        how, self._idle = self._idle, None
+        if how == "released":
+            self.claim_control() # Busy when another program took it: the radio is watched, not controlled
+        elif how == "stopped":
+            self.start_rx()
 
     @property
     def name(self) -> str:

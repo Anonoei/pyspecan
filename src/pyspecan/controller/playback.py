@@ -100,9 +100,49 @@ class PlaybackMixin:
         self.log.error("%s: %s", what, error)
         self.message = f"ERROR: {type(error).__name__}: {error}"
 
+    def watch_idle(self):
+        """Give the radio up when nobody has watched for `idle_after` seconds, and take it back when somebody does"""
+        if self.idle_after is None:
+            return
+        if self.can_stream():
+            self._quiet_since = None
+            if self.idled:
+                self.wake_radio()
+        elif not self.idled:
+            now = time.monotonic()
+            if self._quiet_since is None:
+                self._quiet_since = now
+            elif now - self._quiet_since >= self.idle_after:
+                self.idle_radio()
+
+    def idle_radio(self):
+        with self.lock:
+            try:
+                self.idled = self.sink.idle()
+            except Exception as e:
+                self.report_error("giving the radio up", e)
+                self.idled = False
+            if self.idled:
+                self.log.info("nobody watching for %g s: the radio is given up", self.idle_after)
+            self._quiet_since = time.monotonic() # not given up (recording, a radio watched only, a file): ask again later
+        self.state_changed()
+
+    def wake_radio(self):
+        with self.lock:
+            self.idled = False
+            try:
+                self.sink.wake()
+                self.log.info("somebody is watching: the radio is taken again")
+            except Exception as e: # a radio another program took: it is watched, and the page says so
+                self.log.warning("taking the radio again: %s", e)
+                self.message = f"ERROR: the radio was taken while idle: {e}"
+            self.sink.resume()
+        self.state_changed()
+
     def _stream(self):
         paused = False
         while self.running:
+            self.watch_idle()
             if not self.playing or not self.can_stream():
                 paused = True
                 if self.console is not None:

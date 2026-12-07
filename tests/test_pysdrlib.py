@@ -441,3 +441,19 @@ def test_an_emi_scan_sweeps_cispr_bands_and_measures_its_peaks_with_detectors(to
     plot.reset()
     with pytest.raises(ValueError, match="sweep first"):
         plot.act("final")
+
+def test_an_unwatched_local_radio_stops_streaming_and_starts_again(tone_radio):
+    class Unwatched(Recorder):
+        watched = False
+        def can_stream(self):
+            return self.watched
+    c = Unwatched(tone_radio, nfft=1024, idle_release=1)
+    c.idle_after = 0.0
+    c.playing = True
+    assert c.tick() and tone_radio.sink.dev.state["rx"]
+    c.watch_idle(); c.watch_idle()
+    assert c.idled and not tone_radio.sink.dev.state["rx"] # open, not streaming
+    c.watched = True
+    c.watch_idle()
+    assert not c.idled and tone_radio.sink.dev.state["rx"] and not c.message
+    assert c.tick() # blocks again

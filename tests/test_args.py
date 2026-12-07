@@ -149,3 +149,8 @@ def test_device_options_say_what_radio_is_asked_for():
 def test_the_device_flags_are_on_the_live_parser():
     ns = m.parse_args(["-v", "cui", "-s", "live", "-d", "sim", "--label", "x", "--init", "a=1", "--arg", "b=2", "--remote", "h"])
     assert (ns.device, ns.label, ns.init, ns.arg, ns.remote) == ("sim", "x", ["a=1"], ["b=2"], "h")
+
+def test_idle_release_is_a_time():
+    assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "5m"]).idle_release == 300000
+    assert m.parse_args(["-v", "web", "-s", "live"]).idle_release == 300000 # 5 minutes unless said otherwise
+    assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "0"]).idle_release == 0

@@ -42,6 +42,13 @@ class Sink:
     def resume(self):
         """Playback starts again after a pause: a live sink forgets what was lost while nobody was reading"""
 
+    def idle(self) -> bool:
+        """Nobody is looking: give up what the device holds (a radio's control or its stream). True when something was given up"""
+        return False
+
+    def wake(self):
+        """Somebody is looking again: take back what `idle` gave up. A radio somebody else took in the meantime raises"""
+
     @property
     def samples(self):
         """The last block read, read-only: what plots and views get is the sink's own array"""

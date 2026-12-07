@@ -18,6 +18,7 @@ from ..model.model import Model
 from ..plots import PlotSet, Source, available, layout, layout_from_kwargs
 from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
+from ..utils.units import parse_ms
 from .commands import CommandMixin
 from .playback import PlaybackMixin
 from .state import StateMixin
@@ -25,12 +26,15 @@ from .state import StateMixin
 
 class ControllerConfig:
     show = 50.0 # [ms] between frames
+    idle_release = 300000.0 # [ms] nobody watching before the radio is given up
 
 def args_controller(parser):
     """Options every view's controller takes"""
     ctrl = args.get_group(parser, "Playback")
     ctrl.add_argument("--show", default=ControllerConfig.show, type=float, help="[ms] time between frames")
     ctrl.add_argument("--autoplay", action="store_true", help="start playing at launch, without waiting for a play command (the web view still pauses while no browser is connected)")
+    ctrl.add_argument("--idle_release", default=ControllerConfig.idle_release, metavar="TIME", type=parse_ms,
+                      help="give the radio up after this long with nobody watching (the web view with no browser open): a hosted radio is released for others to claim, one attached here stops streaming; a browser coming back takes it again (a time: 30s, 5m; 0 never; default 5m)")
     ctrl.add_argument("--scpi", default=None, metavar="[HOST:]PORT",
                       help="serve SCPI commands on this port (127.0.0.1 unless a host is given: anyone who can connect drives the analyzer), see pyspecan.controller.scpi")
     ctrl.add_argument("--vxi11", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
@@ -76,6 +80,10 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         self.running = True
         self.message = ""
         self.time_show = float(kwargs.get("show", ControllerConfig.show))
+        idle = kwargs.get("idle_release")
+        self.idle_after: float | None = float(idle) / 1000.0 if idle else None # [s] nobody watching before the radio is given up, None: never
+        self.idled = False  # the radio was given up for being unwatched
+        self._quiet_since: float | None = None
         self.no_status = bool(kwargs.get("no_status", False))
         self.record_dir = pathlib.Path(kwargs.get("record_dir") or ".").expanduser()
         self.thread: threading.Thread | None = None

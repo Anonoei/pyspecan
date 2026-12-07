@@ -90,6 +90,8 @@ PyPI.
   <file>` (and `?what=limits` on the web API) saves the log as CSV.
 - Radio options matching pysdrlib's: `--remote SERVER`, `--label`, `--init KEY=VALUE` and `--arg KEY=VALUE`; `-d`
   takes a pysdrlib target (`radiohost`, `radiohost/hackrf-0`, `radiohost:5556/hackrf@SERIAL`, `tcp://host:port`).
+- `--idle_release TIME` (default 5 minutes, `0` never): the web view gives its radio up after that long with no browser open (a hosted
+  radio is released for others to claim, a local one stops streaming) and takes it back when one connects.
 - Running as a service (`docs/guide/server.md`): `--autoplay`, systemd `Type=notify` (READY and STOPPING), a clean stop
   on SIGTERM that releases the radio, `--no-log_time`, and a unit file in the guide.
 - A live status line on the terminal while the web and tk views play (pysdrlib's `Status`); `--no-status` turns it off.

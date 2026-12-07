@@ -448,3 +448,62 @@ def test_quitting_while_streaming_a_claimed_radio_is_quick_and_frees_it(server):
     c.quit()
     assert time.monotonic() - t0 < 2.0 and not c.thread.is_alive()
     assert not hosted(server)["sim-0"]["controlled"]
+
+# --- giving the radio up while nobody watches --- #
+class Unwatched(Recorder):
+    """A view with nobody to show frames to, until `watched` says so"""
+    watched = False
+    def can_stream(self):
+        return self.watched
+
+def test_an_unwatched_hosted_radio_is_released_and_taken_again_when_somebody_watches(server):
+    ctrl = Unwatched(make(server, claim=True), idle_release=1)
+    ctrl.idle_after = 0.0 # no wait: the second look is past it
+    try:
+        assert ctrl.get_state()["radio"]["control"] == "controlling"
+        ctrl.watch_idle() # starts the clock
+        assert not ctrl.idled
+        ctrl.watch_idle()
+        assert ctrl.idled and ctrl.get_state()["radio"]["control"] == "watching" and ctrl.get_state()["radio"]["can_claim"]
+        ctrl.watched = True
+        ctrl.watch_idle()
+        assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "controlling" and not ctrl.message
+        ctrl.playing = True
+        assert ctrl.tick() # and it streams again
+    finally:
+        ctrl.quit()
+
+def test_a_radio_taken_while_unwatched_is_only_watched_when_somebody_comes_back(server):
+    ctrl = Unwatched(make(server, claim=True), idle_release=1)
+    ctrl.idle_after = 0.0
+    try:
+        ctrl.watch_idle(); ctrl.watch_idle()
+        assert ctrl.idled
+        owner = pysdrlib.open(f"{server}/sim-0", claim=True)
+        try:
+            ctrl.watched = True
+            ctrl.watch_idle()
+            assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "watching"
+            assert ctrl.message.startswith("ERROR") and "taken" in ctrl.message
+        finally:
+            owner.detach()
+    finally:
+        ctrl.quit()
+
+def test_idle_release_can_be_turned_off_and_leaves_a_recording_alone(server, tmp_path):
+    ctrl = Unwatched(make(server, claim=True), idle_release=0) # 0: never
+    try:
+        for _ in range(3):
+            ctrl.watch_idle()
+        assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "controlling"
+    finally:
+        ctrl.quit()
+    ctrl = Unwatched(make(server, claim=True), idle_release=1)
+    ctrl.idle_after = 0.0
+    try:
+        ctrl.sink.start_record(tmp_path / "r.sigmf") # a recording needs the stream
+        ctrl.watch_idle(); ctrl.watch_idle()
+        assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "controlling"
+        ctrl.sink.stop_record()
+    finally:
+        ctrl.quit()

@@ -62,4 +62,6 @@ class ConsoleLine:
             return c.message
         if not c.playing:
             return "paused"
+        if c.idled:
+            return "radio released, waiting for a browser"
         return "playing" if c.can_stream() else "waiting for a browser"

@@ -12,6 +12,7 @@ python3 -m pyspecan -v web -s live -d hackrf --host 0.0.0.0 -p 8000 --autoplay -
 |---|---|
 | `--host`, `-p` | Where it listens. `127.0.0.1:8000` by default (this machine only); `0.0.0.0` is every interface |
 | `--autoplay` | Start playing at launch instead of waiting for someone to press play |
+| `--idle_release TIME` | Give the radio up after this long with nobody watching, 5 minutes by default, `0` never ([below](#while-nobody-is-looking)) |
 | `--layout FILE` | The plots a browser finds ([Layouts](layouts.md)) |
 | `--root DIR` | The browser's file picker (and recordings) stay inside this directory |
 | `--record_dir DIR` | Where a radio's recordings go when no path is given |
@@ -22,8 +23,14 @@ python3 -m pyspecan -v web -s live -d hackrf --host 0.0.0.0 -p 8000 --autoplay -
 ## While nobody is looking
 
 Playback pauses while no browser is connected, and starts again when one is (the web view's `can_stream`): an idle
-service reads no samples, does no FFTs and writes nothing. The source stays open the whole time, so a radio is held and a
-file is where you left it. Several browsers can look at once: every frame is encoded once for all of them, and a client
+service reads no samples, does no FFTs and writes nothing. The source stays open the whole time, so a file is where you left
+it, and a radio is held (and keeps streaming, losing the samples nobody reads) unless you give it up:
+
+`--idle_release` gives the radio up after that long with nobody watching: **5 minutes** unless you say otherwise (a time:
+`30s`, `10m`; a bare number is milliseconds, as for `-st`; `0` never gives it up). A radio on a pysdrlib server is **released**: it stops receiving and shows as free, so another
+program can claim it. A radio attached to this machine **stops streaming** and stays open. The next browser to connect takes
+it back and carries on; if another program took it meanwhile, the page says so and you only watch (`claim` it). Nothing is
+given up while recording, and the SCPI, HiSLIP and VXI-11 servers do not count as watching. Several browsers can look at once: every frame is encoded once for all of them, and a client
 that cannot keep up skips frames instead of slowing the others.
 
 ## As a systemd service
