@@ -8,6 +8,7 @@ import pytest
 tk = pytest.importorskip("tkinter")
 pytest.importorskip("matplotlib")
 
+from conftest import with_band
 from pyspecan.config import Sink, View
 from pyspecan.controller.controller import GetController
 from pyspecan.model.model import GetModel
@@ -18,7 +19,7 @@ from pyspecan.view.view import GetView
 def app(tmp_path):
     path = tmp_path / "capture.cf32"
     t = np.arange(20000) / 10000
-    np.exp(2j*np.pi*1000*t).astype(np.complex64).tofile(path)
+    with_band(np.exp(2j*np.pi*1000*t), 10000, 1000, 1500).astype(np.complex64).tofile(path)
     kw = dict(path=str(path), fmt="cf32", Fs="10k", nfft=256)
     model = GetModel(Sink.FILE)(**kw)
     try:
@@ -93,7 +94,7 @@ def test_the_add_menu_groups_the_plots_and_adds_one(app):
         sub.event_generate("<<MenuSelect>>")
         settle(app)
         text = app.tooltip.label.cget("text")
-        assert text.startswith("Persistence (Spectrum)") and "Data:" in text and "Use:" in text and "heavy" in text
+        assert text.startswith("Persistence (Spectrum)") and "Data:" in text and "Use:" in text and "medium" in text
         sub.unpost()
     assert layout(app) == "PSD"
     add(app, "Spectrogram")
@@ -387,9 +388,9 @@ def test_leaving_an_edited_field_applies_it(app):
     assert app.plots.get(psd).vbw == 7
     app.view.cl_var_cf.set("1000")
     app.view.cl_ent_cf.event_generate("<FocusOut>")
-    assert app.model.get_cf().raw == 1000
+    assert app.model.get_cf() == 1000
     app.view.cl_ent_fs.event_generate("<FocusOut>") # left unchanged: nothing applied, nothing reset
-    assert app.model.get_cf().raw == 1000
+    assert app.model.get_cf() == 1000
 
 def test_the_marker_table_deletes_with_the_delete_key(app):
     psd = ids(app)["PSD"]
@@ -486,7 +487,7 @@ def test_a_tcp_iq_stream_shows_its_sender_and_the_rate_it_arrives_at():
         assert "arriving at 19" in v.cl_lbl_stream.cget("text") or "arriving at 20" in v.cl_lbl_stream.cget("text")
         assert "not the 1.000 MS/s declared" in v.cl_lbl_stream.cget("text")
         v.cl_btn_measured.invoke()
-        assert model.get_fs().raw == pytest.approx(200e3, rel=0.05)
+        assert model.get_fs() == pytest.approx(200e3, rel=0.05)
     finally:
         stop.set()
         ctrl.quit()

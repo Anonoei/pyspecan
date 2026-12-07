@@ -6,15 +6,18 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
+
+from conftest import with_band
 
 sync_api = pytest.importorskip("playwright.sync_api")
 httpx = pytest.importorskip("httpx")
 pytest.importorskip("fastapi")
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = Path(__file__).resolve().parent.parent
 
 def _browser(p):
     for exe in (None, shutil.which("chromium"), shutil.which("chromium-browser"), shutil.which("google-chrome")):
@@ -28,11 +31,11 @@ def _browser(p):
 def page(tmp_path_factory):
     capture = tmp_path_factory.mktemp("data") / "capture.cf32"
     t = np.arange(250_000) / 250_000
-    (np.exp(2j*np.pi*20_000*t) + 0.1*np.random.default_rng(0).standard_normal(t.size)).astype(np.complex64).tofile(capture)
+    with_band(np.exp(2j*np.pi*20_000*t) + 0.1*np.random.default_rng(0).standard_normal(t.size), 250_000, 20_000, 10_000).astype(np.complex64).tofile(capture)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
     proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "250k", "-n", "512"],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # an unread pipe fills and blocks the server
     try:
@@ -114,7 +117,7 @@ def test_add_menu_groups_and_describes_the_plots(page):
     page.locator(".add-menu-item[data-name='Persistence']").hover()
     card = page.inner_text("#add-menu-info")
     assert card.startswith("Persistence") and "Data" in card and "Shows" in card and "Use" in card and "Cost" in card
-    assert "heavy, about 16x a PSD" in card
+    assert "medium, about 6x a PSD" in card
     assert page.get_attribute(".add-menu-item[data-name='PSD']", "title") is None # the card says it, no tooltip over it
     page.keyboard.press("Escape")
     assert not page.locator("#add-menu").is_visible()
@@ -546,7 +549,7 @@ def test_a_restarted_server_is_found_again_without_failed_websockets(page, tmp_p
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
     def serve():
         proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "1M"],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -587,7 +590,7 @@ def test_closing_pages_mid_stream_logs_no_errors(page, tmp_path):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
     proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "1M"],
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:

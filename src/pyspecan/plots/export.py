@@ -45,6 +45,20 @@ def table_csv(frame: Frame) -> str:
         w.writerow(r.cells)
     return out.getvalue()
 
+def limits_csv(log) -> str:
+    """The limit log (`MarkerSet.log`), one row per change of verdict: ISO time, marker, PASS or FAIL, margin in dB,
+    frequency of the worst point in Hz. "" while no limit has been tested"""
+    if not log:
+        return ""
+    from datetime import datetime, timezone
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(["time", "marker", "verdict", "margin_db", "freq_hz"])
+    for t, mid, verdict, margin, f in log:
+        w.writerow([datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds"), mid, verdict,
+                    f"{margin:.3f}", repr(float(f))])
+    return out.getvalue()
+
 def frame_json(frame: Frame) -> str:
     """Everything the frame holds (as the web view receives it): axes, traces, images (base64), markers, readout, table"""
     return json.dumps(frame.to_dict(digits=6), indent=1)

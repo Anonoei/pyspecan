@@ -3,7 +3,7 @@ import numpy as np
 
 from ..base import About, Plot, plot
 from ..frame import BLUE, GREEN, YELLOW, Axis, Frame, Trace
-from ..freq import fmt_hz, freq_text, hz
+from ..parse import fmt_hz, freq_text, hz
 from ..reduce import envelope
 from ..settings import Setting
 

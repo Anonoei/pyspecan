@@ -125,7 +125,7 @@ class SinkLive(Sink):
 
     def set_rx(self, gain):
         try:
-            self.ctrl.model.sink.set_rx(float(gain))
+            self.ctrl.set_gain(gain)
         except Exception as e:
             self.draw_cl()
             return self._failed(e)
@@ -133,7 +133,7 @@ class SinkLive(Sink):
 
     def set_rx_stage(self, name, gain):
         try:
-            self.ctrl.model.sink.set_rx_stage(name, float(gain))
+            self.ctrl.set_gain(gain, name)
         except Exception as e:
             self.draw_cl()
             return self._failed(e)

@@ -165,7 +165,7 @@ function decodeBinary(buf) {
 
 // the parts of the state that never change come once, with the first state of a connection; later ones leave them out,
 // and a plot's settings fields with them (they are its type's, in plot_fields)
-const STATIC_STATE = ["plot_types", "plot_info", "categories", "colormaps", "plot_fields"];
+const STATIC_STATE = ["plot_types", "plot_info", "categories", "colormaps", "plot_fields", "drag_tools"];
 let staticState = {};
 function withStatic(s) {
     if (s.plot_fields) staticState = Object.fromEntries(STATIC_STATE.map((k) => [k, s[k]]));
@@ -388,6 +388,8 @@ async function loadRadios() {
 const MIN_PANE = 140; // [px] a pane is not dragged smaller than this
 let selected = null;  // the plot the inspector shows
 let maxId = null;     // a plot filling its tab (client only)
+const MOBILE = matchMedia("(max-width: 760px)"); // a phone, or a narrow window: one plot at a time, the panels as sheets from the bottom
+let autoMax = false;  // maxId was set by the mobile layout, not by the ⤢ button
 let resizing = false; // a gutter is being dragged: sizes from the server wait
 let addPending = false; // a plot was picked from "+ Add plot": the next new one is selected
 let knownPlots = new Set();
@@ -404,6 +406,7 @@ function syncPlots(s) {
     if (addPending && fresh.length) { addPending = false; selected = fresh[fresh.length - 1]; }
     if (selected && !visibleIds(s).includes(selected)) selected = null;
     if (maxId && !visibleIds(s).includes(maxId)) maxId = null;
+    focusForMobile(s);
     const sig = JSON.stringify([shape(s.tabs[s.active].root), s.active, maxId,
         Object.entries(s.plots).map(([id, p]) => [id, p.name, p.link])]);
     if (sig !== layoutSig) {
@@ -411,8 +414,40 @@ function syncPlots(s) {
         buildPlots(s);
     } else if (!resizing) applySizes(s);
     buildTabs(s);
+    buildPlotBar(s);
     for (const [id, p] of Object.entries(s.plots)) { updatePlotControls(id, p); markersChanged(id, p); }
     buildInspector(s);
+}
+
+// --- a small screen: one plot fills the tab, chips under the tabs switch between them --- //
+function focusForMobile(s) {
+    const ids = visibleIds(s);
+    if (!MOBILE.matches) {
+        if (autoMax) { maxId = null; autoMax = false; }
+        return;
+    }
+    if (!selected && ids.length) selected = ids[0];
+    if (selected && maxId !== selected) { maxId = selected; autoMax = true; }
+}
+
+function focusPlot(id) {
+    selected = id;
+    layoutSig = "";
+    syncPlots(state);
+}
+
+let barSig = null;
+function buildPlotBar(s) {
+    const bar = $("plotbar");
+    const ids = MOBILE.matches ? visibleIds(s) : [];
+    const sig = JSON.stringify([ids.map((id) => [id, s.plots[id].name]), selected]);
+    if (sig === barSig) return;
+    barSig = sig;
+    bar.hidden = ids.length < 2;
+    bar.replaceChildren(...ids.map((id) => el("button", {className: `chip${id === selected ? " active" : ""}`, role: "tab",
+        textContent: s.plots[id].name, title: id, onclick: () => focusPlot(id)})));
+    const on = bar.querySelector(".chip.active");
+    if (on) on.scrollIntoView({inline: "center", block: "nearest"});
 }
 
 function dropRuntime(id) {
@@ -700,9 +735,15 @@ function store(key, value) {
 }
 function setPanel(name, open) {
     const box = $(name === "inspector" ? "inspector" : "controls");
+    if (open && MOBILE.matches) { // one sheet at a time
+        const other = name === "inspector" ? "controls" : "inspector";
+        $(other).classList.add("collapsed");
+        $(`btn-${other}`).setAttribute("aria-expanded", false);
+    }
     box.classList.toggle("collapsed", !open);
-    store(`pyspecan.${name}`, open ? "1" : "0");
+    if (!MOBILE.matches) store(`pyspecan.${name}`, open ? "1" : "0"); // a phone starts with both away, whatever the desktop kept
     $(`btn-${name}`).setAttribute("aria-expanded", open);
+    document.querySelector(".pyspecan").classList.toggle("sheet-open", MOBILE.matches && (panelOpen("controls") || panelOpen("inspector")));
 }
 const panelOpen = (name) => !$(name === "inspector" ? "inspector" : "controls").classList.contains("collapsed");
 
@@ -752,11 +793,11 @@ function buildInspector(s) {
     if (p.marker_kinds) updateMarkers(id, p);
 }
 
-// what dragging on empty space draws, a click draws a point. Existing markers are always draggable
-const TOOLS = ["channel", "acpr", "obw", "point", "off"];
+// what dragging on empty space draws, a click draws a point. Existing markers are always draggable. The list is the
+// server's (state.drag_tools, plots/drag.py)
 function toolMenu(id) {
     const sel = el("select", {id: `tool-${id}`, title: "what dragging over the plot draws (existing markers can always be moved and resized)"},
-        ...TOOLS.map((t) => new Option(t === "off" ? "nothing" : t, t)));
+        ...state.drag_tools.map((t) => new Option(t === "off" ? "nothing" : t, t)));
     sel.value = runtime[id].tool;
     sel.onchange = () => { runtime[id].tool = sel.value; };
     return sel;
@@ -770,7 +811,7 @@ function markerMenu(id, p) {
     return sel;
 }
 
-const ACTION_LABELS = {prev: "▲ prev", next: "▼ next", left: "◀ left", right: "▶ right"}; // a marker's actions, see MarkerKind.ACTIONS
+const ACTION_LABELS = {prev: "▲ prev", next: "▼ next", left: "◀ left", right: "▶ right", "to center": "→ center", "to ref": "→ ref"}; // a marker's actions, see MarkerKind.ACTIONS
 
 // a plot's markers changed: a drag released on it is answered
 function markersChanged(id, p) {
@@ -893,9 +934,14 @@ function updatePlotControls(id, p) {
 function applyFrame(data) {
     applyStatus(data.status);
     for (const [id, frame] of Object.entries(data.plots)) {
-        const rt = runtime[id];
+        // a plot not on the page (the others while one fills a small screen) keeps its latest frame for when it is shown
+        const rt = runtime[id] || (state && state.plots[id] ? (runtime[id] = {id, frame: null, images: {}, tool: "channel"}) : null);
         if (!rt) continue;
         rt.frame = frame;
+        if (!rt.container) { // its box is built when it is shown, from this frame
+            frame.axes.forEach((axis, i) => { if (axis.image) applyImage(rt, i, axis.image); });
+            continue;
+        }
         const pt = $(`ptime-${id}`);
         const name = state && state.plots[id] ? state.plots[id].name : "";
         if (pt) pt.textContent = `${frame.title && frame.title !== name ? frame.title + "  " : ""}${(frame.ptime * 1000).toFixed(1)} ms`;
@@ -1590,6 +1636,8 @@ function bindInputs() {
     $("btn-start").onclick = () => cmd("start");
     $("btn-stop").onclick = () => cmd("stop");
     $("btn-reset").onclick = () => cmd("reset");
+    $("btn-trigger").onclick = () => cmd("trigger");
+    $("btn-report").onclick = () => { window.location = "/api/report"; };
     $("btn-prev").onclick = () => cmd("prev");
     $("btn-next").onclick = () => cmd("next");
     $("btn-add-plot").onclick = (ev) => { ev.stopPropagation(); toggleAddMenu(); };
@@ -1603,7 +1651,7 @@ function bindInputs() {
         if (!$("popup-menu").hidden) closeMenu();
     });
     for (const name of ["controls", "inspector"]) {
-        setPanel(name, store(`pyspecan.${name}`) !== "0");
+        setPanel(name, !MOBILE.matches && store(`pyspecan.${name}`) !== "0");
         $(`btn-${name}`).onclick = () => setPanel(name, !panelOpen(name));
     }
     const layoutFile = $("in-layout");
@@ -1616,6 +1664,22 @@ function bindInputs() {
     const sld = $("sld-samp");
     sld.addEventListener("pointerdown", () => (seeking = true));
     sld.addEventListener("change", () => { seeking = false; set("samp", sld.value); });
+    $("btn-more").onclick = (ev) => {
+        ev.stopPropagation();
+        const press = (id) => () => $(id).click();
+        openMenu($("btn-more"), [[null, [["Reset", press("btn-reset")], ["Report", press("btn-report")], ["Trigger", press("btn-trigger")],
+            ["Save layout", press("btn-layout-save")], ["Load layout", press("btn-layout-load")]]]]);
+    };
+    $("sheet-backdrop").onclick = () => { setPanel("controls", false); setPanel("inspector", false); };
+    const smallScreen = () => { // the layout changes with the window (a phone turned, a window resized)
+        document.querySelector(".pyspecan").classList.toggle("mobile", MOBILE.matches);
+        if (MOBILE.matches) { setPanel("controls", false); setPanel("inspector", false); }
+        else document.querySelector(".pyspecan").classList.remove("sheet-open");
+        barSig = null;
+        if (state) { layoutSig = ""; syncPlots(state); }
+    };
+    MOBILE.addEventListener("change", smallScreen);
+    document.querySelector(".pyspecan").classList.toggle("mobile", MOBILE.matches);
     $("btn-claim").onclick = () => cmd(state.radio.control === "controlling" ? "release" : "claim");
     $("btn-reconnect").onclick = () => cmd("reconnect");
     $("btn-measured").onclick = () => set("fs", "measured");

@@ -27,6 +27,9 @@ stacked beside it:
   and export. Its ⋯ menu has the same actions, moves it to another tab or removes it. Both side panels fold away
   ("☰" and "Inspector" in the web view, "Source" and "Inspector" in tkGUI) to give the plots the room.
 - Web: ⤢ in a plot's header fills the tab with it until you click it again.
+- Phone (a screen under 760 px wide): one plot fills the screen, the chips under the tabs switch between the tab's plots,
+  "Source" and "Inspector" open as sheets (tap outside to close), and ⋮ holds Reset, Report, Trigger and the layout files.
+  Plots not shown keep their last frame.
 - Console: `layout` prints the tabs and the shown one's tree, `tab <n>` shows a tab, `tab new|rename|del`, and
   `move <id> left|right|above|below <target>`, `move <id> end`, `move <id> tab <n>`.
 
@@ -60,6 +63,31 @@ index of the tab shown first. Settings left out keep their defaults. Linked plot
 processing) values, also across tabs, and `globals` (calibration, the DSP analysis settings) apply to every plot; a
 global flag given on the command line (`--cal_db`) wins over the layout's. Files saved by pyspecan 0.7 (`"rows"` of
 plots) still load, as one tab.
+
+## Saving the whole instrument
+
+A layout is what to draw. A **state** is an analyzer's save / recall: the layout, the tuning (`fs`, `cf`), FFT size,
+overlap and sweep time, and what every plot's traces and stored reference hold, so a max hold or a frozen trace comes
+back as it was. In the console, `savestate <file>` and `recall <file>`; on the web, `GET /api/instrument` downloads it and
+the `state_load` plot operation recalls it; from Python, `Controller.save_state()` and `load_state(text)`. A state
+that is not valid changes nothing. A setting the source will not take (a radio controlled elsewhere) is reported after the
+rest is in. Traces are kept for the FFT size they were measured with: a plot that comes back with another size drops
+them on its first block.
+
+## Scripts
+
+The console's `run <file>` runs the commands in a file, one a line (`#` comments, blank lines skipped), and stops at the
+first that fails, saying which line. With `wait <seconds>`, `start <ticks>`, `savestate`, `calibrate`, `report` and `export`
+that is a measurement sequence: load a state, play a number of blocks, write a report. From another program, SCPI
+(`--scpi`) does the same.
+
+```
+recall emc-setup.json
+start 40
+calibrate p1 -30
+start 40
+report run1.html "Run 1"
+```
 
 ## From Python
 

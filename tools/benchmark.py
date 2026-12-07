@@ -41,8 +41,7 @@ PLOT_DEFAULTS = {"Decode": {"profile": "ax25/afsk1200"}}
 class Model:
     """The parts of a model plots read, fed one block at a time"""
     def __init__(self, fs: float, nfft: int, overlap: float):
-        from pyspecan.obj import Frequency
-        self._fs, self._cf = Frequency.get(fs), Frequency.get(0)
+        self._fs, self._cf = float(fs), 0.0
         self.nfft, self.overlap = nfft, overlap
         self.samples = np.zeros(0, dtype=np.complex64)
     def get_fs(self): return self._fs

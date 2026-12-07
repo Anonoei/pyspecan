@@ -54,7 +54,7 @@ print(frames["p1"].table.rows[0].cells)         # ['M1', 'peak', '125 kHz', '-32
 ## Learn more
 | | |
 |---|---|
-| [Guides](https://anonoei.github.io/pyspecan/guide/sources/) | sources (files, radios, TCP IQ), layouts, plots and measurements, DSP plots, Python use, extending, performance |
+| [Guides](https://anonoei.github.io/pyspecan/guide/sources/) | sources (files, radios, TCP IQ), running as a server (systemd), layouts, plots and measurements, DSP plots, Python use, extending, performance |
 | [Examples](https://anonoei.github.io/pyspecan/examples/) | runnable, self-checking scripts ([examples/](https://github.com/Anonoei/pyspecan/tree/main/examples)) |
 | [API](https://anonoei.github.io/pyspecan/api/) | every package; the data path is `pyspecan`, how plots work `pyspecan.plots` |
 | [Contributing](https://anonoei.github.io/pyspecan/contributing/) | setup, tests, CI, conventions, releases |

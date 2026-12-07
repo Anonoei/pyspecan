@@ -14,7 +14,7 @@ import numpy as np
 from ..measure import trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
-from .freq import fmt_hz, freq_text, hz
+from .parse import fmt_hz, freq_text, hz
 from .reduce import COLS, envelope
 from .settings import Setting, parse_time, time_text
 
@@ -136,7 +136,7 @@ class Scope(Plot):
     def _triggered(self, new):
         fs, n, pre, hold = self.geometry()
         if self.frozen and self.last is not None:
-            return self.last
+            return replace(self.last) # a copy: the controller stamps what it is handed
         if new is not None:
             keep = n + hold # what a trigger not complete yet may still need
             self.buf = np.concatenate((self.buf[-keep:], new)) if len(self.buf) else new
@@ -183,7 +183,7 @@ class Scope(Plot):
             xmin=-pre/fs, xmax=post/fs, ymin=ymin, ymax=ymax, xfmt="time", xlabel="Time",
             traces=traces, markers=markers,
         ), [("Trig", state), *span, ("Sweeps", str(len(trigs)))])
-        return self.last
+        return replace(self.last) # a copy, as above
 
     def _roll(self, new):
         fs, n, _, _ = self.geometry()

@@ -141,16 +141,17 @@ def test_lean_only_to_clients_that_got_the_previous_frame_and_none_to_hidden_one
         assert ws.watching()
         async def frame(n, lean=None, busy=()):
             for i in busy:
-                ws.in_flight[i] = 2 # still drawing: skips this one
+                ws.clients[i].in_flight = 2 # still drawing: skips this one
             await ws.broadcast(f"F{n}".encode(), frame=True, seq=n, lean=lean)
             for i in (ia, ib, ic):
-                ws.in_flight[i] = 0 # drawn
+                ws.clients[i].in_flight = 0 # drawn
         await frame(1)
         await frame(2, b"L2", busy=[ib])
         await frame(3, b"L3")
         ws.set_visible(ic, True)
         await frame(4, b"L4")
         await ws.broadcast('{"type":"state"}')
+        await ws.drain()
         ws.set_visible(ia, False); ws.set_visible(ib, False); ws.set_visible(ic, False)
         assert not ws.watching() # playback pauses
     asyncio.run(run())
@@ -163,7 +164,7 @@ def test_state_leaves_out_what_never_changes_after_the_first():
     class Fake:
         STATIC_STATE = Controller.STATIC_STATE
         state_message = Controller.state_message
-        def get_state(self):
+        def get_state(self, radio=True):
             return {"playing": True, "plot_types": ["PSD"], "plot_info": {"PSD": {}}, "categories": ["Spectrum"],
                     "colormaps": {"magma": []}, "plot_fields": {"PSD": [{"key": "vbw"}]},
                     "plots": {"p1": {"name": "PSD", "fields": [{"key": "vbw"}], "settings": {"vbw": 3}}}}
@@ -188,3 +189,61 @@ def test_a_client_is_logged_with_its_address(caplog):
     asyncio.run(run())
     assert "client 0 connected from 10.1.2.3:5555 (1 connected)" in caplog.text
     assert "client 0 (10.1.2.3:5555) disconnected after 0 s (0 connected)" in caplog.text
+
+def test_no_lean_variant_when_nobody_can_use_it():
+    enc, dec = Encoder(), Decoder()
+    y = np.linspace(-90, -40, 1001)
+    dec.decode(enc.encode(frames(y), {})[0])
+    y2 = y.copy()
+    y2[500] += 3
+    full, lean = enc.encode(frames(y2), {}, lean=False) # one deflate, not two
+    assert lean is None
+    y3 = y2.copy()
+    y3[10] -= 3
+    full3, lean3 = enc.encode(frames(y3), {}) # the next is still the difference to the one before
+    assert lean3 is not None and len(lean3) < len(full3)
+
+def test_a_manager_takes_frames_only_while_some_client_can_draw_them():
+    class Parent:
+        log = logging.getLogger("test")
+    ws = WebSocketManager(Parent())
+    a, b = Client(), Client()
+    async def run():
+        assert not ws.ready()
+        ia, ib = await ws.connect(a), await ws.connect(b)
+        assert ws.ready() and not ws.lean_useful() # nobody got a frame yet
+        ws.published = 4
+        ws.clients[ia].last_seq = 4
+        assert ws.lean_useful()
+        ws.clients[ia].in_flight = 2
+        ws.set_visible(ib, False)
+        ws.clients[ia].in_flight = 2
+        assert not ws.ready() and not ws.lean_useful() # a busy one and a hidden one: nothing to encode for
+        ws.clients[ia].last_ack -= 10 # and one that stopped acknowledging is sent to again
+        assert ws.ready()
+    asyncio.run(run())
+
+
+def test_a_slow_client_does_not_hold_up_the_others():
+    import logging
+    class Slow(Client):
+        def __init__(self):
+            super().__init__()
+            self.gate = asyncio.Event()
+        async def send_text(self, t):
+            await self.gate.wait()
+            self.got.append(t)
+    class Parent:
+        log = logging.getLogger("test")
+    ws = WebSocketManager(Parent())
+    slow, fast = Slow(), Client()
+    async def run():
+        await ws.connect(slow)
+        await ws.connect(fast)
+        await asyncio.wait_for(ws.broadcast("one"), 1) # returns at once: it only queues
+        await asyncio.sleep(0.05)
+        assert fast.got == ["one"] and slow.got == []
+        slow.gate.set()
+        await ws.drain()
+        assert slow.got == ["one"]
+    asyncio.run(run())

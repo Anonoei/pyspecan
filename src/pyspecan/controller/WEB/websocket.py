@@ -3,11 +3,26 @@ import asyncio
 import itertools
 import json
 import time
+from dataclasses import dataclass, field
 
 from fastapi import WebSocket
 
 MAX_IN_FLIGHT = 2 # frames sent to a client that it has not acknowledged yet
 STALL = 2.0        # [s] without an ack and the client is treated as not acknowledging at all
+
+@dataclass
+class Client:
+    """One connected page: its socket, what it has in flight, and the messages waiting to be written to it"""
+    id: int
+    socket: WebSocket
+    peer: str                     # its address
+    since: float = field(default_factory=time.monotonic) # when it connected
+    in_flight: int = 0            # frames sent that it has not acknowledged
+    last_ack: float = field(default_factory=time.monotonic)
+    last_seq: int = -1            # the last frame sent to it
+    visible: bool = True
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue) # (message, future of the write or None)
+    task: asyncio.Task | None = None
 
 class WebSocketManager:
     """Connected clients. Frames are flow controlled: the browser acknowledges every frame it has
@@ -22,115 +37,134 @@ class WebSocketManager:
     def __init__(self, parent):
         self.parent = parent
         self.log = parent.log
-        self.connections: dict[int, WebSocket] = {}
-        self.in_flight: dict[int, int] = {}
-        self.last_ack: dict[int, float] = {}
-        self.last_seq: dict[int, int] = {}   # the last frame sent to the client
-        self.visible: dict[int, bool] = {}
-        self.peers: dict[int, tuple[str, float]] = {} # the client's address, when it connected (monotonic)
+        self.clients: dict[int, Client] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
         self._ids = itertools.count()
-        self._seq = itertools.count(1)
-        self._order: asyncio.Lock | None = None # one broadcast at a time: frames reach each client in order
+        self.published = 0                   # frames published so far, also ones nobody got
 
     async def connect(self, websocket: WebSocket) -> int:
         await websocket.accept()
         self.loop = asyncio.get_running_loop()
-        client_id = next(self._ids)
-        self.connections[client_id] = websocket
-        self.in_flight[client_id] = 0
-        self.last_ack[client_id] = time.monotonic()
-        self.last_seq[client_id] = -1
-        self.visible[client_id] = True
         c = getattr(websocket, "client", None)
         peer = f"{c.host}:{c.port}" if c is not None else "?"
-        self.peers[client_id] = (peer, time.monotonic())
+        client = Client(next(self._ids), websocket, peer)
+        client.task = asyncio.create_task(self._sender(client))
+        self.clients[client.id] = client
         headers = getattr(websocket, "headers", None)
         agent = headers.get("user-agent", "") if headers is not None else ""
-        self.log.info("client %s connected from %s (%d connected)", client_id, peer, len(self.connections))
-        self.log.debug("client %s: %s", client_id, agent or "no user agent")
-        return client_id
+        self.log.info("client %s connected from %s (%d connected)", client.id, peer, len(self.clients))
+        self.log.debug("client %s: %s", client.id, agent or "no user agent")
+        return client.id
 
     def disconnect(self, client_id: int):
-        for d in (self.in_flight, self.last_ack, self.last_seq, self.visible):
-            d.pop(client_id, None)
-        peer, since = self.peers.pop(client_id, ("?", time.monotonic()))
-        if self.connections.pop(client_id, None) is not None:
-            self.log.info("client %s (%s) disconnected after %.0f s (%d connected)", client_id, peer,
-                          time.monotonic() - since, len(self.connections))
+        client = self.clients.pop(client_id, None)
+        if client is None:
+            return
+        if client.task is not None and client.task is not asyncio.current_task():
+            client.task.cancel()
+        while not client.queue.empty(): # whoever waits for a send is told it did not happen
+            _, done = client.queue.get_nowait()
+            if done is not None and not done.done():
+                done.set_result(False)
+            client.queue.task_done()
+        self.log.info("client %s (%s) disconnected after %.0f s (%d connected)", client_id, client.peer,
+                      time.monotonic() - client.since, len(self.clients))
 
     def ack(self, client_id: int):
         """The client drew a frame"""
-        if client_id in self.in_flight:
-            self.in_flight[client_id] = max(0, self.in_flight[client_id] - 1)
-            self.last_ack[client_id] = time.monotonic()
+        client = self.clients.get(client_id)
+        if client is not None:
+            client.in_flight = max(0, client.in_flight - 1)
+            client.last_ack = time.monotonic()
 
     def set_visible(self, client_id: int, visible: bool):
-        if client_id in self.visible:
-            if self.visible[client_id] != bool(visible):
+        client = self.clients.get(client_id)
+        if client is not None:
+            if client.visible != bool(visible):
                 self.log.debug("client %s %s", client_id, "is shown" if visible else "is hidden (gets no frames)")
-            self.visible[client_id] = bool(visible)
+            client.visible = bool(visible)
             if visible: # back from the background: whatever it had in flight was never drawn
-                self.in_flight[client_id] = 0
-                self.last_ack[client_id] = time.monotonic()
+                client.in_flight = 0
+                client.last_ack = time.monotonic()
 
     def watching(self) -> bool:
         """Some client shows frames"""
-        return any(self.visible.values())
+        return any(c.visible for c in self.clients.values())
+
+    @staticmethod
+    def _takes_frames(client: "Client") -> bool:
+        """The client shows frames and has not too many in flight (or stopped acknowledging: it is sent to again)"""
+        return client.visible and (client.in_flight < MAX_IN_FLIGHT or time.monotonic() - client.last_ack >= STALL)
+
+    def ready(self) -> bool:
+        """Some client would take a frame now: when none does, nothing is worth encoding"""
+        return any(self._takes_frames(c) for c in self.clients.values())
+
+    def lean_useful(self) -> bool:
+        """Some client that would take a frame got the one before it: only that one can use the lean variant"""
+        return any(self._takes_frames(c) and c.last_seq == self.published for c in self.clients.values())
+
+    async def _sender(self, client: "Client"):
+        """Writes a client's messages in order: a client slow to take them delays only itself"""
+        while True:
+            message, done = await client.queue.get()
+            ok = False
+            try:
+                if isinstance(message, bytes):
+                    await client.socket.send_bytes(message)
+                elif isinstance(message, str):
+                    await client.socket.send_text(message)
+                else:
+                    await client.socket.send_json(message)
+                ok = True
+            except Exception as e: # client went away mid-send
+                self.log.debug("client %s: send failed: %s", client.id, e)
+            finally:
+                client.queue.task_done()
+                if done is not None and not done.done():
+                    done.set_result(ok)
+            if not ok:
+                self.disconnect(client.id)
+                return
 
     async def send(self, client_id: int, message: dict | bytes) -> bool:
         """Send to one client, False when it is gone (closed mid-send, or dropped by a broadcast already)"""
-        websocket = self.connections.get(client_id)
-        if websocket is None:
+        client = self.clients.get(client_id)
+        if client is None:
             return False
-        try:
-            if isinstance(message, bytes):
-                await websocket.send_bytes(message)
-            else:
-                await websocket.send_json(message)
-        except Exception as e: # client went away mid-send, like in broadcast
-            self.log.debug("client %s: send failed: %s", client_id, e)
-            self.disconnect(client_id)
-            return False
-        return True
+        done = asyncio.get_running_loop().create_future()
+        client.queue.put_nowait((message, done))
+        return await done
 
-    async def _send_raw(self, client_id: int, websocket: WebSocket, data: str | bytes) -> bool:
-        try:
-            if isinstance(data, bytes):
-                await websocket.send_bytes(data)
-            else:
-                await websocket.send_text(data)
-        except Exception as e: # client went away mid-send
-            self.log.debug("client %s: send failed: %s", client_id, e)
-            self.disconnect(client_id)
-            return False
-        return True
+    async def drain(self):
+        """Wait until every client has been written everything queued for it"""
+        for client in list(self.clients.values()):
+            await client.queue.join()
 
     async def broadcast(self, data: str | bytes, frame=False, seq=0, lean: bytes | None = None):
-        if self._order is None:
-            self._order = asyncio.Lock()
-        async with self._order:
-            for client_id, websocket in list(self.connections.items()):
-                if frame:
-                    if not self.visible.get(client_id, True):
-                        continue
-                    if self.in_flight.get(client_id, 0) >= MAX_IN_FLIGHT:
-                        if time.monotonic() - self.last_ack.get(client_id, 0) < STALL:
-                            continue # still busy, this frame is skipped
-                        self.log.debug("client %s stopped acknowledging frames, sending again", client_id)
-                        self.in_flight[client_id] = 0 # it stopped acknowledging, don't starve it
-                    self.in_flight[client_id] = self.in_flight.get(client_id, 0) + 1
-                    out = lean if lean is not None and self.last_seq.get(client_id) == seq - 1 else data
-                    self.last_seq[client_id] = seq
-                else:
-                    out = data
-                await self._send_raw(client_id, websocket, out)
+        """Queue `data` for the clients; a frame only for those that show frames and are not behind"""
+        for client in list(self.clients.values()):
+            out = data
+            if frame:
+                if not client.visible:
+                    continue
+                if client.in_flight >= MAX_IN_FLIGHT:
+                    if time.monotonic() - client.last_ack < STALL:
+                        continue # still busy, this frame is skipped
+                    self.log.debug("client %s stopped acknowledging frames, sending again", client.id)
+                    client.in_flight = 0 # it stopped acknowledging, don't starve it
+                client.in_flight += 1
+                out = lean if lean is not None and client.last_seq == seq - 1 else data
+                client.last_seq = seq
+            client.queue.put_nowait((out, None))
 
     def publish(self, message: dict | str | bytes, frame=False, lean: bytes | None = None):
         """Thread-safe broadcast, for use outside the event loop. The message is encoded here, once.
         `frame` messages are flow controlled, `lean` is the variant for clients that got the previous frame"""
-        seq = next(self._seq) if frame else 0 # counts every published frame, also ones nobody gets
-        if self.loop is None or not self.connections:
+        if frame:
+            self.published += 1 # counts every published frame, also ones nobody gets
+        seq = self.published if frame else 0
+        if self.loop is None or not self.clients:
             return
         data = json.dumps(message, separators=(",", ":")) if isinstance(message, dict) else message
         asyncio.run_coroutine_threadsafe(self.broadcast(data, frame, seq, lean), self.loop)

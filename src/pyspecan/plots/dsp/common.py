@@ -11,17 +11,18 @@ from ..frame import (
     Axis,
     Frame,
 )
-from ..freq import fmt_hz
+from ..parse import fmt_hz
 from ..settings import Setting
-from .analyzer import SPAN, Lock, NoLock, Selection, analyzer
+from .analyzer import SPAN, Lock, NoLock, Selection, analyzer, fmt_baud
 
 SETTING_DECAY = Setting("decay", "Decay", "number", default=0.6, min=0.0, max=1.0, step=0.05, group="Display",
                         help="how much of the earlier blocks stays each refresh, 0 shows only the latest")
 
 
 class DSPPlot(Plot):
-    """A plot of the selected signal's symbols: finds the selection and its lock, says why when there is none"""
-    SETTINGS: tuple = ()
+    """A plot of the selected signal's symbols: finds the selection and its lock, says why when there is none.
+
+    A subclass gives `empty_axes()` (the axes shown without a lock) and `compute(sel, lk)` (the frame of a lock)"""
 
     def reset(self):
         self.sel_key = None # the selection / lock the accumulated state belongs to
@@ -46,6 +47,20 @@ class DSPPlot(Plot):
             self.changed_lock()
         return sel, lk, ""
 
+    def empty_axes(self) -> list[Axis]:
+        """The axes drawn while there is no lock"""
+        return [Axis()]
+
+    def compute(self, sel: Selection, lk: Lock) -> Frame:
+        """The frame of the selection's lock"""
+        raise NotImplementedError
+
+    def render(self):
+        sel, lk, why = self.analyse()
+        if lk is None:
+            return self.empty(self.empty_axes(), sel, why)
+        return self.compute(sel, lk) # type: ignore
+
     def changed_lock(self):
         """The selection or what was locked changed: drop accumulated state"""
 
@@ -57,7 +72,7 @@ class DSPPlot(Plot):
 
     @staticmethod
     def lock_readout(lk: Lock) -> list[tuple[str, str]]:
-        return [("Mod", lk.mod), ("Baud", fmt_hz(lk.baud).replace("Hz", "Bd")), ("Roll-off", f"{lk.beta:g}"),
+        return [("Mod", lk.mod), ("Baud", fmt_baud(lk.baud)), ("Roll-off", f"{lk.beta:g}"),
                 ("Es/N0", f"{lk.esn0:.1f} dB"), ("EVM", f"{lk.evm:.1f}%"), ("CFO", fmt_hz(lk.cfo))]
 
     def empty(self, axes: list[Axis], sel, why: str) -> Frame:
@@ -145,21 +160,52 @@ class Job:
     the samples), never the source or the analyzer. A failure is kept as `error` (shown in the plot's readout)"""
     def __init__(self, name: str):
         self.name = name
-        self.result = None
-        self.error = ""
-        self.took: float | None = None  # seconds the last run took
-        self.runs = 0
-        self._gen = 0                   # bumped by clear(): a run started before it is dropped
+        self._out: tuple = (None, "", None, 0) # (result, error, seconds the last run took, runs): swapped whole, so a
+        self._gen = 0                          # reader never sees half of one run; bumped by clear(): older runs drop
+        self._lock = threading.Lock()          # makes "still the current generation" and the swap one step
         self._thread: threading.Thread | None = None
+
+    @classmethod
+    def renew(cls, old: "Job | None", name: str) -> "Job":
+        """The job for a plot that is starting over: a new one the first time, after that the same one, cleared. A new
+        Job beside a run still under way would start a second analysis on top of it"""
+        if old is None:
+            return cls(name)
+        old.clear()
+        return old
+
+    @property
+    def result(self):
+        return self._out[0]
+
+    @property
+    def error(self) -> str:
+        return self._out[1]
+
+    @property
+    def took(self) -> float | None:
+        return self._out[2]
+
+    @property
+    def runs(self) -> int:
+        """Finished runs whose result was kept, counting up"""
+        return self._out[3]
+
+    def snapshot(self) -> tuple:
+        """(result, error, took, runs) of one moment: read these together when they must agree"""
+        return self._out
 
     @property
     def busy(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, fn, *args) -> bool:
-        """Run fn(*args) on a new thread unless one is running, True when it started"""
+    def submit(self, fn, *args, copy: bool = False) -> bool:
+        """Run fn(*args) on a new thread unless one is running, True when it started. `copy`: the arrays among the
+        args are copied for the run, only when it starts (a busy job does not make a copy of a block it will not take)"""
         if self.busy:
             return False
+        if copy:
+            args = tuple(np.array(a) if isinstance(a, np.ndarray) else a for a in args)
         gen = self._gen
         def run():
             t0 = time.monotonic()
@@ -169,17 +215,18 @@ class Job:
                 out, err = None, str(e)
             except Exception as e: # pylint: disable=broad-exception-caught
                 out, err = None, f"{type(e).__name__}: {e}"
-            if gen == self._gen:
-                self.result, self.error, self.took = out, err, time.monotonic() - t0
-                self.runs += 1
+            with self._lock:
+                if gen == self._gen:
+                    self._out = (out, err, time.monotonic() - t0, self._out[3] + 1)
         self._thread = threading.Thread(target=run, name=f"pyspecan {self.name}", daemon=True)
         self._thread.start()
         return True
 
     def clear(self):
         """Forget the result; a run under way finishes unseen"""
-        self._gen += 1
-        self.result, self.error, self.took = None, "", None
+        with self._lock:
+            self._gen += 1
+            self._out = (None, "", None, self._out[3])
 
     def wait(self, timeout: float | None = None):
         """Until the run under way (if any) is done"""

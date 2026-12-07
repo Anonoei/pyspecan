@@ -14,7 +14,10 @@ python3 -m pyspecan -v web -f <file> -F cf32 -fs 250k          # web, file, then
 python3 -m pyspecan -v cui -f <file> -F cf32 -fs 250k          # console, file: type `help`
 ```
 
-How many samples a tick reads is set by `-st` / `--sweep_time` (ms of samples), within `--min_fft` / `--max_fft`
+To leave the web view running on a machine nobody sits at (a systemd service, who may connect, other uses), see
+[Running as a server](server.md).
+
+How many samples a tick reads is set by `-st` / `--sweep_time` (a time: milliseconds, or with a unit, `50`, `0.1s`), within `--min_fft` / `--max_fft`
 realtime frames and `--block_max` samples; `-n` is the FFT size and `--show` the ms between frames. See
 [`pyspecan.model`](../api/model.md).
 
@@ -41,9 +44,11 @@ Files are seekable: the views step back and forward, jump, and play from any poi
 Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstractions.
 
 - `-d` picks the radio by pysdrlib's target: a driver (`uhd`, `hackrf@<serial>`), or on a pysdrlib server
-  `radiohost` (it picks), `radiohost/hackrf-0` (one it hosts), `radiohost/hackrf` (open a new one) or
+  `radiohost/` (it picks), `radiohost/hackrf-0` (one it hosts), `radiohost/hackrf` (open a new one) or
   `radiohost:5556/hackrf@<serial>` (one attached to it); `tcp://host:port/...` works too. With no `-d` it uses the
   first radio attached to this machine.
+- `--remote radiohost -d hackrf` is `-d radiohost/hackrf`; `--label` chooses a radio by part of its label, and `--init KEY=VALUE` / `--arg KEY=VALUE`
+  give a radio here constructor and `open()` arguments (pysdrlib's own option names, see `pysdrlib.options`).
 - `--servers radiohost,other:5556` (or the `PYSPECAN_SERVERS` / pysdrlib's `PYSDRLIB_SERVERS` environment variable)
   names known servers. With no `-d` and no radio attached here, it uses the first server that has one. `--list` and
   the radio picker show their radios too.
@@ -66,3 +71,7 @@ The views show where the stream comes from (the address listened on, or the serv
 arrive at, flagged when it is more than 10% off `-fs`; the log says when a sender connects, drops or takes over. The stream says
 nothing about its rate, so `-fs` stays what it is: "Use measured rate" (console: `fs measured`) takes the measured
 one, right only for a sender paced in real time (one replaying a file arrives at network speed).
+
+While the web or tk view plays, a line on the terminal (pysdrlib's `Status`, redrawn in place, only when stderr is a terminal) says
+what it is doing: `playing  1 MHz @ 100 MHz  18 fps  lag 0.02 s  2 clients`. `--no-status` turns it off; the console view does
+not have it, it draws the terminal itself.

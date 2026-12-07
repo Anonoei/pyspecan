@@ -3,25 +3,14 @@ import tkinter as tk
 import tkinter.ttk as ttk
 
 from ...backend.mpl import theme as theme_mpl
-from ...backend.tk import widgets
 from ..base import View as _View
 from .panels import InspectorView, PanelView, popup_below
 from .sink import Sink
 
 ADD_LABEL = "+ Add plot ▾"
 
-LUT = {
-    "fr": ttk.Frame,
-    "ent": ttk.Entry,
-    "btn": ttk.Button,
-    "lbl": ttk.Label,
-    "cb": ttk.Combobox,
-    "sld": widgets.Scale,
-
-    "var": tk.Variable,
-    "vs": tk.StringVar,
-    "vi": tk.IntVar,
-}
+class ViewConfig:
+    theme = "Dark"
 
 class View(_View):
     """Parent tkGUI view class"""
@@ -30,7 +19,7 @@ class View(_View):
         self.root = root or tk.Tk()
         self.root.title("pyspecan")
 
-        theme_mpl.get(kwargs.get("theme", "Dark"))() # Set matplotlib theme
+        theme_mpl.get(kwargs.get("theme", ViewConfig.theme))() # Set matplotlib theme
 
         self._main = ttk.Frame(self.root)
         self._main.pack(expand=True, fill=tk.BOTH)
@@ -100,7 +89,6 @@ class View(_View):
         self.main.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         self.draw_cl()
-        self.sink.finish_cl()
         self.sink.finish_cl()
         self.main.add(self.fr_cl)
 

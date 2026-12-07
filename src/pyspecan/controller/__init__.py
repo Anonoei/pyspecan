@@ -13,6 +13,13 @@ it can draw (`FEATURES`, plots needing others are not offered) and what to do wi
 (`start_stream`, for event driven views: web, tk) or driven by the view calling `tick()` (console), paced to `--show`
 ms per frame. Everything touching the model or plots holds `lock`.
 
+The controller is the only way to change anything: a view calls its methods and reads `get_state()` / `get_status()`,
+and sees `model`, `source` and `plots` read only. Commands and settings are tables (`controller.commands.COMMANDS`,
+`SETTINGS`); the web view's plot operations are `plot_ops()`.
+
+While the web or tk view plays, `controller.console.ConsoleLine` keeps one status line on the terminal (pysdrlib's
+`Status`; `--no-status` turns it off).
+
 | Package | View |
 |---|---|
 | `controller.WEB` | FastAPI routes and a websocket; frames go to the browser as binary messages (`controller.WEB.wire`) |

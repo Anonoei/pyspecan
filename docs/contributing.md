@@ -54,8 +54,13 @@ Branch from `dev`, merge back into it; `main` is released.
 
 - **A plot**: a `Plot` subclass with `@plot("Name")` in `src/pyspecan/plots/`, imported in `plots/__init__.py`;
   `ABOUT` with its cost from `python tools/benchmark.py --plots <name>`. See [Extending](guide/extending.md).
-- **A marker kind**: a `MarkerKind` subclass with `@marker_kind("name")` in `plots/markers.py`.
-- **A DSP plot**: in `plots/dsp/`, on `common.DSPPlot` and the shared `Analyzer`; rpps imported inside the call.
+- **A marker kind**: a `MarkerKind` subclass with `@marker_kind("name")` in a module of `plots/markers/` (core: the registry and `Context`, a plain
+  record of what a kind may read; the order the modules are imported is the picker's order).
+- **A DSP plot**: in `plots/dsp/`, on `common.DSPPlot` and the shared `Analyzer`; rpps imported inside the call. Give
+  `empty_axes()` (drawn with no lock, the "why" readout is added) and `compute(sel, lk)`; `DSPPlot.render` does the rest.
+- **A setting**: a `Setting` in the plot's `SETTINGS`; its key must not be a name the class uses (`@plot` refuses it).
+- **A web or console command**: one handler and one row in `COMMANDS` / `SETTINGS` (`controller/commands.py`) or
+  `plot_ops()` (`controller/WEB/base.py`); a view that mutates state calls the controller, never the sink or plots.
 - **Measurement math**: `pyspecan.measure`, numpy only, tested in `tests/test_measure.py`.
 - **A command line option**: in the layer it belongs to (`pyspecan.arguments`: model, ui or plots), which is the only
   one that receives it.
@@ -83,7 +88,8 @@ ran.
 | `python-publish.yml` | a GitHub release | builds, checks the tag against the version, publishes to PyPI |
 | `deploy-executable.yml` | a GitHub release | the pyinstaller executable for Linux and Windows, attached to the release |
 
-To release: `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
+To release: move CHANGELOG.md's "Unreleased" under the new version (every rename or removal under **Breaking**, with
+what replaces it); `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
 `src/pyspecan/__init__.py`, commits, does not tag); merge to `main`; publish a GitHub release tagged exactly `v<version>`.
 
 pysdrlib and rpps release first: CI and `pip install pyspecan[dsp]` take them from PyPI, so the lower bounds in
@@ -98,6 +104,8 @@ The standalone executable builds locally with `pip install ".[tk]" pyinstaller`,
   adds it to `pyspecan.plots.frame` and to every view.
 - **Each layer gets only its own options** (`pyspecan.arguments`).
 - **rpps is optional:** imported only inside `plots/dsp/` calls; everything else works with `PYSPECAN_NO_RPPS=1`.
+- **Units through pysdrlib:** frequencies, rates and symbol rates are floats (Hz) read with `pysdrlib.units.parse_hz` (or a
+  `units.Quantity`, `plots.parse.parse_baud`) and shown with `units.format`; there is no value class of our own.
 - **I/O through pysdrlib:** file formats, radios, servers and TCP IQ are pysdrlib's; fix them there, not here.
 - **No aliases:** a rename or move drops the old name and fixes the callers.
 - **Failures are never silent:** a view shows an error in its status line, and it is printed (the logger is off by

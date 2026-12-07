@@ -27,18 +27,6 @@ import tkinter as tk
 from tkinter import ttk
 
 
-def _print(style=None):
-    if style is None:
-        style = ttk.Style()
-    print(style.theme_use(None))
-    for element in ("TCheckbutton",):
-        print(f"{element}:", end="")
-        print(f" CONFIG {style.configure(element)} |", end="")
-        print(f" MAP {style.map(element)} |", end="")
-        print(f" LAYOUT {style.layout(element)} |", end="")
-        print()
-    exit()
-
 class _Theme:
     """pyspecan theme"""
     _style: ttk.Style = None # type: ignore
@@ -68,7 +56,6 @@ class _Theme:
     def __new__(cls, parent):
         if cls._style is None:
             cls._style = ttk.Style(parent)
-        # _print(cls._style)
 
         name = f"pyspecan.{cls.__name__}"
 
@@ -80,7 +67,6 @@ class _Theme:
             cls._config()
         except tk.TclError: # The theme already exists
             cls._style.theme_use(name)
-        # _print(cls._style)
 
 
     @classmethod
@@ -190,18 +176,14 @@ class _Theme:
         cls.map(maps)
 
     @classmethod
-    def configure(cls, obj, show=False):
+    def configure(cls, obj):
         for k, v in obj.items():
             if not v:
                 continue
-            # if show:
-            #     print(f"Configuring {k}, {v}")
             cls._style.configure(k, **v)
     @classmethod
-    def map(cls, obj, show=False):
+    def map(cls, obj):
         for k, v in obj.items():
             if not v:
                 continue
-            # if show:
-            #     print(f"Mapping {k}, {v}")
             cls._style.map(k, **v)

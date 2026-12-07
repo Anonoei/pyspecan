@@ -3,7 +3,7 @@ baseband, and its symbols
 
 Every plot of a source asks the same `Analyzer` (`analyzer(source)`), which works each thing out once per block:
 
-- `survey()`: rpps' signal search over the block (`rpps.analysis.find_signals`), each signal keeping its id from block
+- `survey()`: rpps' signal search over the block (`rpps.analysis.survey`), each signal keeping its id from block
   to block (`Survey.match`: a signal missed for a few blocks gets its id back, a new one an id never used)
 - `signals()`: the survey's signals to show (`Shown`), with those it missed in the last HOLD blocks
 - `selection(freq, bw)`: the signal the "Analysis" globals name (`rpps.analysis.measure_band`), or the strongest one
@@ -20,8 +20,9 @@ import time
 from dataclasses import dataclass, field
 
 import numpy as np
+from pysdrlib import units
 
-from ..freq import hz
+from ..parse import hz, parse_baud
 from ..settings import ANALYSIS_SETTINGS, by_key
 
 MODULATIONS = by_key(ANALYSIS_SETTINGS, "dsp_mod").options
@@ -31,7 +32,16 @@ HISTORY = 8192          # baseband samples kept for the plots
 SPAN = 8                # matched filter half length, symbols
 MIN_SAMPLES = 512       # baseband samples needed to look for symbols
 HOLD = 2                # blocks a signal the search missed is still shown
+KEEP_LOCKS = 32         # locks followed at once: the least recently used is let go
 RECHECK_S = 1.0         # seconds between checks that the modulation is still the one found (about half a follow's cost)
+
+def baud_of(text) -> float | None:
+    """A symbol rate setting ("50k", blank: not given) as Bd, None when it is not given"""
+    return parse_baud(text) if str(text).strip() else None
+
+def fmt_baud(baud: float) -> str:
+    """50000 -> '50 kBd'"""
+    return units.format(float(f"{baud:.4g}"), "Bd")
 
 class NoLock(Exception):
     """The selection holds no symbols to lock to (a carrier, noise), the message says why"""
@@ -83,10 +93,9 @@ class Shown:
 
 def analyzer(source) -> "Analyzer":
     """The analyzer every plot of `source` shares"""
-    an = getattr(source, "_dsp_analyzer", None)
-    if an is None:
-        an = source._dsp_analyzer = Analyzer(source)
-    return an
+    if source.analyzer is None:
+        source.analyzer = Analyzer(source)
+    return source.analyzer
 
 class Analyzer:
     def __init__(self, source):
@@ -103,15 +112,30 @@ class Analyzer:
         self._bb_block = np.zeros(0, np.complex64) # all of this block's baseband
         self._bb_Fs = 0.0
         self._locks: dict = {}  # this block's Lock per lock key
-        self._found: dict = {}  # lock key -> the rpps.sync.Lock followed from block to block
-        self._checked: dict = {} # lock key -> time.monotonic() of the last modulation recheck
+        self._selections: dict = {} # this block's Selection per (freq, bw) asked for: every plot gets the same one
+        self._nolocks: dict = {} # this block's why-not per lock key: a search that failed is not repeated by each plot
+        self._found: dict = {}  # lock key -> the rpps.sync.Lock followed from block to block (at most KEEP_LOCKS)
+        self._checked: dict = {} # lock key -> time.monotonic() of the last modulation recheck (the same keys)
+        self._epoch = None      # the source epoch the state above belongs to
+
+    @property
+    def following(self) -> int:
+        """How many locks are being followed from block to block"""
+        return len(self._found)
 
     def _new_tick(self):
         tick = (self.source.seq, self.source.epoch)
+        if self.source.epoch != self._epoch: # another recording or a retune: nothing carries over
+            self._epoch = self.source.epoch
+            self._auto = None
+            self._found.clear()
+            self._checked.clear()
         if tick != self._tick:
             self._tick = tick
             self._survey = None
             self._locks = {}
+            self._nolocks = {}
+            self._selections = {}
         return tick
 
     # --- signals --- #
@@ -123,8 +147,8 @@ class Analyzer:
             samps = np.asarray(self.source.samples)
             if len(samps) < 256:
                 return None
-            from rpps.analysis import find_signals
-            sv = find_signals(samps, self.source.fs, cf=self.source.cf, nested=False)
+            from rpps.analysis import survey
+            sv = survey(samps, self.source.fs, cf=self.source.cf, baud=False, nested=False)
             epoch, last = self._last_survey
             if last is not None and epoch == self.source.epoch: # a reset (another recording, a retune) starts over
                 sv.match(last)
@@ -145,7 +169,14 @@ class Analyzer:
 
     def selection(self, freq_text: str = "", bw_text: str = "") -> Selection | None:
         """The signal to analyse: the one at `freq_text` (the found one nearest it, or `bw_text` wide when given),
-        else the strongest found. None when there is nothing"""
+        else the strongest found. None when there is nothing. Worked out once a block, however many plots ask"""
+        self._new_tick()
+        key = (str(freq_text), str(bw_text))
+        if key not in self._selections:
+            self._selections[key] = self._select(freq_text, bw_text)
+        return self._selections[key]
+
+    def _select(self, freq_text: str, bw_text: str) -> Selection | None:
         fs, cf = self.source.fs, self.source.cf
         f = hz(freq_text, cf) if str(freq_text).strip() else None
         bw = hz(bw_text, 0.0) if str(bw_text).strip() else 0.0
@@ -210,10 +241,12 @@ class Analyzer:
         x, Fs = self.baseband(sel)
         if len(x) < MIN_SAMPLES:
             return None
-        baud = hz(baud_text, 0.0) if str(baud_text).strip() else None
+        baud = baud_of(baud_text)
         key = (sel.key, mod, baud, Fs)
         if key in self._locks:
             return self._locks[key]
+        if key in self._nolocks:
+            raise NoLock(self._nolocks[key])
         prev = self._found.get(key)
         try:
             if prev is not None and not prev.stale:
@@ -233,7 +266,13 @@ class Analyzer:
                 self._checked[key] = time.monotonic()
         except RppsNoLock as e:
             self._found.pop(key, None)
+            self._nolocks[key] = str(e)
             raise NoLock(str(e)) from None
-        self._found[key] = lk
+        self._found.pop(key, None)
+        self._found[key] = lk # last in the dict: the most recently used
+        while len(self._found) > KEEP_LOCKS:
+            old = next(iter(self._found))
+            del self._found[old]
+            self._checked.pop(old, None)
         out = self._locks[key] = Lock.of(lk, x, Fs)
         return out

@@ -9,17 +9,21 @@ import pysdrlib
 import pysdrlib.tcpiq
 from pysdrlib import err as _err
 
-from ...obj import Frequency
-from .sink import Sink, SinkConfig
+from .sink import Sink
 
+
+class TcpIqConfig:
+    port = 1234
+    timeout = 1.0 # [s] to wait for a block of samples
+    fmt = "cf32"
 
 def args_tcpiq(sink):
     sink.add_argument("--tcp_host", default=None, help="client: server to connect to; server: address to listen on (default: all interfaces)")
-    sink.add_argument("--tcp_port", default=1234, type=int, help="TCP port")
+    sink.add_argument("--tcp_port", default=TcpIqConfig.port, type=int, help="TCP port")
     sink.add_argument("--tcp_listen", action="store_true", help="be the server and wait for a sender to connect")
-    sink.add_argument("--tcp_timeout", default=1.0, type=float, help="seconds to wait for a block of samples")
-    sink.add_argument("--tcp_fmt", default="cf32", choices=pysdrlib.tcpiq.FORMATS,
-                      help="what the sender sends: cf32 (two float32, GNU Radio), ci16 (two int16), cu8 (RTL-SDR)... (default: cf32)")
+    sink.add_argument("--tcp_timeout", default=TcpIqConfig.timeout, type=float, help="seconds to wait for a block of samples")
+    sink.add_argument("--tcp_fmt", default=TcpIqConfig.fmt, choices=pysdrlib.tcpiq.FORMATS,
+                      help=f"what the sender sends: cf32 (two float32, GNU Radio), ci16 (two int16), cu8 (RTL-SDR)... (default: {TcpIqConfig.fmt})")
 
 class SinkTcpIq(Sink):
     __slots__ = ("dev", "timeout", "_prev", "listen", "address", "_watch", "_stop")
@@ -27,12 +31,12 @@ class SinkTcpIq(Sink):
     MISMATCH_POLLS = 6   # a rate off for this many looks in a row (about 3 s) is logged, once per sender
     def __init__(self, model, **kwargs):
         super().__init__(model, **kwargs)
-        self.timeout = float(kwargs.get("tcp_timeout", 1.0))
+        self.timeout = float(kwargs.get("tcp_timeout", TcpIqConfig.timeout))
         self._prev = None # the last block's RxMeta, to tell whether the next follows it
-        host = kwargs.get("tcp_host", None)
-        port = int(kwargs.get("tcp_port", 1234))
+        host = kwargs.get("tcp_host")
+        port = int(kwargs.get("tcp_port", TcpIqConfig.port))
         listen = bool(kwargs.get("tcp_listen", False))
-        fmt = kwargs.get("tcp_fmt") or "cf32"
+        fmt = kwargs.get("tcp_fmt") or TcpIqConfig.fmt
 
         self.listen = listen
         self._watch: threading.Thread | None = None
@@ -48,14 +52,13 @@ class SinkTcpIq(Sink):
         # the port actually bound (listening on port 0 picks one)
         self.address = f"{host or '0.0.0.0'}:{self.dev.port if listen and self.dev.port else port}"
         # the stream's rate and frequency can't be set from here, they're what we say it is
-        cf = None if int(self._cf.raw) == int(SinkConfig.cf) else self._cf.raw
-        Fs = None if int(self._Fs.raw) == int(SinkConfig.Fs) else self._Fs.raw
-        self.dev.initialize(cf=cf, Fs=Fs)
-        self._Fs = Frequency.get(self.dev.get_rx_sample_rate())
-        self._cf = Frequency.get(self.dev.get_rx_freq())
+        cf = None if not self.asked["cf"] else self._cf
+        Fs = None if not self.asked["Fs"] else self._Fs
+        self.dev.initialize(freq=cf, rate=Fs)
+        self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
         self.dev.start_rx()
         self.log.info("TCP IQ: %s, %s, Fs %s S/s (declared), cf %sHz", self.describe(), self.dev.SAMPLE_FORMAT,
-                      f"{float(self._Fs.raw):,.0f}", self._cf)
+                      f"{float(self._Fs):,.0f}", self._cf)
         self._watch = threading.Thread(target=self._watcher, name="tcpiq-watch", daemon=True)
         self._watch.start()
 
@@ -104,7 +107,7 @@ class SinkTcpIq(Sink):
                     warned = True
                     log.warning("TCP IQ: samples arrive at %s S/s, but Fs is declared as %s S/s (set fs to `measured` "
                                 "to use it; a sender replaying a file arrives faster)", f"{rate or 0:,.0f}",
-                                f"{float(self._Fs.raw):,.0f}")
+                                f"{float(self._Fs):,.0f}")
             except Exception as e: # never let the watcher take anything down
                 log.debug("TCP IQ watcher: %s", e)
 
@@ -121,7 +124,7 @@ class SinkTcpIq(Sink):
         return self.dev.measured_rate
 
     def stream_status(self) -> dict:
-        return {"peer": self.dev.peer, "address": self.address, "listen": self.listen, "measured": self.measured_rate(), "declared": float(self._Fs.raw),
+        return {"peer": self.dev.peer, "address": self.address, "listen": self.listen, "measured": self.measured_rate(), "declared": float(self._Fs),
                 "mismatch": bool(self.dev.rate_mismatch)}
 
     def _set_fs(self, fs):
@@ -141,7 +144,7 @@ class SinkTcpIq(Sink):
         self.contiguous = self._prev is not None and meta.follows(self._prev) and not meta.gaps
         self._prev = meta
         self.block_index, self.block_time = meta.index, meta.wall_time
-        self._samples = np.asarray(x)
+        self.deliver(np.asarray(x))
         return True
 
     def close(self):

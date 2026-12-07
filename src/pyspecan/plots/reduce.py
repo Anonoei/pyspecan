@@ -33,3 +33,17 @@ def log_image(hist: np.ndarray) -> np.ndarray:
     if top <= 0:
         return np.zeros(hist.shape, dtype=np.uint8)
     return np.rint(np.log1p(hist) * (255.0 / np.log1p(top))).astype(np.uint8)
+
+IMAGE_ROWS = 512 # image rows drawn at most (rows beyond are max-pooled)
+
+def db_image(db: np.ndarray, span: float = 50.0) -> np.ndarray:
+    """dB rows as a uint8 image over the top `span` dB, the newest (last) row on top"""
+    finite = db[np.isfinite(db)]
+    top = float(finite.max()) if finite.size else 0.0 # a NaN or -inf bin must not blank the whole history
+    db = np.nan_to_num(db, nan=top - span, neginf=top - span, posinf=top)
+    im = np.clip((db - (top - span)) * (255.0 / span), 0, 255).astype(np.uint8)
+    if len(im) > IMAGE_ROWS:
+        k = int(np.ceil(len(im) / IMAGE_ROWS))
+        im = im[:len(im) // k * k].reshape(-1, k, im.shape[1]).max(axis=1)
+    return im[::-1]
+

@@ -1,13 +1,18 @@
 """Sweep: a span wider than the radio's sample rate, by stepping its tuning across it (pysdrlib's Device.sweep)"""
 import math
+import re
+from dataclasses import dataclass
 
 import numpy as np
+from pysdrlib import units as hzunits
 
-from ..measure import units, windows
+from ..measure import cispr, units, windows
 from .base import About, plot
 from .frame import LINE, Axis, Frame
-from .freq import FreqPlot, TraceMixin, fmt_hz, freq_text, hz, to_psd
+from .freq import FreqPlot, to_psd
+from .parse import fmt_hz, freq_text, hz
 from .settings import Setting
+from .traces import TraceMixin
 
 KEEP = 0.8 # of each step's span is used: the edges roll off in the radio's filters
 
@@ -19,6 +24,63 @@ def plan(start: float, stop: float, fs: float, nfft: int) -> tuple[np.ndarray, i
     step = keep * fs / nfft
     steps = max(1, math.ceil((stop - start) / step))
     return start + step / 2 + step * np.arange(steps), keep
+
+@dataclass(frozen=True)
+class Segment:
+    """One range of a segmented sweep, with a resolution bandwidth and a time of its own"""
+    start: float
+    stop: float
+    rbw: float | None = None   # Hz of the window's resolution bandwidth, None: the plot's
+    band: str | None = None    # a CISPR band: measured through its 6 dB filter (rbw is then unused)
+    frames: int | None = None  # FFTs averaged at each step, None: the plot's
+
+_SEGMENT = re.compile(r"^\s*(\S+?)\s*-\s*(\S+?)\s*(?::(.*))?$")
+
+def parse_segments(text: str) -> list[Segment]:
+    """"30M-230M:cispr;230M-1G:cispr:8;1G-2G:1M": `start-stop[:rbw[:frames]]` joined by ";". The RBW is a frequency, `cispr`
+    (the CISPR band of the segment's start) or `cispr-a`, `cispr-b`, `cispr-cd`, `cispr-e`; blank or `auto` is the plot's.
+    Segments rise in frequency and do not overlap. ValueError for anything else"""
+    out: list[Segment] = []
+    for part in re.split(r"[;\n]", str(text)):
+        if not part.strip():
+            continue
+        m = _SEGMENT.match(part)
+        if m is None:
+            raise ValueError(f"a segment is start-stop[:rbw[:frames]], like 30M-230M:120k, not {part.strip()!r}")
+        lo, hi = hzunits.parse_hz(m.group(1)), hzunits.parse_hz(m.group(2))
+        if not hi > lo:
+            raise ValueError(f"the segment {part.strip()!r} stops ({fmt_hz(hi)}) where it starts ({fmt_hz(lo)}) or below")
+        if out and lo < out[-1].stop:
+            raise ValueError(f"the segment {part.strip()!r} starts below where the one before it stops ({fmt_hz(out[-1].stop)})")
+        fields = (m.group(3) or "").split(":")
+        if len(fields) > 2:
+            raise ValueError(f"a segment is start-stop[:rbw[:frames]], not {part.strip()!r}")
+        rbw, band = None, None
+        raw = fields[0].strip()
+        token = raw.lower()
+        if token.startswith("cispr"):
+            name = token[5:].lstrip("-").replace("cd", "c/d").upper()
+            band = cispr.band_for(lo, name or "auto").name
+        elif token and token != "auto":
+            rbw = hzunits.parse_hz(raw) # not the lower case: 1M is not 1m
+            if not rbw > 0:
+                raise ValueError(f"an RBW is above 0 Hz, not {raw!r}")
+        frames = None
+        if len(fields) == 2 and fields[1].strip():
+            try:
+                frames = int(fields[1])
+            except ValueError:
+                raise ValueError(f"frames is a whole number, not {fields[1].strip()!r}") from None
+            if frames < 1:
+                raise ValueError("a segment averages at least 1 frame")
+        out.append(Segment(lo, hi, rbw, band, frames))
+    return out
+
+def segments_text(value) -> str:
+    """coerce for the segments setting: blank (one sweep from Start to Stop) or segments that parse"""
+    text = str(value).strip()
+    parse_segments(text)
+    return text
 
 @plot("Sweep")
 class Sweep(TraceMixin, FreqPlot):
@@ -51,17 +113,42 @@ class Sweep(TraceMixin, FreqPlot):
                 reset=True, help="where the sweep stops, e.g. 108M (blank: 2.5 sample rates above the center frequency)"),
         Setting("frames", "Frames / step", "int", default=4, min=1, max=1024, group="Sweep",
                 help="FFTs averaged at each step: more is smoother, and slower"),
+        Setting("segments", "Segments", "text", default="", coerce=segments_text, group="Sweep", reset=True,
+                hint="start-stop[:rbw[:frames]];...",
+                help="ranges with a resolution bandwidth and frames of their own, like 150k-30M:9k;30M-1G:cispr;1G-3G:1M (cispr: the "
+                     "CISPR band's 6 dB filter). Blank: one sweep from Start to Stop. The gaps between segments are not measured"),
     )
 
     def reset(self):
         super().reset()
         self.reset_traces()
         self._freqs = None
+        self._widths = None # each bin's width, a segmented sweep's differ
+        self._rbws = None   # and its resolution bandwidth
         self._why = ""
 
-    def span(self) -> tuple[float, float]:
+    def ranges(self) -> list[Segment]:
+        """What is swept: the segments, or the one range from Start to Stop"""
+        segs = parse_segments(self.segments) # type: ignore
+        if segs:
+            return segs
         cf, fs = self.source.cf, self.source.fs
-        return hz(self.start, cf - 2.5 * fs), hz(self.stop, cf + 2.5 * fs)
+        return [Segment(hz(self.start, cf - 2.5 * fs), hz(self.stop, cf + 2.5 * fs))]
+
+    def span(self) -> tuple[float, float]:
+        segs = self.ranges()
+        return segs[0].start, segs[-1].stop
+
+    def seg_nfft(self, seg: Segment) -> int:
+        """The FFT size a segment is measured with: for a CISPR band bins a quarter of its bandwidth, for an RBW the size nearest it"""
+        if seg.band is not None:
+            return cispr.nfft(self.source.fs, cispr.band_for(0, seg.band).bw6, self.window)
+        if seg.rbw is not None:
+            return units.nfft_for_rbw(self.source.fs, seg.rbw, self.window)
+        return self.plot_nfft()
+
+    def segmented(self) -> bool:
+        return bool(self.segments.strip()) # type: ignore
 
     # the frequency axis is the sweep's, not the tuned span's
     def bin_freqs(self, n: int) -> np.ndarray:
@@ -77,30 +164,84 @@ class Sweep(TraceMixin, FreqPlot):
         if len(out) >= n:
             return None, out
         f = self.bin_freqs(n)
-        return f[0] + x * (self.source.fs / self.source.nfft), out
+        return np.interp(x, np.arange(n), f), out
 
-    def rbw(self, nfft=None) -> float:
-        return units.rbw(self.source.fs, self.source.nfft, windows.window(self.window, self.source.nfft))
+    def seg_rbw(self, seg: Segment) -> float:
+        """The resolution bandwidth a segment reads: the window's at its FFT size, or the CISPR band's 6 dB bandwidth"""
+        if seg.band is not None:
+            return cispr.band_for(0, seg.band).bw6
+        n = self.seg_nfft(seg)
+        return units.rbw(self.source.fs, n, windows.window(self.window, n))
 
-    def measure(self) -> tuple[np.ndarray, np.ndarray]:
-        """One sweep: (frequencies, level in the plot's unit)"""
-        sink = self.source.model.sink
-        if not hasattr(sink, "sweep"):
-            raise ValueError("needs a live radio (-s live)")
-        fs, nfft = self.source.fs, self.source.nfft
-        start, stop = self.span()
-        centers, keep = plan(start, stop, fs, nfft)
-        frames = int(self.frames)
+    def bin_rbw(self, nfft=None) -> float:
+        rbws = {self.seg_rbw(seg) for seg in self.ranges()}
+        if len(rbws) > 1:
+            raise ValueError("the segments have different RBWs: use a density unit (dBm/Hz) for readings per Hz")
+        return rbws.pop()
+
+    def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:
+        rbws = [self.seg_rbw(seg) for seg in self.ranges()]
+        text = fmt_hz(rbws[0]) if len(set(rbws)) == 1 else " / ".join(fmt_hz(r) for r in rbws)
+        return [("RBW", text)] + self.cal_readout()
+
+    def weight_readout(self):
+        try:
+            return super().weight_readout()
+        except ValueError as e:
+            return [("CISPR", str(e))]
+
+    def density_lin(self, y_db):
+        lin = units.db_to_lin(y_db)
+        if not units.is_density(self.unit):
+            rbws = self._rbws if self._rbws is not None and len(self._rbws) == y_db.shape[-1] else self.bin_rbw()
+            lin = lin / rbws
+        return lin
+
+    def marker_context(self):
+        ctx = super().marker_context()
+        if self.segmented() and self._widths is not None and len(self._widths) == len(ctx.trace):
+            ctx.widths = self._widths
+        return ctx
+
+    def row_dt(self) -> float:
+        """A row is a whole sweep: the time the radio listens across all its steps"""
+        total = 0.0
+        for seg in self.ranges():
+            n = self.seg_nfft(seg)
+            total += len(plan(seg.start, seg.stop, self.source.fs, n)[0]) * (seg.frames or int(self.frames)) * n / self.source.fs # type: ignore
+        return total
+
+    def measure_segment(self, seg: Segment) -> tuple[np.ndarray, np.ndarray, float, float]:
+        """One range swept: (frequencies, level in the plot's unit, bin width, resolution bandwidth)"""
+        fs, nfft = self.source.fs, self.seg_nfft(seg)
+        centers, keep = plan(seg.start, seg.stop, fs, nfft)
+        frames = seg.frames or int(self.frames) # type: ignore
         lo = nfft // 2 - keep // 2
         freqs, levels = [], []
-        for f, x in sink.sweep(centers, nfft * frames):
+        for f, x in self.source.sweep(centers, nfft * frames):
             spectra = np.fft.fftshift(np.fft.fft(x.reshape(frames, nfft) * windows.window(self.window, nfft), axis=1), axes=1)
-            db = to_psd(spectra, fs, self.window, self.unit, self.cal_db, self.ext_gain)[:, lo:lo + keep] # corrected for the whole window
+            db = to_psd(spectra, fs, self.window, self.unit, *self.calibration())[:, lo:lo + keep] # corrected for the whole window
             levels.append(10 * np.log10(np.mean(10 ** (db / 10), axis=0))) # the frames averaged in power
             freqs.append(f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft))
         freqs, levels = np.concatenate(freqs), np.concatenate(levels)
-        inside = (freqs >= start) & (freqs <= stop)
-        return freqs[inside], levels[inside]
+        df, rbw = fs / nfft, units.rbw(fs, nfft, windows.window(self.window, nfft))
+        if seg.band is not None: # the window's bins through the CISPR filter
+            bw6 = cispr.band_for(0, seg.band).bw6
+            levels = cispr.apply(levels, df, bw6, rbw, units.is_density(self.unit))
+            rbw = bw6
+        inside = (freqs >= seg.start) & (freqs <= seg.stop)
+        return freqs[inside], levels[inside], df, rbw
+
+    def measure(self) -> tuple[np.ndarray, np.ndarray]:
+        """One sweep: (frequencies, level in the plot's unit), and what each bin's width and RBW are kept as"""
+        if not self.source.can_sweep():
+            raise ValueError("needs a live radio (-s live)")
+        parts = [self.measure_segment(seg) for seg in self.ranges()]
+        freqs = np.concatenate([p[0] for p in parts])
+        levels = np.concatenate([p[1] for p in parts]) + self.factor(freqs)
+        self._widths = np.concatenate([np.full(len(p[0]), p[2]) for p in parts])
+        self._rbws = np.concatenate([np.full(len(p[0]), p[3]) for p in parts])
+        return freqs, levels
 
     def render(self):
         start, stop = self.span()
@@ -118,10 +259,10 @@ class Sweep(TraceMixin, FreqPlot):
         self.last = self.trace_data(mk)
         level = self.last if self.last is not None else row
         btm, top = self.y_range(level)
-        steps = len(plan(start, stop, self.source.fs, self.source.nfft)[0])
+        steps = sum(len(plan(seg.start, seg.stop, self.source.fs, self.seg_nfft(seg))[0]) for seg in self.ranges())
         frame = Frame([Axis(
             xmin=start, xmax=stop, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
             traces=self.shrink(self.trace_list()),
-        )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.avg_readout())
+        )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.avg_readout() + self.weight_readout())
         self.apply_markers(frame)
         return frame

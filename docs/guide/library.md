@@ -24,7 +24,7 @@ file on disk and reads the PSD's marker table:
 ```
 
 - `GetModel(Sink.FILE)` (or `Sink.LIVE`, `Sink.TCPIQ`) takes the same options as the command line's sink and model
-  groups. Anything with the model's `samples`, `get_fs`, `get_cf`, `get_nfft` and `get_overlap` can feed a `Source`
+  groups. Anything with the model's `samples`, `get_fs` and `get_cf` (floats, Hz), `get_nfft` and `get_overlap` can feed a `Source`
   too: [extending](extending.md) and [DSP plots](dsp.md#from-python) feed blocks held in memory.
 - `source.tick(contiguous)`: pass the sink's `contiguous`, so a block after lost samples starts the frame streams
   over instead of joining samples that do not follow each other. `source.reset()` after seeking.

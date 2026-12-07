@@ -37,7 +37,7 @@ tcpiq            per tick     (Stream: swept, rt)  into a Frame               no
 | `pyspecan.controller` | `Controller` (view independent) and the web, tk and console controllers |
 | `pyspecan.view` | the windows / pages / terminal each frontend draws in |
 | `pyspecan.backend` | matplotlib (no pyplot) and tk helpers for tkGUI |
-| `pyspecan.obj`, `pyspecan.utils` | `Frequency`; argument helpers, registries, PMFs, profiling |
+| `pyspecan.utils` | argument helpers, registries, PMFs, profiling (rates and frequencies are `pysdrlib.units`) |
 
 Imports run down the data path: `measure` knows nothing of plots, plots and the model know nothing of views or
 toolkits, and only `controller` and `view` import a GUI library (each only for its own view). The model never sees a
@@ -50,13 +50,11 @@ through the `pyspecan.plots` entry point group (see `pyspecan.plots`); `PYSPECAN
 rpps (or with `PYSPECAN_NO_RPPS=1`) the DSP plots are not registered and everything else works the same.
 """
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"
 __author__ = "Anonoei <to+dev@an0.us>"
 
-from . import _internal, err, obj, utils
+from . import _internal, err, utils
 from .config import View, config
-
-# from .model.base import Model
 from .model.base import Model
 from .model.model import GetModel
 from .specan import SpecAn

@@ -12,6 +12,7 @@ nav = [
   { "Home" = "index.md" },
   { "Guides" = [
     "guide/sources.md",
+    "guide/server.md",
     "guide/layouts.md",
     "guide/plots.md",
     "guide/dsp.md",
@@ -30,10 +31,10 @@ nav = [
     "api/controller.md",
     "api/view.md",
     "api/backend.md",
-    "api/obj.md",
     "api/utils.md",
   ] },
   { "Contributing" = "contributing.md" },
+  { "Changelog" = "changelog.md" },
 ]
 
 [project.theme]

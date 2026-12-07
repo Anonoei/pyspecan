@@ -4,33 +4,20 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Source
 from pyspecan.plots.settings import HAVE_RPPS
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = Path(__file__).resolve().parent.parent
 need_rpps = pytest.mark.skipif(not HAVE_RPPS, reason="needs rpps (pyspecan[dsp])")
 
 FS = 1e6
 BLOCK = 12500
-
-class Model:
-    """The parts of Model plots read"""
-    def __init__(self, fs=FS, nfft=1024):
-        self.fs, self.nfft, self.overlap = fs, nfft, 0.5
-        self.samples = np.zeros(0, dtype=np.complex64)
-    def get_fs(self):
-        from pyspecan.obj import Frequency
-        return Frequency.get(self.fs)
-    def get_cf(self):
-        from pyspecan.obj import Frequency
-        return Frequency.get(0)
-    def get_nfft(self): return self.nfft
-    def get_overlap(self): return self.overlap
-    def get_block(self): return self.samples
 
 def modulated(points, n, baud, f0, beta=0.35, seed=0, channel=None):
     """n samples of random symbols from `points` through a root raised cosine, at f0 [Hz]"""
@@ -49,17 +36,27 @@ def modulated(points, n, baud, f0, beta=0.35, seed=0, channel=None):
 
 QPSK = np.array([1 + 1j, -1 + 1j, -1 - 1j, 1 - 1j]) / np.sqrt(2)
 
+def narrowband(n, f0, bw, power, seed):
+    """Noise `bw` wide at `f0`, `power` as mean |x|^2 (a tone rpps does not find)"""
+    rng = np.random.default_rng(seed)
+    spec = np.fft.fft(rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    f = np.fft.fftfreq(n, 1 / FS)
+    spec[np.abs(f) > bw / 2] = 0
+    x = np.fft.ifft(spec)
+    x *= np.sqrt(power / np.mean(np.abs(x) ** 2)) * np.exp(2j * np.pi * f0 * np.arange(n) / FS)
+    return x
+
 def capture(sig_points=QPSK, n=BLOCK * 8, baud=50e3, f0=150e3, channel=None, tone=True, seed=0):
     x = modulated(sig_points, n, baud, f0, channel=channel, seed=seed)
     if tone:
-        x = x + 0.3 * np.exp(2j * np.pi * -200e3 * np.arange(n) / FS)
+        x = x + narrowband(n, -200e3, 20e3, 0.3, seed + 2) # a band: rpps' finder takes a bare tone for a spur, not a signal
     rng = np.random.default_rng(seed + 1)
     return (x + 0.02 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)
 
 def setup(*names, **globals_):
     """A source and a PlotSet-like group of plots sharing their globals"""
     from pyspecan.plots.base import default_globals
-    model = Model()
+    model = FakeModel(fs=FS, nfft=1024)
     src = Source(model)
     g = default_globals(**globals_)
     return model, src, [PLOTS.get(n)(src, globals=g) for n in names]
@@ -74,7 +71,7 @@ def run(model, src, plots, sig, blocks=4):
 
 # --- without rpps --- #
 def _py(code: str, env_extra: dict):
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"), **env_extra)
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), **env_extra)
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120, check=False)
 
 def test_pyspecan_runs_without_rpps(tmp_path):
@@ -128,7 +125,7 @@ def test_signals_marker_boxes_every_signal_and_marks_the_analysed_one():
 @need_rpps
 def test_a_click_on_a_box_selects_it_for_every_plot():
     from pyspecan.plots.drag import commit, hit_test
-    model = Model()
+    model = FakeModel(fs=FS, nfft=1024)
     src = Source(model)
     plots = PlotSet(src)
     psd_id = plots.add("PSD")
@@ -191,12 +188,27 @@ def test_a_lock_is_followed_and_found_again_when_the_modulation_changes(monkeypa
     psk8 = capture(np.exp(2j * np.pi * np.arange(8) / 8), baud=40e3, tone=False, seed=4)
     (f,) = run(model, src, [con], qpsk)
     assert dict(f.readout)["Mod"] == "qpsk"
-    first = an_mod.analyzer(src)._found
-    assert len(first) == 1
+    assert an_mod.analyzer(src).following == 1
     (f,) = run(model, src, [con], qpsk[4 * BLOCK:], blocks=2)
     assert dict(f.readout)["Mod"] == "qpsk" # followed, not searched again
     mods = [dict(run(model, src, [con], psk8[i * BLOCK:], blocks=1)[0].readout).get("Mod") for i in range(4)]
     assert mods[-1] == "8psk", mods # the lock went stale and the search found the new one
+
+@need_rpps
+def test_followed_locks_are_bounded_and_dropped_on_reset(monkeypatch):
+    from pyspecan.plots.dsp import analyzer as an_mod
+    model, src, (con,) = setup("Constellation")
+    run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3))
+    an = an_mod.analyzer(src)
+    assert an is an_mod.analyzer(src) and src.analyzer is an
+    assert an.following
+    src.reset()
+    an.selection() # the first ask after a reset
+    assert not an.following # nothing carries over a reset
+    monkeypatch.setattr(an_mod, "KEEP_LOCKS", 1)
+    run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3))
+    run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3), blocks=1)
+    assert an.following <= 1
 
 @need_rpps
 def test_given_modulation_and_rate_are_used():
@@ -300,7 +312,7 @@ def test_error_vector_and_summary():
 @need_rpps
 def test_cyclic_spectrum_finds_the_rate_blind():
     model, src, (cs,) = setup("Cyclic Spectrum")
-    (f,) = run(model, src, [cs], capture(tone=False, baud=40e3))
+    (f,) = settled(model, src, [cs], capture(tone=False, baud=40e3))
     assert dict(f.readout)["Baud"].startswith("40 kBd")
     assert np.allclose([m.x for m in f.axes[0].markers], [-40e3, 40e3], atol=5) and f.axes[1].image is not None
 
@@ -418,7 +430,7 @@ def test_decode_says_why_it_cannot(tmp_path):
 def one(name, analysis: dict | None = None, **settings):
     """A source and one plot with its own settings (and the Analysis globals)"""
     from pyspecan.plots.base import default_globals
-    model = Model()
+    model = FakeModel(fs=FS, nfft=1024)
     src = Source(model)
     return model, src, [PLOTS.get(name)(src, globals=default_globals(**(analysis or {})), **settings)]
 
@@ -557,20 +569,19 @@ def test_frame_raster_draws_a_period_only_once_it_repeats():
     """One search's chance period does not flash a raster up, nor one miss take a confirmed one away"""
     from types import SimpleNamespace as NS
 
-    from pyspecan.plots.dsp.structure import DROP, FrameRaster
-    fr = FrameRaster.__new__(FrameRaster) # confirm() only needs its own state
-    fr._shown, fr._streak = None, []
+    from pyspecan.plots.dsp.structure.frames import DROP, Confirmer
+    fr = Confirmer()
     res = lambda P: (NS(period=P) if P else None, None, None, [], 1000)
     for P in (257, 242, None, 6902):
-        fr.confirm(res(P))
-        assert fr._shown is None, P # each period seen once
-    fr.confirm(res(6903)) # within a symbol: the same period
-    assert fr._shown[0].period == 6903
-    fr.confirm(res(None)); fr.confirm(res(4000))
-    assert fr._shown is not None # missed fewer than DROP times: kept
+        fr.feed(res(P))
+        assert fr.shown is None, P # each period seen once
+    fr.feed(res(6903)) # within a symbol: the same period
+    assert fr.shown[0].period == 6903
+    fr.feed(res(None)); fr.feed(res(4000))
+    assert fr.shown is not None # missed fewer than DROP times: kept
     for _ in range(DROP):
-        fr.confirm(res(None))
-    assert fr._shown is None
+        fr.feed(res(None))
+    assert fr.shown is None
 
 @need_rpps
 def test_found_signals_keep_their_numbers():
@@ -633,3 +644,92 @@ def test_a_job_drops_the_result_of_an_old_selection():
     job.submit(lambda: (_ for _ in ()).throw(ValueError("why not")))
     job.wait(5)
     assert job.error == "why not" and dict(job.readout())["Analysis"] == "why not"
+
+@need_rpps
+def test_a_job_is_reused_not_replaced_and_publishes_one_moment():
+    import threading
+
+    from pyspecan.plots.dsp.common import Job
+    job, go = Job.renew(None, "test"), threading.Event()
+    assert Job.renew(job, "test") is job # starting over beside a run under way must not make a second job
+    job.submit(lambda: go.wait(5) and "old")
+    assert Job.renew(job, "test") is job and job.busy
+    go.set()
+    job.wait(5)
+    assert job.snapshot() == (None, "", None, 0) # the cleared run finished unseen: no result, no run counted
+    job.submit(lambda: "new")
+    job.wait(5)
+    result, error, took, runs = job.snapshot()
+    assert (result, error, runs) == ("new", "", 1) and took is not None
+
+@need_rpps
+def test_a_failed_search_runs_once_a_block_however_many_plots_ask(monkeypatch):
+    from rpps.sync import Lock as RppsLock
+    calls = []
+    find = RppsLock.find
+    def counted(*a, **k):
+        calls.append(1)
+        return find(*a, **k)
+    monkeypatch.setattr(RppsLock, "find", staticmethod(counted))
+    model, src, plots = setup("Constellation", "Constellation Density", "Error Vector", dsp_freq="-200k", dsp_bw="20k") # the tone
+    run(model, src, plots, capture(), blocks=1)
+    assert len(calls) == 1 # not one a plot
+    run(model, src, plots, capture(), blocks=1)
+    assert len(calls) == 2 # and again with the next block
+
+
+# --- the wireless standards as Decode presets --- #
+def test_standards_turn_a_channel_number_into_a_frequency():
+    from pyspecan.plots.dsp import standards as st
+    assert st.frequency("BLE advertising", 38) == 2426e6 and st.frequency("BLE advertising") == 2402e6
+    assert st.frequency("Wi-Fi 2.4 GHz 11n", 1) == 2412e6 and st.frequency("Wi-Fi 2.4 GHz 11n") == 2437e6
+    assert st.frequency("Wi-Fi 2.4 GHz 11b", 14) == 2484e6
+    assert st.frequency("Wi-Fi 5 GHz 11a", 36) == 5180e6 and st.frequency("Wi-Fi 5 GHz 11n", 149) == 5745e6
+    assert st.frequency("ZigBee 802.15.4", 11) == 2405e6 and st.frequency("ZigBee 802.15.4", 26) == 2480e6
+    assert st.frequency("LTE downlink") is None # the cell is where the analyzer is tuned
+    for name, bad in (("BLE advertising", 10), ("Wi-Fi 2.4 GHz 11n", 15), ("Wi-Fi 5 GHz 11a", 37), ("Wi-Fi 5 GHz 11a", 148), ("ZigBee 802.15.4", 27)):
+        with pytest.raises(ValueError):
+            st.frequency(name, bad)
+    with pytest.raises(ValueError, match="unknown standard"):
+        st.standard("Nope")
+
+@need_rpps
+def test_every_standard_names_a_profile_rpps_has():
+    from pyspecan.plots.dsp import standards as st
+    from pyspecan.plots.dsp.decode import catalogue
+    have = {p.name for p in catalogue()}
+    assert all(s.profile in have for s in st.STANDARDS.values())
+
+@need_rpps
+def test_decode_reads_ble_advertising_by_the_standard_at_its_channel_offset(tmp_path):
+    import rpps as rp
+    from pysdrlib import FileSink
+    rng = np.random.default_rng(11)
+    p = rp.profile.load("ble/adv", channel=38)
+    tx, waves, pdus = p.tx(), [], [bytes(rng.integers(0, 256, n).astype(np.uint8)) for n in (6, 20, 12)]
+    for pdu in pdus:
+        waves.append(tx(rp.Data(pdu, Fs=1e6, sps=1), fields={"type": 2, "txadd": 1}).data)
+    last = tx.flush()
+    fs = last.Fs
+    x = np.concatenate([np.zeros(4000, np.complex64)] + waves + [last.data, np.zeros(40000, np.complex64)]).astype(np.complex64)
+    x = x * np.exp(-2j * np.pi * 1e6 * np.arange(len(x)) / fs).astype(np.complex64) # channel 38 sits 1 MHz below the tuning
+    x = (x + 0.01 * (rng.standard_normal(len(x)) + 1j * rng.standard_normal(len(x)))).astype(np.complex64)
+    with FileSink(tmp_path / "ble.sigmf", rate=fs, freq=2427e6) as out:
+        out.write(x)
+    c, pid = decoding(tmp_path / "ble.sigmf-meta", standard="BLE advertising", number=38)
+    while c.step():
+        pass
+    f = c.latest[pid]
+    r = dict(f.readout)
+    assert r["Standard"] == "BLE advertising" and r["Profile"] == "ble/adv" and r["Channel"].startswith("2.426")
+    assert r["Messages"].startswith("3 good"), r
+    assert {row.cells[4] for row in f.table.rows} >= {pdus[1].hex()[:64]}
+    c.set_plot(pid, "number", 39) # 2.48 GHz is outside the span: says so
+    c.command("reset")
+    c.step()
+    assert "outside the span" in dict(c.latest[pid].readout)["Decode"]
+    c.set_plot(pid, "number", 38)
+    c.set_plot(pid, "profile", "ble/adv_2m") # a profile set wins over the standard's
+    c.command("reset")
+    c.step()
+    assert dict(c.latest[pid].readout)["Profile"] == "ble/adv_2m"

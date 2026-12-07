@@ -3,10 +3,10 @@ import json
 
 import pytest
 
+from conftest import FakeModel
 from pyspecan.plots import PlotSet, Source, layout, layout_from_kwargs, tree
 from pyspecan.plots.layout import LayoutSpec, PlotSpec, TabSpec, grid
 from pyspecan.plots.tree import Split
-from test_plots import FakeModel
 
 
 def _plots():
@@ -150,12 +150,12 @@ def test_apply_builds_tabs_settings_links_and_markers():
 def test_apply_replaces_plots_and_resets_globals():
     plots = _plots()
     plots.apply(spec_of([[PlotSpec("PSD")]], {"cal_db": -10}))
-    shared = plots.globals
+    shared = plots._globals
     old = next(iter(plots.plots))
     plots.apply(spec_of([[PlotSpec("FFT")]]))
     assert [p.NAME for _, p in plots] == ["FFT"]
     assert old not in plots.plots     # fresh ids
-    assert plots.globals is shared and plots.globals["cal_db"] == 0.0
+    assert plots._globals is shared and plots.globals["cal_db"] == 0.0
 
 def test_apply_is_all_or_nothing():
     plots = _plots()

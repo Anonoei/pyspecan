@@ -1,21 +1,31 @@
 from .. import logger
-from ..obj import Frequency
 from ..utils import args
+from ..utils.units import parse_ms
 from .sink import Sink
 
 
 class ModelConfig:
     nfft = 1024
+    nfft_exp_min = 2    # the FFT size is 2**exponent, between these
+    nfft_exp_max = 20
     sweep_time = 50.0   # [ms] of samples read per tick
     overlap = 0.6       # realtime frame overlap
     block_max = 1024*1024
     min_fft = 3         # fewest/most realtime frames in one block
     max_fft = 512
 
+def check_nfft(nfft) -> int:
+    """The FFT size as an int, or ValueError: a power of two within ModelConfig's exponents"""
+    nfft = int(nfft)
+    lo, hi = ModelConfig.nfft_exp_min, ModelConfig.nfft_exp_max
+    if nfft < 1 or nfft & (nfft - 1) or not lo <= nfft.bit_length() - 1 <= hi:
+        raise ValueError(f"nfft must be a power of two from {2 ** lo} to {2 ** hi}, not {nfft}")
+    return nfft
+
 def args_model(parser):
     model = args.get_group(parser, "Model")
-    model.add_argument("-n", "--nfft", default=ModelConfig.nfft, type=int, help="FFT size")
-    model.add_argument("-st", "--sweep_time", default=ModelConfig.sweep_time, type=float, help="[ms] of samples read per tick")
+    model.add_argument("-n", "--nfft", default=ModelConfig.nfft, type=int, help="FFT size, a power of two")
+    model.add_argument("-st", "--sweep_time", default=ModelConfig.sweep_time, type=parse_ms, help="time of samples read per tick: milliseconds, or with a unit (50, 0.1s)")
     model.add_argument("--overlap", default=ModelConfig.overlap, type=float, help="realtime frame overlap")
     model.add_argument("--block_max", default=ModelConfig.block_max, type=int, help="most samples read per tick")
     model.add_argument("--min_fft", default=ModelConfig.min_fft, type=int, help="fewest realtime frames per tick")
@@ -30,12 +40,13 @@ class Model:
     """
     def __init__(self, sink, **kwargs):
         self.log = logger.new("model")
-        self._nfft = int(kwargs.get("nfft", ModelConfig.nfft))
+        self._nfft = check_nfft(kwargs.get("nfft", ModelConfig.nfft))
         self._sweep_time = float(kwargs.get("sweep_time", ModelConfig.sweep_time))
         self._overlap = float(kwargs.get("overlap", ModelConfig.overlap))
         self._block_max = int(kwargs.get("block_max", ModelConfig.block_max))
         self._min_fft = int(kwargs.get("min_fft", ModelConfig.min_fft))
         self._max_fft = int(kwargs.get("max_fft", ModelConfig.max_fft))
+        self.floor_nfft = 0 # the biggest FFT a plot asked for (Source.needed_nfft): a block holds a frame of it at least
 
         self.sink: Sink = sink(self, **kwargs)
         self.sink.reset()
@@ -52,12 +63,12 @@ class Model:
     def samples(self):
         return self.sink.samples
 
-    def get_fs(self) -> Frequency:
+    def get_fs(self) -> float:
         return self.sink.get_fs()
     def set_fs(self, fs):
         self.sink.set_fs(fs)
 
-    def get_cf(self) -> Frequency:
+    def get_cf(self) -> float:
         return self.sink.get_cf()
     def set_cf(self, cf):
         self.sink.set_cf(cf)
@@ -66,10 +77,7 @@ class Model:
         return self._nfft
     def set_nfft(self, nfft):
         self.log.debug("set_nfft(%s)", nfft)
-        nfft = int(nfft)
-        if nfft < 4:
-            raise ValueError("nfft must be at least 4")
-        self._nfft = nfft
+        self._nfft = check_nfft(nfft)
 
     def get_overlap(self):
         return self._overlap
@@ -81,7 +89,7 @@ class Model:
 
     def get_sweep_time(self):
         """[ms] of samples in one block, after limits"""
-        fs = self.sink.get_fs().raw
+        fs = self.sink.get_fs()
         return self.get_block_size() / fs * 1000 if fs else self._sweep_time
     def set_sweep_time(self, ts):
         self.log.debug("set_sweep_time(%s)", ts)
@@ -92,7 +100,7 @@ class Model:
 
     def get_sweep_samples(self):
         """Samples the requested sweep time covers, before limits"""
-        return int(self.sink.get_fs().raw * (self._sweep_time/1000))
+        return int(self.sink.get_fs() * (self._sweep_time/1000))
 
     def get_block_size(self):
         """Samples read per tick
@@ -100,7 +108,7 @@ class Model:
         Covers the sweep time, but holds at least `min_fft` and at most `max_fft`
         realtime frames, and never more than `block_max` samples (one frame at least).
         """
-        nfft = self._nfft
+        nfft = max(self._nfft, self.floor_nfft)
         hop = max(1, int(nfft * (1 - self._overlap)))
         hi = max(nfft, min(nfft + (self._max_fft - 1) * hop, self._block_max))
         lo = min(nfft + (self._min_fft - 1) * hop, hi)

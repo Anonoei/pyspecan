@@ -1,4 +1,5 @@
 """Controller core, model block sizing and the console renderer, against a real file sink"""
+import importlib.util
 import json
 
 import numpy as np
@@ -58,8 +59,11 @@ def test_model_validation(capture):
     m = make(capture).model
     with pytest.raises(ValueError):
         m.set_overlap(1.0)
-    with pytest.raises(ValueError):
-        m.set_nfft(2)
+    for bad in (2, 1000, 0, 2**21):
+        with pytest.raises(ValueError):
+            m.set_nfft(bad) # a power of two from 4 to 2**20, so the exponent shown restores the size
+    m.set_nfft(2048)
+    assert m.get_nfft() == 2048
 
 # --- playback --- #
 def test_spectrogram_adds_one_row_per_refresh(capture):
@@ -118,11 +122,10 @@ def test_tick_paces_and_stops_at_the_end(capture):
 def test_plot_types_follow_the_views_features(capture):
     c = make(capture)
     c.FEATURES = {"line"}
-    from pyspecan.plots.settings import HAVE_RPPS
-    dsp = ["Analog Demod", "Error Vector", "Error Vector Spectrum", "Network Analyzer", "Impulse Response",
-           "Waveform ID", "Signal Profile", "Decode"] if HAVE_RPPS else [] # on rpps
-    assert c.plot_types == ["PSD", "FFT", "IQ", "PMF", "Scope", "Frequency vs Time", "CCDF", "Power vs Time", "Occupancy",
-                            "Marker Trend", "Autocorrelation", "Phase Noise", *dsp] # no Sweep: a file is no radio
+    from pyspecan.plots import PLOTS
+    # the registry's own order (the picker's), minus what a line-only view cannot draw and what needs a radio
+    assert c.plot_types == [n for n, cls in PLOTS.items() if cls.FEATURES <= {"line"} and not cls.NEEDS_RADIO]
+    assert c.plot_types[:3] == ["PSD", "FFT", "IQ"] and "Sweep" not in c.plot_types and "Spectrogram" not in c.plot_types
     with pytest.raises(ValueError):
         c.add_plot("Spectrogram")
 
@@ -175,7 +178,7 @@ def test_file_chosen_after_launch_plays(capture, tmp_path):
 
 def test_playback_failures_say_why(capture, capsys):
     c = make(capture)
-    c.sink.dev.next = lambda count: (_ for _ in ()).throw(RuntimeError("disk on fire"))
+    c.sink.dev.read = lambda count: (_ for _ in ()).throw(RuntimeError("disk on fire"))
     c.command("start")
     assert c.tick() is False
     assert "disk on fire" in c.message and "disk on fire" in capsys.readouterr().err
@@ -259,23 +262,23 @@ def test_marker_edits_redraw_the_current_block_while_stopped(capture):
         c.set_marker_params(pid, "M1", {"freq": "1k", "nope": 1}) # nothing applied
 
 def test_marker_set_many_is_all_or_nothing():
-    from tests.test_plots import FakeModel
-
+    from conftest import FakeModel
     from pyspecan.plots import PLOTS, Source
     psd = PLOTS.get("PSD")(Source(FakeModel()))
     mid = psd.markers.add("channel", freq="100", bw="50")
     psd.markers.set_many(mid, {"freq": "200.5", "bw": "10"})
-    assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10"}
+    assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": "", "filter": "", "rolloff": 0.22}
     for bad in ({"freq": "300", "bw": "abc"}, {"freq": "300", "nope": "1"}):
         with pytest.raises(ValueError):
             psd.markers.set_many(mid, bad)
-        assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10"}
+        assert psd.markers.items[mid]["params"] == {"freq": "200.5", "bw": "10", "preset": "", "filter": "", "rolloff": 0.22}
 
 def test_frames_say_which_markers_the_mouse_can_edit():
     import json
 
-    from tests.test_plots import FakeModel, _two_tones, feed
+    from tests.test_plots import _two_tones, feed
 
+    from conftest import FakeModel
     from pyspecan.plots import PLOTS, Source
     model = FakeModel(nfft=256)
     src = Source(model)
@@ -295,9 +298,9 @@ def test_sample_rate_must_be_positive(capture):
     for bad in ("0", "-1k", "0.0", "nan", "inf"):
         with pytest.raises(ValueError):
             c.setting("fs", bad)
-        assert c.sink.get_fs().raw == FS and c.get_state()["fs"] # the rate and the state sent to a connecting client are untouched
+        assert c.sink.get_fs() == FS and c.get_state()["fs"] # the rate and the state sent to a connecting client are untouched
     c.setting("fs", "20k")
-    assert c.sink.get_fs().raw == 20_000
+    assert c.sink.get_fs() == 20_000
     with pytest.raises(ValueError):
         GetModel(Sink.FILE)(path=str(capture), fmt="cf32", Fs="0") # and a bad launch value fails up front instead of at the first client
 
@@ -327,7 +330,7 @@ def test_a_client_gone_mid_send_is_dropped_quietly():
     ws = WebSocketManager(Parent())
     async def run():
         cid = await ws.connect(Gone())
-        assert await ws.send(cid, {"type": "state"}) is False and cid not in ws.connections
+        assert await ws.send(cid, {"type": "state"}) is False and cid not in ws.clients
         assert await ws.send(cid, {"type": "error"}) is False # already dropped: no KeyError
     asyncio.run(run())
 
@@ -364,7 +367,7 @@ def test_plot_actions_through_the_controller_and_console(capture):
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
     c = Both(GetModel(Sink.FILE)(**kw), **kw)
     pid = c.plots.visible()[0]
-    assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref"]
+    assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref", "store noise", "clear noise"]
     c.command("next")
     c.cmd_act([pid, "store", "ref"]) # the console's "act p1 store ref"
     assert c.plots.get(pid).ref is not None
@@ -457,3 +460,302 @@ def test_console_tab_and_layout_commands(capture, capsys):
         c.cmd_tab(["x"])
     c.cmd_tab(["del", "Spectrum"])
     assert [t.name for t in c.plots.tabs] == ["Main"] and "p1" not in c.plots.plots
+
+def test_a_rate_equal_to_the_default_still_counts_as_given(capture):
+    """Whether Fs / cf were asked for is known from them being given, not from differing from the defaults"""
+    kw = dict(path=str(capture), fmt="cf32", nfft=256)
+    sink = GetModel(Sink.FILE)(Fs="1", cf="0", **kw).sink
+    assert sink.asked == {"Fs": True, "cf": True} and sink.given == {"Fs": False, "cf": False} # a file opened later brings its own
+    assert GetModel(Sink.FILE)(**kw).sink.asked == {"Fs": False, "cf": False}
+    sink = GetModel(Sink.FILE)(Fs="1", **kw).sink
+    sink.set_cf(5)
+    assert sink.asked == {"Fs": True, "cf": True} # setting one later is asking for it
+
+
+def test_the_terminal_line_says_what_is_playing(capture):
+    import io
+    c = make(capture)
+    out = io.StringIO()
+    c.start_console(show=True, stream=out) # (a terminal draws it in place, a file gets a line now and then)
+    c.console._status.every = 0
+    c.playing = True
+    for _ in range(3):
+        c.step()
+    c.stop_console()
+    text = out.getvalue()
+    assert c.console is None
+    assert "playing" in text and "10 kHz @ 0 Hz" in text and "000:00:" in text, text # the state, the tuning, the position
+    c.start_console(show=False, stream=out)
+    before = out.getvalue()
+    c.step()
+    c.stop_console()
+    assert out.getvalue() == before # show=False draws nothing
+
+def test_the_terminal_line_is_for_the_event_driven_views_and_can_be_turned_off(capture):
+    from pyspecan.controller.CUI.base import Controller as CUI
+    from pyspecan.controller.WEB.base import Controller as WEB
+    assert WEB.CONSOLE_STATUS and not CUI.CONSOLE_STATUS and not Controller.CONSOLE_STATUS
+    assert make(capture, no_status=True).no_status and not make(capture).no_status
+
+def test_a_plot_error_clears_when_the_next_block_renders(capture):
+    c = make(capture, show=0)
+    c.setting("show", 0)
+    c.command("start")
+    c.message = "ERROR: ValueError: one bad block"
+    assert c.tick()
+    assert c.message == ""
+
+def test_the_last_block_is_what_is_left(capture):
+    c = make(capture)
+    c.setting("sweep", 400) # 4000 samples a block: the third has 2000
+    assert FS % c.model.get_block_size()
+    while c.step():
+        pass
+    assert c.sink.cur_samp == FS # the short tail was played, not dropped
+
+def test_spectrogram_image_survives_nan_and_zero_bins():
+    from pyspecan.plots.reduce import db_image
+    db = np.full((4, 8), -60.0); db[1, 2] = np.nan; db[2, 3] = -np.inf
+    im = db_image(db)
+    assert im.dtype == np.uint8 and im.shape == (4, 8) and im.max() >= 254 and im[1, 2] > 250 and im[1, 2] == im[0, 0]
+
+def test_export_limits_is_the_log_of_the_limit_verdicts(capture):
+    class Both(Recorder):
+        pass
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.command("next")
+    with pytest.raises(ValueError, match="tested no limit"):
+        c.export(pid, "limits")
+    c.plots.get(pid).markers.add("limit", level=-300.0) # nothing is under it: the first block fails
+    c.command("next")
+    lines = c.export(pid, "limits").splitlines()
+    assert lines[0] == "time,marker,verdict,margin_db,freq_hz" and lines[1].split(",")[1:3] == ["M1", "FAIL"]
+
+def test_state_recalls_the_layout_model_and_traces(capture):
+    import json
+
+    import numpy as np
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.set_plot(pid, "t2_mode", "max hold")
+    c.set_plot(pid, "vbw", "0")
+    c.command("next")
+    c.command("next")
+    held = np.array(c.plots.get(pid)._traces[1].data)
+    c.plots.get(pid).act("store ref")
+    text = c.save_state()
+    d = json.loads(text)
+    assert d["format"] == "pyspecan-state" and d["model"]["nfft_exp"] == 8 and d["plots"][0]["traces"]["2"]["n"] == 256
+    assert "ref" in d["plots"][0] and "1" in d["plots"][0]["traces"]
+    c.setting("nfft_exp", 9)
+    c.setting("overlap", 0.25)
+    c.load_layout('{"tabs": [{"name": "Main", "layout": {"type": "Scope"}}]}') # another layout altogether
+    c.load_state(text)
+    assert c.model.get_nfft() == 256 and c.model.get_overlap() == pytest.approx(d["model"]["overlap"])
+    back = c.plots.get(c.plots.visible()[0])
+    assert back.NAME == "PSD" and back.mode(1) == "max hold"
+    assert np.allclose(back._traces[1].data, held, atol=1e-3) # a held trace comes back (float32)
+    assert back.ref is not None and back.ref[2] == back.unit
+    for bad, match in (("{}", "not a pyspecan state"), ('{"format": "pyspecan-state", "version": 9}', "version"),
+                       ("nope", "not valid json")):
+        with pytest.raises(ValueError, match=match):
+            c.load_state(bad)
+    broken = json.loads(text)
+    broken["plots"][0]["traces"]["2"]["y"] = "!!"
+    with pytest.raises(ValueError, match="base64"):
+        c.load_state(json.dumps(broken))
+    assert c.plots.get(c.plots.visible()[0]) is back # nothing changed by the failed recall
+
+
+def test_report_is_a_page_with_the_drawing_readout_table_and_limit_log(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    with pytest.raises(ValueError, match="nothing has been drawn"):
+        c.report()
+    pid = c.plots.visible()[0]
+    c.plots.get(pid).markers.add("peak")
+    c.plots.get(pid).markers.add("limit", level=-300.0)
+    c.command("next")
+    page = c.report("Bench & test <1>")
+    assert page.startswith("<!DOCTYPE html>") and "<title>Bench &amp; test &lt;1&gt;</title>" in page
+    assert "<polyline" in page and "RBW" in page and "Sample rate" in page and "10 kHz" in page
+    assert "Limit verdicts" in page and 'class="fail"' in page # the FAIL is marked
+    assert "<script" not in page and "http://" not in page.replace("http://www.w3.org/2000/svg", "")
+
+def test_report_draws_images_and_leaves_out_what_a_page_cannot_show():
+    from pyspecan.plots import report
+    from pyspecan.plots.frame import Band, Marker
+    img = np.arange(64, dtype=np.uint8).reshape(8, 8) * 4
+    ax = Axis(xmin=0, xmax=1, ymin=0, ymax=1, image=Image(img, cmap="hot"), xfmt="time", markers=[Marker(0.5, 0.5, "<m>")],
+              bands=[Band(0.1, 0.2, "#ff0000")])
+    svg = report.axis_svg(ax)
+    assert "data:image/png;base64," in svg and "&lt;m&gt;" in svg and "<rect" in svg
+    assert "not drawn" in report.axis_svg(Axis(projection="3d"))
+    assert "not drawn" in report.axis_svg(Axis(image=Image(img, scroll=True, rows=8)))
+    raw = report.png(np.zeros((3, 2, 3), np.uint8))
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n" and raw.endswith(b"IEND\xaeB`\x82")
+    # a log axis, a log y and nan points must not break the drawing
+    ax = Axis(xmin=10, xmax=1e5, ymin=-9, ymax=-3, xlog=True, yfmt="log10", traces=[Trace(np.array([-5.0, np.nan, -7.0]), np.array([10.0, 100.0, 1e4]))])
+    assert "<polyline" in report.axis_svg(ax) and "1e-6" in report.axis_svg(ax)
+
+
+def test_calibrate_reads_the_strongest_peak_as_a_known_power(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.command("next")
+    with pytest.raises(ValueError, match="power unit"):
+        c.calibrate(pid, -30.0) # dB/Hz: no power to read
+    c.set_plot(pid, "unit", "dBm")
+    c.set_plot(pid, "window", "rect")
+    c.command("next")
+    msg = c.calibrate(pid, -30.0)
+    assert "set to -30.00 dBm" in msg and c.plots.globals["cal_source"] == "manual"
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(-30.0, abs=1.0) # the 0 dBFS tone now reads -30 dBm
+    c.set_plot(pid, "unit", "dBuV")
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(-30.0 + 90 + 10 * np.log10(50), abs=1.0) # the same level in dBuV
+    with pytest.raises(ValueError):
+        c.calibrate("p99", -30.0)
+
+def test_transducer_table_adds_to_every_calibrated_unit(capture, tmp_path):
+    t = tmp_path / "cable.csv"
+    t.write_text("-5k, 3\n5k, 3\n") # a 3 dB cable
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.set_plot(pid, "unit", "dBm")
+    c.set_plot(pid, "window", "rect")
+    c.command("next")
+    plain = float(np.max(c.plots.get(pid).last))
+    c.setting("transducer", str(t))
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(plain + 3.0, abs=0.2)
+    assert "Transducer" in dict(c.latest[pid].readout)
+    c.set_plot(pid, "unit", "dBFS") # an uncalibrated unit has nothing to add the cable to
+    c.command("next")
+    assert float(np.max(c.plots.get(pid).last)) == pytest.approx(plain, abs=0.2)
+    with pytest.raises(ValueError):
+        c.setting("transducer", str(tmp_path / "missing.csv"))
+
+
+def test_record_on_trigger_writes_the_samples_around_each_event(capture, tmp_path):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    out = tmp_path / "caps"
+    assert "recording on trigger" in c.trigger_record(str(out), pre=0.06, post=0.05) # 600 samples before, 500 after
+    for _ in range(3):
+        c.command("next") # 500-sample blocks, no event: nothing is written
+    assert not list(out.glob("*")) and c.trigrec.files == []
+    c.command("trigger") # the event rides on the next block
+    assert len(c.trigrec.files) == 1 and c.trigrec.out is not None
+    c.command("next")
+    c.command("next")
+    assert c.trigrec.out is None # 500 samples after the trigger, then the file is closed
+    data = [p for p in out.glob("*.sigmf-data")]
+    meta = [p for p in out.glob("*.sigmf-meta")]
+    assert len(data) == 1 and len(meta) == 1
+    samples = data[0].stat().st_size // 8 # cf32
+    assert 1000 <= samples <= 2500 # the held blocks, the trigger's block and the ones after it
+    assert "off" in c.trigger_record("off") and c.trigrec is None
+    with pytest.raises(ValueError):
+        c.trigger_record(str(out), pre=-1)
+
+def test_record_on_trigger_that_fails_is_reported_and_stops(capture, tmp_path, capsys):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    c.trigger_record(str(tmp_path), pre=1e7) # more samples than it will hold at this rate
+    c.step()
+    assert c.trigrec is None and c.message.startswith("ERROR")
+    assert "trigger recording stopped" in capsys.readouterr().err or "million samples" in c.message
+
+
+def test_console_runs_a_script_and_stops_at_the_first_failure(capture, tmp_path, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder):
+        cmd_run = Console.cmd_run
+        cmd_wait = Console.cmd_wait
+        cmd_trigrec = Console.cmd_trigrec
+        cmd_calibrate = Console.cmd_calibrate
+        cmd_report = Console.cmd_report
+        execute = Console.execute
+        _need = Console._need
+        def __init__(self, model, **kw):
+            super().__init__(model, **kw)
+            self.commands = {"wait": ("", "", self.cmd_wait), "trigrec": ("", "", self.cmd_trigrec), "report": ("", "", self.cmd_report),
+                             "calibrate": ("", "", self.cmd_calibrate), "next": ("", "", lambda a: self.command("next"))}
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    page = tmp_path / "out.html"
+    ok = tmp_path / "ok.txt"
+    ok.write_text(f"# a measurement\nnext\n\nwait 0   # settle\nreport {page}\n")
+    c.cmd_run([str(ok)])
+    assert page.read_text().startswith("<!DOCTYPE html>") and "ran 5 lines" in capsys.readouterr().out
+    bad = tmp_path / "bad.txt"
+    bad.write_text(f"next\ncalibrate {pid} abc\nreport {tmp_path / 'never.html'}\n")
+    with pytest.raises(ValueError, match="line 2 failed, stopped there"):
+        c.cmd_run([str(bad)])
+    assert not (tmp_path / "never.html").exists() # nothing after the failure ran
+    assert not c.execute("bogus") and c.execute("   ") and c.execute("# only a comment")
+    with pytest.raises(ValueError):
+        c.cmd_wait(["abc"])
+    with pytest.raises(ValueError):
+        c.cmd_wait(["99999"])
+
+
+def test_marker_to_center_and_to_reference_level(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    mid = c.add_marker(pid, "peak")
+    with pytest.raises(ValueError, match="no position yet"):
+        c.marker_action(pid, mid, "to center")
+    c.command("next")
+    f, level = c.plots.get(pid).markers.positions[mid]
+    assert abs(f - 1000.0) < 100 # the stronger of the two tones
+    c.marker_action(pid, mid, "to ref")
+    assert c.plots.get(pid).ref_level == pytest.approx(round(level, 1), abs=0.05)
+    c.marker_action(pid, mid, "to center")
+    assert c.model.get_cf() == pytest.approx(f, abs=0.1)
+    pt = c.add_marker(pid, "point")
+    assert "to center" in [m for m in c.plots.get(pid).markers.describe() if m["id"] == pt][0]["actions"]
+    delta = c.add_marker(pid, "delta")
+    with pytest.raises(ValueError, match="no action"):
+        c.marker_action(pid, delta, "to center") # a delta marker has no position of its own to go to
+
+
+def test_listen_writes_the_demodulated_signal_to_a_wav_file(capture, tmp_path):
+    import wave
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    out = tmp_path / "listen.wav"
+    assert "listening to 1000 Hz as USB" in c.listen("usb", 1000.0, 2800.0, str(out)) # the capture's 1 kHz tone: the carrier, in USB
+    for _ in range(4):
+        c.command("next")
+    assert c.listener is not None
+    assert c.listen("off") == "listening off" and c.listener is None
+    with wave.open(str(out)) as w:
+        assert w.getframerate() == 48_000 and w.getnchannels() == 1 and w.getnframes() > 4 * 500 / FS * 48_000 * 0.8
+    with pytest.raises(ValueError, match="unknown mode"):
+        c.listen("qam")
+    if importlib.util.find_spec("sounddevice") is None:
+        with pytest.raises(ValueError, match="sounddevice"):
+            c.listen("am") # no speakers module in this environment
+    # a frequency outside the span stops listening and says so
+    c.listen("am", 1e6, None, str(tmp_path / "x.wav"))
+    c.step()
+    assert c.listener is None and c.message.startswith("ERROR")
+
+
+def test_a_console_line_keeps_the_backslashes_of_a_windows_path():
+    from pyspecan.controller.CUI.base import split_line
+    assert split_line(r'report C:\Users\me\out.html "a b" # note', windows=True) == ["report", r"C:\Users\me\out.html", "a b"]
+    assert split_line(r"open 'my file.cf32'", windows=True) == ["open", "my file.cf32"]
+    assert split_line(r'report a\ b "c d"', windows=False) == ["report", "a b", "c d"]
+    with pytest.raises(ValueError):
+        split_line('report "unclosed', windows=True)

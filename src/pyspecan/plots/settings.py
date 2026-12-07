@@ -9,6 +9,9 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from . import colormap
+from .parse import antenna_text, baud_text, freq_text
+
 KINDS = ("number", "int", "text", "select", "check")
 SCOPES = ("plot", "link", "global") # where a value lives: in the plot, shared by its link group, shared by every plot
 
@@ -86,10 +89,6 @@ def override(settings: tuple, **changes) -> tuple:
 def without(settings: tuple, *keys) -> tuple:
     return tuple(s for s in settings if s.key not in keys)
 
-def grouped(settings: tuple, **changes) -> tuple:
-    """Copy of `settings` with the same changes for every one: grouped(S, group="Trace")"""
-    return tuple(s.with_(**changes) for s in settings)
-
 def by_key(settings, key: str) -> Setting | None:
     return next((s for s in settings if s.key == key), None)
 
@@ -128,24 +127,19 @@ def time_text(value) -> str:
     parse_time(value)
     return str(value).strip()
 
-def _freq_text(value) -> str:
-    """coerce for a frequency like '1.2M', blank stays blank"""
-    from ..obj import Frequency
-    s = str(value).strip()
-    if s:
-        Frequency.get(s)
-    return s
+# the colors of an image
+SETTING_CMAP = Setting("cmap", "Colors", "select", default="magma", options=tuple(colormap.names()), help="image color map", group="Display")
 
 # the signal the DSP plots analyse (pyspecan.plots.dsp), shared by every plot: picking a signal's box on any
 # spectrum selects it for all of them
 ANALYSIS_SETTINGS = (
-    Setting("dsp_freq", "Signal freq", "text", default="", coerce=_freq_text, hint="strongest", flags=("--dsp_freq",),
+    Setting("dsp_freq", "Signal freq", "text", default="", coerce=freq_text, hint="strongest", flags=("--dsp_freq",),
             scope="global", group="Analysis", help="center of the signal the DSP plots analyse, blank for the strongest found"),
-    Setting("dsp_bw", "Signal BW", "text", default="", coerce=_freq_text, hint="as found", flags=("--dsp_bw",),
+    Setting("dsp_bw", "Signal BW", "text", default="", coerce=freq_text, hint="as found", flags=("--dsp_bw",),
             scope="global", group="Analysis", help="its bandwidth, blank for the width the signal search found"),
     Setting("dsp_mod", "Modulation", "select", default="auto", options=("auto", "bpsk", "qpsk", "8psk", "16QAM", "64QAM"),
             flags=("--dsp_mod",), scope="global", group="Analysis", help="the constellation to lock to, 'auto' finds it"),
-    Setting("dsp_baud", "Symbol rate", "text", default="", coerce=_freq_text, hint="auto", flags=("--dsp_baud",),
+    Setting("dsp_baud", "Symbol rate", "text", default="", coerce=baud_text, hint="auto", flags=("--dsp_baud",),
             scope="global", group="Analysis", help="symbol rate when known, like 50k, blank to find it"),
 )
 
@@ -153,6 +147,15 @@ ANALYSIS_SETTINGS = (
 GLOBAL_SETTINGS = (
     Setting("cal_db", "Cal (dBm @ 0 dBFS)", "number", default=0.0, step=1, reset=True, flags=("--cal_db",), scope="global", group="Calibration",
             help="dBm reading of a full scale tone, for the dBm units"),
+    Setting("cal_source", "Cal source", "select", default="auto", options=("auto", "manual"), reset=True, flags=("--cal_source",),
+            scope="global", group="Calibration",
+            help="auto: the radio's own level calibration (pysdrlib) when it has one, else Cal; manual: always Cal"),
     Setting("ext_gain", "Ext gain (dB)", "number", default=0.0, step=1, reset=True, flags=("--ext_gain",), scope="global", group="Calibration",
             help="gain ahead of the receiver, removed from dBm readings"),
+    Setting("transducer", "Transducer", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--transducer",), scope="global",
+            group="Calibration", help="a CSV of 'frequency, dB' points added to every calibrated level (dBm, dBmV, dBuV, dBuV/m): a cable's "
+            "loss as a positive number, a preamp's gain as a negative one; interpolated, held at its ends"),
+    Setting("antenna", "Antenna factor", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--antenna",), scope="global",
+            group="Calibration", help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
+            "interpolated between points"),
 ) + (ANALYSIS_SETTINGS if HAVE_RPPS else ())

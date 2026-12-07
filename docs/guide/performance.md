@@ -24,7 +24,7 @@ does not wait for it, but the machine does the work.
   computed once a block) and the DSP plots one signal search and lock, so together they cost less than the sum.
 - A heavy plot's "Update every" set to N renders every Nth block and skips the ones between, so the rest of the layout
   keeps up.
-- `-st` (ms of samples a tick reads) and `--show` (ms between frames) set the update rate: lower both for a faster
+- `-st` / `--sweep_time` (the time of samples a tick reads: milliseconds, or with a unit, `0.1s`) and `--show` (ms between frames) set the update rate: lower both for a faster
   scope, raise `-st` to read more of a fast radio per frame. Blocks hold at most `--max_fft` realtime frames and
   `--block_max` samples.
 - A live radio's recording keeps every sample even when the display skips blocks.

@@ -12,6 +12,7 @@ runs them, and the guides show them in full.
 | layout.py, layout.json | Tabs of split plots from JSON and from `--plot` / `--row` / `--tab` items, applied, rearranged and saved back | [Layouts](guide/layouts.md#from-python) |
 | extension.py | A plot and a marker kind of your own, rendered on a block held in memory | [Extending](guide/extending.md#a-plot-and-a-marker-kind) |
 | gated.py | A gated PSD against a free running one on a bursty carrier, and a Marker Trend of its channel power | [Plots and measurements](guide/plots.md#gated-spectrum-and-marker-trend) |
+| limits.py | A carrier and a spur in dBuV against a stepped limit mask, and the log of its verdicts | [Plots and measurements](guide/plots.md#levels-units-and-calibration) |
 | dsp.py | The `signals` marker finding two signals, the Constellation locking to the QPSK one | [DSP plots](guide/dsp.md#from-python) |
 | bursts.py | Waveform ID finding a TDMA signal's period, Bursts demodulating each burst (waiting for the background analysis) | [DSP plots](guide/dsp.md#from-python) |
 

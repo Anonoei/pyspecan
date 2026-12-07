@@ -110,3 +110,47 @@ def test_specan_says_what_to_use_for_moved_options():
     from pyspecan import SpecAn
     with pytest.raises(TypeError, match="tcp_host"):
         SpecAn("cui", "tcpiq", host="x")
+
+def test_specan_can_be_built_without_running(tmp_path):
+    import numpy as np
+
+    from pyspecan import SpecAn
+    path = tmp_path / "x.cf32"
+    np.zeros(4096, dtype=np.complex64).tofile(path)
+    app = SpecAn("cui", "file", run=False, path=str(path), fmt="cf32", Fs="1M", nfft=256) # no prompt, nothing to type to
+    assert app.model.get_nfft() == 256 and app.controller.plots is not None
+
+
+def test_sweep_time_reads_milliseconds_and_units():
+    from pysdrlib import units
+
+    from pyspecan.utils.units import parse_ms
+    assert parse_ms("50") == 50 and parse_ms(12.5) == 12.5 and parse_ms("0.5s") == 500 and parse_ms("2m") == 120000
+    assert parse_ms("250us") == 0.25
+    with pytest.raises(units.UnitError, match="milliseconds"):
+        parse_ms("soon")
+    assert units.parse_time("5") == 5 # pysdrlib's own is as it was: a number alone is seconds
+    ns = m.parse_args(["-v", "cui", "-s", "live", "--sweep_time", "0.1s"])
+    assert ns.sweep_time == 100
+
+def test_device_options_say_what_radio_is_asked_for():
+    from pyspecan.model.sink.options import Request, request
+    assert request({"device": "sim"}) == Request("sim")
+    assert request({"device": "hackrf", "serial": "7", "init": ["n=3"], "arg": ["path=x"]}) == \
+        Request("hackrf", "7", None, {"n": 3}, {"path": "x"})
+    assert request({"device": "hackrf@12", "remote": "radiohost:5556"}) == Request("radiohost:5556/hackrf@12", "12")
+    assert request({"remote": "radiohost"}) == Request("radiohost/")
+    assert request({"device": "hackrf", "remote": "radiohost", "serial": "9"}).target == "radiohost/hackrf@9"
+    with pytest.raises(ValueError, match="--remote"):
+        request({"device": "radiohost/sim-0", "remote": "other"})
+    with pytest.raises(ValueError, match="KEY=VALUE"):
+        request({"init": ["oops"]})
+
+def test_the_device_flags_are_on_the_live_parser():
+    ns = m.parse_args(["-v", "cui", "-s", "live", "-d", "sim", "--label", "x", "--init", "a=1", "--arg", "b=2", "--remote", "h"])
+    assert (ns.device, ns.label, ns.init, ns.arg, ns.remote) == ("sim", "x", ["a=1"], ["b=2"], "h")
+
+def test_idle_release_is_a_time():
+    assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "5m"]).idle_release == 300000
+    assert m.parse_args(["-v", "web", "-s", "live"]).idle_release == 300000 # 5 minutes unless said otherwise
+    assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "0"]).idle_release == 0

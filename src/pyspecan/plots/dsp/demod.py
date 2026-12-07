@@ -18,10 +18,11 @@ from ..frame import (
     TableRow,
     Trace,
 )
-from ..freq import SETTING_CMAP
 from ..reduce import accumulate, density, log_image
-from ..settings import Setting
+from ..settings import SETTING_CMAP, Setting
 from .common import PATH_UP, SETTING_DECAY, DSPPlot, error_summary, eye_points
+
+LIM = 1.5 # half range of an empty constellation
 
 
 @plot("Constellation")
@@ -46,11 +47,10 @@ class Constellation(DSPPlot):
         Setting("count", "Symbols", "int", default=1000, min=16, max=20000, step=100, group="Display", help="latest symbols shown"),
     )
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        lim = 1.5
-        if lk is None:
-            return self.empty([Axis(xmin=-lim, xmax=lim, ymin=-lim, ymax=lim, square=True, xlabel="I", ylabel="Q")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(xmin=-LIM, xmax=LIM, ymin=-LIM, ymax=LIM, square=True, xlabel="I", ylabel="Q")]
+
+    def compute(self, sel, lk):
         s = lk.syms[-self.count:]
         lim = max(1.5, 1.2 * float(np.max(np.abs(lk.points)))) # type: ignore
         return Frame([Axis(
@@ -81,11 +81,10 @@ class VectorDiagram(DSPPlot):
         Setting("marks", "Mark symbols", "check", default=True, group="Display", help="mark the symbol instants"),
     )
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        lim = 1.5
-        if lk is None:
-            return self.empty([Axis(xmin=-lim, xmax=lim, ymin=-lim, ymax=lim, square=True, xlabel="I", ylabel="Q")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(xmin=-LIM, xmax=LIM, ymin=-LIM, ymax=LIM, square=True, xlabel="I", ylabel="Q")]
+
+    def compute(self, sel, lk):
         n = min(self.count, len(lk.syms))
         k0 = len(lk.syms) - n
         t, z = lk.rpps.matched(PATH_UP) # type: ignore
@@ -137,11 +136,10 @@ class ConstellationDensity(DSPPlot):
         if key == "bins":
             self.hist = None
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        lim = 1.5
-        if lk is None:
-            return self.empty([Axis(xmin=-lim, xmax=lim, ymin=-lim, ymax=lim, square=True, xlabel="I", ylabel="Q")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(xmin=-LIM, xmax=LIM, ymin=-LIM, ymax=LIM, square=True, xlabel="I", ylabel="Q")]
+
+    def compute(self, sel, lk):
         lim = max(1.5, 1.3 * float(np.max(np.abs(lk.points))))
         h = density(lk.syms.imag, lk.syms.real, self.bins, self.bins, (-lim, lim), (-lim, lim)) # type: ignore # row 0: +Q
         self.hist = accumulate(self.hist, h, self.decay) # type: ignore
@@ -171,12 +169,10 @@ class Constellation3D(DSPPlot):
         Setting("path", "Path", "check", default=True, group="Display", help="the waveform between the symbols"),
     )
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        lim = 1.5
-        if lk is None:
-            return self.empty([Axis(projection="3d", aspect=(3, 1, 1), xmin=0, xmax=1, ymin=-lim, ymax=lim, zmin=-lim, zmax=lim,
-                                    xlabel="Symbols", ylabel="I")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(projection="3d", aspect=(3, 1, 1), xmin=0, xmax=1, ymin=-LIM, ymax=LIM, zmin=-LIM, zmax=LIM, xlabel="Symbols", ylabel="I")]
+
+    def compute(self, sel, lk):
         lim = max(1.5, 1.2 * float(np.max(np.abs(lk.points))))
         n = min(self.count, len(lk.syms))
         k0 = len(lk.syms) - n
@@ -230,10 +226,10 @@ class EyeDiagram(DSPPlot):
         if key in ("cols", "rows"):
             self.hist = None
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(xmin=0, xmax=2, ymin=-1.5, ymax=1.5, xlabel="Symbols", ylabel=c) for c in ("I", "Q")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(xmin=0, xmax=2, ymin=-1.5, ymax=1.5, xlabel="Symbols", ylabel=c) for c in ("I", "Q")]
+
+    def compute(self, sel, lk):
         u, z = eye_points(lk, self.cols)
         lim = 1.6 * float(max(np.max(np.abs(lk.points.real)), np.max(np.abs(lk.points.imag)), 0.5))
         rng = [[-lim, lim], [0.0, 2.0]]
@@ -263,10 +259,10 @@ class SymbolTable(DSPPlot):
         Setting("count", "Symbols", "int", default=128, min=8, max=2048, step=8, group="Display", help="latest symbols listed"),
     )
 
-    def render(self):
-        sel, lk, why = self.analyse()
-        if lk is None:
-            return self.empty([Axis(ylabel="Symbol")], sel, why)
+    def empty_axes(self) -> list[Axis]:
+        return [Axis(ylabel="Symbol")]
+
+    def compute(self, sel, lk):
         idx = np.argmin(np.abs(lk.syms[:, None] - lk.points[None, :]), axis=1)
         n = min(self.count, len(idx))
         first = len(idx) - n

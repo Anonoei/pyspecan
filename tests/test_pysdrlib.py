@@ -60,15 +60,15 @@ def _sigmf(tmp_path, rate=2e6, freq=433.92e6):
 def test_a_sigmf_recording_brings_its_rate_and_frequency(tmp_path):
     meta = _sigmf(tmp_path)
     sink = GetModel(Sink.FILE)(path=str(meta), nfft=256).sink
-    assert sink.get_fs().raw == 2e6 and sink.get_cf().raw == 433.92e6 and sink.max_samp == 4096
+    assert sink.get_fs() == 2e6 and sink.get_cf() == 433.92e6 and sink.max_samp == 4096
     assert sink.next(4096) and np.allclose(sink.samples, tones())
 
 def test_rate_and_frequency_given_at_launch_win_over_the_recording_then_the_next_file_brings_its_own(tmp_path):
     meta = _sigmf(tmp_path)
     sink = GetModel(Sink.FILE)(path=str(meta), Fs="1M", cf="100M", nfft=256).sink
-    assert sink.get_fs().raw == 1e6 and sink.get_cf().raw == 100e6
+    assert sink.get_fs() == 1e6 and sink.get_cf() == 100e6
     sink.set_path(meta) # opened later: the recording's
-    assert sink.get_fs().raw == 2e6 and sink.get_cf().raw == 433.92e6
+    assert sink.get_fs() == 2e6 and sink.get_cf() == 433.92e6
 
 def test_seeking_clamps_to_the_file(tmp_path):
     tones().tofile(tmp_path / "c.cfile")
@@ -272,9 +272,9 @@ def test_tcpiq_shows_the_rate_samples_arrive_at_and_uses_it_when_asked():
         st = c.get_status()["stream"]
         assert st["peer"] and st["declared"] == 1e6 and st["mismatch"]
         assert st["measured"] == pytest.approx(rate, rel=0.05)
-        assert m.get_fs().raw == 1e6 # shown, not applied
+        assert m.get_fs() == 1e6 # shown, not applied
         c.setting("fs", "measured")
-        assert m.get_fs().raw == pytest.approx(rate, rel=0.05) and m.get_fs().raw == float(f"{m.get_fs().raw:.4g}")
+        assert m.get_fs() == pytest.approx(rate, rel=0.05) and m.get_fs() == float(f"{m.get_fs():.4g}")
         assert not c.get_status()["stream"]["mismatch"]
     finally:
         stop.set()
@@ -324,7 +324,7 @@ def test_the_sweep_finds_a_carrier_outside_the_tuned_span_and_tunes_back(tone_ra
     assert plot.last[far].max() < plot.last.max() - 40 # and nowhere else: each step hears only what it covers
     assert tone_radio.sink.dev.get_rx_freq() == 100e6 and tone_radio.sink._next_index is None # tuned back, a break
     c.step() # and the next block is back at the center frequency
-    assert c.sink.get_cf().raw == 100e6
+    assert c.sink.get_cf() == 100e6
 
 def test_a_sweep_is_not_offered_for_a_file_and_says_why_without_control(tmp_path, tone_radio):
     tones().tofile(tmp_path / "c.cfile")
@@ -366,3 +366,94 @@ def test_tcpiq_says_where_in_its_log_line(caplog):
         assert m.sink.address.startswith("0.0.0.0:") and not m.sink.address.endswith(":0")
     finally:
         m.sink.close()
+
+
+def test_a_radio_can_be_chosen_by_label_with_arguments_of_its_own():
+    m = GetModel(Sink.LIVE)(device="sim", label="sim", Fs="1M", cf="100M", nfft=256)
+    try:
+        assert m.sink.label == "sim" and m.sink.ready()
+    finally:
+        m.sink.close()
+    with pytest.raises(ValueError, match="KEY=VALUE"):
+        GetModel(Sink.LIVE)(device="sim", init=["oops"])
+
+def test_segments_parse_and_say_what_is_wrong():
+    from pyspecan.plots.sweep import Segment, parse_segments
+    assert parse_segments("") == []
+    assert parse_segments("30M-230M:cispr;230M-1G:120k:8;1G-2G") == [
+        Segment(30e6, 230e6, None, "C/D"), Segment(230e6, 1e9, 120e3, None, 8), Segment(1e9, 2e9)]
+    assert parse_segments("1G-2G:1M")[0].rbw == 1e6 # M is mega whatever the case of the rest
+    assert parse_segments("9k-150k:cispr-a")[0].band == "A" and parse_segments("1G-2G:cispr")[0].band == "E"
+    for bad in ("30M", "230M-30M", "1G-2G;1.5G-3G", "1M-2M:0", "1M-2M:auto:x", "1M-2M:a:b:c", "1M-2M:cispr-z"):
+        with pytest.raises(ValueError):
+            parse_segments(bad)
+
+def test_a_segmented_sweep_measures_each_range_with_its_own_resolution(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    pid = c.add_plot("Sweep")
+    c.set_plot(pid, "segments", "98M-99M:2k:2;101M-102M:8k:2")
+    c.step()
+    plot = c.plots.get(pid)
+    frame = c.latest[pid]
+    freqs, widths = plot.bin_freqs(len(plot.last)), plot._widths
+    assert freqs[0] >= 98e6 and freqs[-1] <= 102e6 and not ((freqs > 99.05e6) & (freqs < 100.95e6)).any() # the gap is not measured
+    assert len(widths) == len(freqs) and widths.min() < widths.max()
+    assert frame.axes[0].xmin == 98e6 and frame.axes[0].xmax == 102e6
+    assert dict(frame.readout)["RBW"].count("/") == 1 # two resolution bandwidths
+    peak = freqs[np.argmax(plot.last)]
+    assert abs(peak - 101.2e6) < 10e3
+    # a marker works on the uneven grid: the peak is found where the carrier is, and its band power is a sum over the bins' own widths
+    plot.markers.add("peak", rank=1)
+    plot.markers.add("channel", freq="101.2M", bw="200k")
+    c.step()
+    values = plot.marker_values
+    assert abs(values["M1 freq"][0] - 101.2e6) < 10e3
+    assert values["M2 power"][0] == pytest.approx(-10.0, abs=0.5) # the carrier's power: the sum over each bin's own width
+    with pytest.raises(ValueError, match="different RBWs"):
+        plot.bin_rbw()
+    c.set_plot(pid, "unit", "dBm/Hz")
+    c.step() # in a density the levels need no one RBW
+    assert len(plot.last) == len(plot._widths)
+
+def test_an_emi_scan_sweeps_cispr_bands_and_measures_its_peaks_with_detectors(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    assert "EMI Scan" in c.plot_types
+    pid = c.add_plot("EMI Scan")
+    for key, value in (("segments", "98M-103M:cispr-cd"), ("unit", "dBuV"), ("dwell", "100"), ("peaks", 2),
+                       ("limit", "CISPR 32 B conducted QP"), ("margin", -6.0)):
+        c.set_plot(pid, key, value)
+    c.step()
+    plot = c.plots.get(pid)
+    frame = c.latest[pid]
+    assert dict(frame.readout)["RBW"] == "120 kHz" and any(t.name == "limit" for t in frame.axes[0].traces)
+    plot.act("final")
+    assert plot.finals and abs(plot.finals[0]["freq"] - 101.2e6) < 130e3
+    r = plot.finals[0]
+    assert r["peak"] >= r["quasi-peak"] - 0.5 and r["quasi-peak"] >= r["average"] - 0.5 # a steady carrier: the three agree
+    assert r["peak"] == pytest.approx(plot.last.max(), abs=3.0)
+    c.step()
+    frame = c.latest[pid]
+    assert any("PK" in v and "QP" in v and "AV" in v for _, v in frame.readout)
+    assert frame.table is not None and frame.table.columns[0] == "Frequency" and len(frame.table.rows) == len(plot.finals)
+    assert all(r["margin"] == pytest.approx(r["limit"] - r["quasi-peak"]) for r in plot.finals) # the limit's detector is the quasi-peak
+    plot.act("clear final")
+    assert plot.finals == []
+    plot.reset()
+    with pytest.raises(ValueError, match="sweep first"):
+        plot.act("final")
+
+def test_an_unwatched_local_radio_stops_streaming_and_starts_again(tone_radio):
+    class Unwatched(Recorder):
+        watched = False
+        def can_stream(self):
+            return self.watched
+    c = Unwatched(tone_radio, nfft=1024, idle_release=1)
+    c.idle_after = 0.0
+    c.playing = True
+    assert c.tick() and tone_radio.sink.dev.state["rx"]
+    c.watch_idle(); c.watch_idle()
+    assert c.idled and not tone_radio.sink.dev.state["rx"] # open, not streaming
+    c.watched = True
+    c.watch_idle()
+    assert not c.idled and tone_radio.sink.dev.state["rx"] and not c.message
+    assert c.tick() # blocks again

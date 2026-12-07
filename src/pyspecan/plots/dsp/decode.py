@@ -6,9 +6,10 @@ import numpy as np
 
 from ..base import About, Plot, plot
 from ..frame import GREEN, LINE, RED, Axis, Frame, Table, TableRow, Trace
-from ..freq import fmt_hz, freq_text, hz
+from ..parse import baud_text, fmt_hz, freq_text, hz
 from ..settings import Setting
-from .analyzer import analyzer
+from . import standards
+from .analyzer import analyzer, baud_of, fmt_baud
 
 HISTORY = 200 # blocks the message counts are drawn over
 EPOCH_PLAUSIBLE = 946684800.0 # 2000-01-01: a time later than this is a date, earlier is seconds into a file
@@ -39,7 +40,7 @@ def when(t: float | None) -> str:
     if t is None:
         return ""
     if t > EPOCH_PLAUSIBLE:
-        return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M:%S.%f")
+        return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%H:%M:%S.%f")
     return f"{t:.6f} s"
 
 def fields_text(fields: dict, most: int = 8) -> str:
@@ -64,16 +65,21 @@ class Decode(Plot):
              'Check an LTE or NR cell to its MIB and SIB1', 'See whether a link decodes, and how often a check fails'),
         # decoding ax25/afsk1200 (tools/benchmark.py's choice); other profiles cost what their decoding does, which the
         # "Load" readout says (LTE / NR to SIB1 near real time on their own). No profile costs nothing
-        cost=7, # (its work comes in bursts: the median runs 5-10)
+        cost=1, # (its work comes in bursts: the median runs 0.5-0.8, a block that decodes costs up to 18)
     )
     SETTINGS = (
         Setting("profile", "Profile", "text", default="", coerce=_profile, hint="none: list them", reset=True,
                 group="Decode", help="the rpps profile to decode with (adsb/mode_s, ble/adv, lte/downlink...)"),
+        Setting("standard", "Standard", "select", default="", options=("", *standards.NAMES), reset=True, group="Decode",
+                help="a wireless standard: its profile, and with a channel number its frequency (Wi-Fi, BLE, ZigBee); the "
+                     "cellular ones decode the tuned frequency. A Profile or Channel set below wins"),
+        Setting("number", "Channel number", "int", default=0, min=0, max=200, reset=True, group="Decode",
+                help="the standard's channel (Wi-Fi 6, BLE 38, ZigBee 15); 0: its default"),
         Setting("channel", "Channel", "text", default="", coerce=freq_text, hint="center", reset=True, group="Decode",
                 help="the signal's frequency, blank for the center frequency"),
         Setting("follow", "Follow selection", "check", default=False, reset=True, group="Decode",
                 help="decode the signal the DSP plots analyse (the Analysis settings, or a box clicked) instead"),
-        Setting("baud", "Symbol rate", "text", default="", coerce=freq_text, hint="profile's", reset=True, group="Decode",
+        Setting("baud", "Symbol rate", "text", default="", coerce=baud_text, hint="profile's", reset=True, group="Decode",
                 help="for a profile that leaves it open (DVB-S/S2, CCSDS): blank measures it on the selected signal"),
         Setting("kinds", "Kinds", "text", default="", coerce=_kinds, hint="all", reset=True, group="Decode",
                 help="the message kinds wanted, comma separated (pbch, pdsch...): the steps the others need do not run"),
@@ -97,8 +103,12 @@ class Decode(Plot):
         if dec is not None:
             try:
                 self.msgs.extend(dec.close())
-            except Exception:
-                pass
+            except Exception as e: # pylint: disable=broad-exception-caught
+                self._error = f"closing the decoder: {type(e).__name__}: {e}" # shown in the readout
+
+    def active_profile(self) -> str:
+        """The profile set, or the standard's"""
+        return self.profile or (standards.standard(self.standard).profile if self.standard else "") # type: ignore
 
     def _channel(self) -> tuple[float, float | None, str]:
         """(offset from the center, the channel's width or None, what it is for the readout)"""
@@ -108,24 +118,30 @@ class Decode(Plot):
             if sel is None:
                 raise LookupError("no signal selected")
             return sel.freq - cf, sel.width, f"{fmt_hz(sel.freq)}, {fmt_hz(sel.width)} (selection)"
-        f = hz(self.channel, cf)
+        f = hz(self.channel, 0.0)
+        if not f and self.standard: # type: ignore
+            f = standards.frequency(self.standard, int(self.number)) or 0.0 # type: ignore
+        f = f or cf
+        lo, hi = self.source.freq_range()
+        if not lo <= f <= hi:
+            raise ValueError(f"{fmt_hz(f)} is outside the span {fmt_hz(lo)} to {fmt_hz(hi)}: tune the center frequency there")
         return f - cf, None, fmt_hz(f)
 
     def decoder(self, offset: float, bw):
         """The Decoder for these settings, a new one when they (or the source's tuning) changed"""
         from rpps.profile import Decoder
         fs, cf = self.source.fs, self.source.cf
-        baud = hz(self.baud, 0.0) if self.baud else None
+        baud = baud_of(self.baud)
         kinds = [k.strip() for k in self.kinds.split(",") if k.strip()] or None
-        key = (self.profile, baud, tuple(kinds or ()), round(offset, 1), bw, fs, cf, self.fill, self.source.epoch)
+        key = (self.active_profile(), baud, tuple(kinds or ()), round(offset, 1), bw, fs, cf, self.fill, self.source.epoch)
         if key != self._key:
             self.close()
             self._key = key
-            self._dec = Decoder(self.profile, fs, offset=offset, cf=cf, baud=baud, bw=bw, fill=self.fill, kinds=kinds)
+            self._dec = Decoder(self.active_profile(), fs, offset=offset, cf=cf, baud=baud, bw=bw, fill=self.fill, kinds=kinds)
         return self._dec
 
     def render(self):
-        if not self.profile:
+        if not self.active_profile():
             return self.catalogue()
         x = np.asarray(self.source.samples)
         if not len(x):
@@ -141,8 +157,9 @@ class Decode(Plot):
             failed = len(new) - good
             self._error = ""
         except Exception as e: # a rate too low for the profile, a kind it does not give, nothing selected...
+            self.close() # the decoder and its queued messages, not leaked
+            self._key = None
             self._error = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, LookupError)) else str(e)
-            self._key, self._dec = None, None
         self.counts.append((good, failed))
         return self.frame(where)
 
@@ -153,7 +170,9 @@ class Decode(Plot):
         ax = Axis(xmin=-(HISTORY - 1.0), xmax=0.0, ymin=0.0, ymax=top, xlabel="Blocks ago", ylabel="Messages",
                   traces=[Trace(counts[:, 0], k, color=GREEN, name="good"), Trace(counts[:, 1], k, color=RED, name="failed")]
                   if len(counts) else [])
-        readout = [("Profile", self.profile)]
+        readout = [("Profile", self.active_profile())]
+        if self.standard: # type: ignore
+            readout.insert(0, ("Standard", self.standard)) # type: ignore
         if where:
             readout.append(("Channel", where))
         if self._error:
@@ -164,7 +183,7 @@ class Decode(Plot):
             readout.append(("State", f"{state}: {st['why']}" if st.get("why") else state))
             readout.append(("Messages", f"{st.get('good', 0)} good, {st.get('failed', 0)} failed"))
             if st.get("baud"):
-                readout.append(("Rate", fmt_hz(st["baud"]).replace("Hz", "Bd")))
+                readout.append(("Rate", fmt_baud(st["baud"])))
             if st.get("load") is not None:
                 load = st["load"]
                 readout.append(("Load", f"{load:.0%}" + (" - can't keep up" if load > 1 else "")))

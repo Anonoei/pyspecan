@@ -5,21 +5,23 @@ frames reach the main thread through a queue (tk widgets must not be touched fro
 the playback thread).
 """
 import collections
-import math
 import signal
 import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 
+from pysdrlib import units
+
 from ... import logger
 from ...backend.tk import theme as theme_tk
 from ...model.model import Model
 from ...plots import GLOBAL_SETTINGS
-from ...plots.base import about_text
+from ...plots.format import about_text
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args, dialog
 from ...view.tkGUI.base import View as GUI
+from ...view.tkGUI.base import ViewConfig
 from ...view.tkGUI.tooltip import Tooltip
 from ..base import Controller as _Controller
 from .panels import PanelController
@@ -28,17 +30,15 @@ from .sink import Sink
 POLL = 20 # [ms] between checks for new frames
 LAYOUT_FILES = [("pyspecan layout", "*.json"), ("All files", "*")]
 
-class TkConfig:
-    theme = "Dark"
-
 def args_ctrl(parser):
     ctrl = args.get_group(parser, "View (tkGUI)")
-    ctrl.add_argument("--theme", default=TkConfig.theme, choices=[k for k in theme_tk.theme.keys()])
+    ctrl.add_argument("--theme", default=ViewConfig.theme, choices=[k for k in theme_tk.theme.keys()])
     return ctrl
 
 class Controller(_Controller):
     """tkGUI Controller"""
     FEATURES = {LINE, SCATTER, IMAGE, THREE_D}
+    CONSOLE_STATUS = True
 
     def __init__(self, model: Model, view: GUI, sink, **kwargs):
         super().__init__(model, view, **kwargs)
@@ -64,7 +64,7 @@ class Controller(_Controller):
             entry.bind("<Return>", lambda e, k=key: self.commit(k))
             entry.bind("<FocusOut>", lambda e, k=key: self.commit(k) if self._var(k).get() != self._shown.get(k) else None)
 
-        style = kwargs.get("theme", TkConfig.theme)
+        style = kwargs.get("theme", ViewConfig.theme)
         theme_tk.get(style)(self.view.root) # pyright: ignore[reportCallIssue]
 
         self.global_vars: dict[str, tk.StringVar] = {}
@@ -169,9 +169,9 @@ class Controller(_Controller):
         v, m = self.view, self.model
         v.tb_var_sweep.set(f"{m.get_sweep_time():02.3f}")
         v.tb_var_show.set(f"{self.time_show:02.3f}")
-        v.cl_var_fs.set(str(m.get_fs()))
-        v.cl_var_cf.set(str(m.get_cf()))
-        v.cl_var_nfft_exp.set(str(int(math.log2(m.get_nfft()))))
+        v.cl_var_fs.set(units.format(m.get_fs(), "Hz"))
+        v.cl_var_cf.set(units.format(m.get_cf(), "Hz"))
+        v.cl_var_nfft_exp.set(str(m.get_nfft().bit_length() - 1))
         v.cl_lbl_nfft.config(text=str(m.get_nfft()))
         v.cl_var_overlap.set(f"{m.get_overlap():.2f}")
         v.cl_lbl_block_size.configure(text=str(m.get_block_size()))
@@ -211,7 +211,7 @@ class Controller(_Controller):
     def save_layout_dialog(self):
         path = dialog.save_file("Save layout", LAYOUT_FILES, ".json")
         if path is None:
-            return
+            return None
         try:
             path.write_text(self.save_layout() + "\n")
         except OSError as e:

@@ -6,8 +6,7 @@ from pysdrlib import File as _File
 from pysdrlib import Formats as _Formats
 from pysdrlib import err as _err
 
-from ...obj import Frequency
-from .sink import Sink, SinkConfig
+from .sink import Sink
 
 # IQ formats only: real formats would yield real samples
 FORMATS = [f.name for f in _Formats if f.is_complex]
@@ -41,13 +40,13 @@ class SinkFile(Sink):
     )
     def __init__(self, model, **kwargs):
         super().__init__(model, **kwargs)
-        fmt = kwargs.get("fmt", None)
+        fmt = kwargs.get("fmt")
         self.fmt = None if fmt is None else format_name(fmt) # the format asked for, None: each file's own (SigMF, extension)
         # rate and frequency given at launch hold for the file given with them, over what its SigMF metadata says
-        self.given = {"Fs": int(self._Fs.raw) != int(SinkConfig.Fs), "cf": int(self._cf.raw) != int(SinkConfig.cf)}
+        self.given = dict(self.asked)
         self.note = "" # what was assumed about the file, for the views to say
         self.dev = _File(fmt=self.fmt or DEFAULT_FORMAT)
-        self.set_path(kwargs.get("path", None))
+        self.set_path(kwargs.get("path"))
         self.given = {"Fs": False, "cf": False} # a file opened later brings its own
 
     def show(self, ind=0):
@@ -78,9 +77,9 @@ class SinkFile(Sink):
             old.close()
         self.dev = dev
         if dev.rate and not self.given["Fs"]:
-            self._Fs = self._valid_fs(Frequency.get(dev.rate))
+            self.adopt(fs=dev.rate)
         if dev.freq is not None and not self.given["cf"]:
-            self._cf = Frequency.get(dev.freq)
+            self.adopt(cf=dev.freq)
         self.reset()
 
     def get_fmt(self):
@@ -100,17 +99,18 @@ class SinkFile(Sink):
         self.dev.reset()
 
     def next(self, count: int):
+        """The next `count` samples; the last block of a file is whatever is left (shorter), plots handle short blocks"""
         at = self.dev.cur_samp
-        try:
-            self._samples = self.dev.next(count) # opens the file on the first read
-        except _err.Overflow: # the end
+        samples = self.dev.read(count) # opens the file on the first read; at the end what is left, then nothing
+        if not len(samples):
             return False
+        self.deliver(samples)
         self._placed(at)
         return True
 
     def prev(self, count: int):
         try:
-            self._samples = self.dev.prev(count)
+            self.deliver(self.dev.prev(count))
         except _err.Overflow: # the start
             return False
         self._placed(self.dev.cur_samp)
@@ -120,7 +120,7 @@ class SinkFile(Sink):
         """The block starts at sample `at`: its time is a SigMF recording's start plus that, else seconds into the file"""
         self.block_index = at
         start = self.dev.meta.start_time if self.dev.meta is not None else None
-        self.block_time = (start or 0.0) + at / self.get_fs().raw
+        self.block_time = (start or 0.0) + at / self.get_fs()
 
     def seek(self, samp: int):
         """Jump to sample `samp`"""
@@ -136,11 +136,9 @@ class SinkFile(Sink):
         return self.dev.percent()
 
     def cur_time(self):
-        return self.dev.cur_samp/self.get_fs().raw
+        return self.dev.cur_samp/self.get_fs()
     def tot_time(self):
-        return self.dev.max_samp/self.get_fs().raw
-    def skip_time(self, s):
-        self.seek(self.dev.cur_samp + int(self.get_fs().raw * s))
+        return self.dev.max_samp/self.get_fs()
 
     @property
     def cur_samp(self):

@@ -6,6 +6,7 @@ Subclasses declare `SETTINGS`, implement `render()` and register with `@plot("Na
 from dataclasses import dataclass
 
 from ..utils.registry import Registry
+from .format import cost_text
 from .frame import LINE, Frame
 from .settings import GLOBAL_SETTINGS, Setting, by_key
 
@@ -32,28 +33,6 @@ class About:
     use: tuple[str, ...] = ()
     cost: float | None = None
 
-def about_text(name: str, a: dict) -> str:
-    """What a plot does as plain text (a tooltip, the console's about): its category, Data, Shows, Use, Cost.
-    `a` is Plot.about()"""
-    lines = [f"{name} ({a['category']})"]
-    if a["data"]:
-        lines.append(f"Data: {a['data']}")
-    if a["shows"]:
-        lines.append(f"Shows: {a['shows']}")
-    if a["use"]:
-        lines += ["Use:", *[f"  • {u}" for u in a["use"]]]
-    if a["cost"]:
-        lines.append(f"Cost: {a['cost']}")
-    return "\n".join(lines)
-
-def cost_text(cost: float | None) -> str:
-    """light / medium / heavy, and the number"""
-    if cost is None:
-        return ""
-    tier = "light" if cost < 2 else "medium" if cost < 10 else "heavy"
-    num = f"{cost:.2g}" if cost < 10 else f"{cost:.0f}"
-    return f"{tier}, about {num}x a PSD"
-
 # every plot has it (added when it registers): heavy plots can skip blocks so the rest of a layout keeps up
 SETTING_EVERY = Setting("every", "Update every", "int", default=1, min=1, max=1000, hint="blocks", group="Display",
                         help="render every Nth block only (the ones between are skipped, not computed): a heavy plot "
@@ -66,13 +45,16 @@ def plot(name: str):
         cls.NAME = name
         if by_key(cls.SETTINGS, SETTING_EVERY.key) is None:
             cls.SETTINGS = tuple(cls.SETTINGS) + (SETTING_EVERY,)
+        for s in cls.SETTINGS: # a setting reads as an attribute, which a method or attribute of the class would hide
+            if hasattr(cls, s.key):
+                raise TypeError(f"{cls.__name__}: the setting {s.key!r} has the name of an attribute or method of the plot")
         return PLOTS.register(name)(cls)
     return deco
 
 def available(features, radio: bool = True) -> list[str]:
     """Names of the plots a view that can draw `features` is able to show; `radio`: the source is a radio this program
     can tune (plots that retune it, NEEDS_RADIO, are left out otherwise)"""
-    return [name for name, cls in PLOTS.items() if cls.FEATURES <= set(features) and (radio or not cls.NEEDS_RADIO)]
+    return [name for name, cls in PLOTS.items() if set(features) >= cls.FEATURES and (radio or not cls.NEEDS_RADIO)]
 
 class Plot:
     """Settings resolve through a hierarchy: global (`globals`, shared by every plot) -> link group
@@ -84,6 +66,7 @@ class Plot:
     FEATURES: frozenset = frozenset({LINE}) # drawing features the frames need, see plots.frame
     MARKERS = False                         # carries a `markers` set the user can add markers and measurements to
     LINK_DOMAIN: str | None = None          # plots of the same domain can be linked to share their "link" settings
+    fired = False                           # a trigger of this plot fired on the latest block (see controller.trigrec)
     ACTIONS: tuple[str, ...] = ()           # what `act` does (store a reference trace), views offer them as buttons
     CATEGORY = "Other"                      # one of CATEGORIES, groups it in the plot picker
     ABOUT: About | None = None              # what views tell about it, see About
@@ -169,6 +152,16 @@ class Plot:
         self.store(s)[key] = s.parse(value)
         self.apply(s)
 
+    own_markers = None # the MarkerSet a plot with markers owns (FreqPlot), None for the others
+
+    def leave_link(self, link, last: bool):
+        """The plot leaves `link`: it keeps the values the link had. `last`: it is the one left, the link goes away
+        and the plot has the link's markers to itself; else a copy of them"""
+        for s in self.SETTINGS:
+            if s.scope == "link" and s.key in link.values:
+                self._cfg[s.key] = link.values[s.key]
+        self.link = None
+
     def apply(self, s: Setting):
         """React to a changed value of `s`"""
         self.changed(s.key)
@@ -194,10 +187,10 @@ class Plot:
         every = self._cfg.get("every", 1)
         if every > 1:
             seq = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
-            if seq != self.__dict__.get("_seen"): # a new block: counted once, skipped unless it is the Nth
-                self._seen = seq
-                count = self.__dict__.get("_blocks", 0)
-                self._blocks = count + 1
+            if seq != self.__dict__.get("_every_seq"): # a new block: counted once, skipped unless it is the Nth
+                self._every_seq = seq
+                count = self.__dict__.get("_every_count", 0)
+                self._every_count = count + 1
                 if count % every:
                     return None
             # the same block again is a redraw after a change: it renders, skipped or not

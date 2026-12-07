@@ -31,7 +31,7 @@ def server():
         port = s.getsockname()[1]
     address = f"tcp://127.0.0.1:{port}"
     proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "server", "--bind", address, "--devices", "sim", "--open", "sim", "--no-shm"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # a pipe nobody reads fills, and then the server blocks (Windows: at 4 KB)
     try:
         for _ in range(100):
             try:
@@ -45,7 +45,7 @@ def server():
         yield address
     finally:
         proc.terminate()
-        proc.communicate(timeout=10)
+        proc.wait(timeout=10)
 
 def hosted(address):
     with remote.Client(address, 2.0) as c:
@@ -62,7 +62,7 @@ def test_a_hosted_radio_nobody_controls_can_be_watched_but_not_tuned(server):
     sink = make(server).sink
     try:
         assert sink.ready() and not sink.controlling and sink.hosted
-        assert sink.get_fs().raw > 0 and sink.get_cf().raw > 0 # what the radio is set to
+        assert sink.get_fs() > 0 and sink.get_cf() > 0 # what the radio is set to
         with pytest.raises(ValueError, match="--claim"):
             sink.set_fs("2M")
         with pytest.raises(ValueError, match="--claim"):
@@ -78,10 +78,10 @@ def test_claiming_tunes_and_streams_and_closing_leaves_it_hosted_and_free(server
     sink = model.sink
     try:
         assert sink.controlling and sink.dev.state["rx"]
-        assert sink.get_fs().raw == 2e6 and sink.get_cf().raw == 90e6
+        assert sink.get_fs() == 2e6 and sink.get_cf() == 90e6
         assert sink.next(4096) and sink.samples.dtype == np.complex64 and len(sink.samples) == 4096
         model.set_fs("1M")
-        assert sink.get_fs().raw == 1e6
+        assert sink.get_fs() == 1e6
         assert hosted(server)["sim-0"]["controlled"] and hosted(server)["sim-0"]["state"]["rx"]
     finally:
         sink.close()
@@ -104,7 +104,7 @@ def test_plots_run_on_a_remote_radio(server):
     assert not hosted(server)["sim-0"]["controlled"] and not hosted(server)["sim-0"]["state"]["rx"]
 
 def test_targets_name_a_radio_on_a_server_however_it_is_written(server):
-    from pyspecan.model.sink.live import remote_target
+    from pyspecan.model.sink.radios import remote_target
     t = remote_target("10.0.10.35/hackrf-6")
     assert t.server == "tcp://10.0.10.35:5555" and t.device == "hackrf-6"
     assert remote_target("tcp://10.0.10.35:5556").device is None # the server picks
@@ -120,7 +120,7 @@ def test_targets_name_a_radio_on_a_server_however_it_is_written(server):
 
 @pytest.mark.parametrize("bad", ["tcp:/hackrf", "://host:5555", "tcp://", "tcp://host:5555/a/b"])
 def test_malformed_targets_fail_clearly(bad):
-    from pyspecan.model.sink.live import remote_target
+    from pyspecan.model.sink.radios import remote_target
     with pytest.raises(ValueError):
         remote_target(bad)
 
@@ -140,7 +140,7 @@ def start_server(*extra):
         port = s.getsockname()[1]
     address = f"tcp://127.0.0.1:{port}"
     proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "server", "--bind", address, "--devices", "sim", "--no-shm", *extra],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # a pipe nobody reads fills, and then the server blocks (Windows: at 4 KB)
     for _ in range(100):
         try:
             with remote.Client(address, 1.0) as c:
@@ -156,10 +156,10 @@ def empty_server():
     address, proc = start_server() # hosts nothing, can open a sim
     yield address
     proc.terminate()
-    proc.communicate(timeout=10)
+    proc.wait(timeout=10)
 
 def test_list_shows_hosted_radios_with_the_option_that_picks_each(server):
-    from pyspecan.model.sink.live import list_devices
+    from pyspecan.model.sink.radios import list_devices
     text = "\n".join(list_devices(server))
     assert f"-s live -d {short(server)}/sim-0" in text and "--claim" in text and "free" in text and "idle" in text
     assert f"-d {short(server)}/sim\n" in text + "\n" # the type it can open
@@ -173,9 +173,21 @@ def test_list_cli_flag_prints_and_exits(server, capsys, monkeypatch):
     assert f"{short(server)}/sim-0" in capsys.readouterr().out
     m._main(m.parse_args(["--list", "-d", f"{short(server)}/sim-0"])) # a radio on it: that server's
     assert f"on the server {short(server)}:" in capsys.readouterr().out
+    m._main(m.parse_args(["--list", "--remote", server])) # --remote names the server too
+    assert f"{short(server)}/sim-0" in capsys.readouterr().out
+
+def test_a_remote_radio_is_named_by_its_id_and_resume_forgets_the_pause(server):
+    sink = make(server).sink
+    try:
+        assert sink.name == "sim-0"
+        sink.dropped = sink.skipped = 5
+        sink.resume()
+        assert sink.dropped == sink.skipped == 0
+    finally:
+        sink.close()
 
 def test_a_server_address_alone_picks_a_radio(server, empty_server):
-    from pyspecan.model.sink.live import pick_remote
+    from pyspecan.model.sink.radios import pick_remote
     assert pick_remote(server) == "sim-0"             # the one it hosts, to watch
     assert pick_remote(server, claim=True) == "sim-0" # free, so claimable
     assert pick_remote(empty_server) is None          # hosts none: the server chooses a new radio to open
@@ -257,7 +269,7 @@ def test_a_local_radio_comes_before_the_known_servers(server, monkeypatch):
         sink.close()
 
 def test_known_servers_must_be_addresses():
-    from pyspecan.model.sink.live import parse_servers
+    from pyspecan.model.sink.radios import parse_servers
     assert parse_servers(" tcp://a:1 ,tcp://b:2/, tcp://a:1") == ["tcp://a:1", "tcp://b:2"]
     assert parse_servers("radiohost a:1") == ["tcp://radiohost:5555", "tcp://a:1"] # as pysdrlib writes them: host[:port]
     assert parse_servers("") == []
@@ -292,7 +304,7 @@ def test_claim_and_release_switch_between_watching_and_controlling(server):
         ctrl.command("claim")
         assert ctrl.get_state()["radio"]["control"] == "controlling"
         ctrl.setting("cf", "100M")
-        assert ctrl.sink.get_cf().raw == 100e6
+        assert ctrl.sink.get_cf() == 100e6
         ctrl.command("release")
         assert ctrl.get_state()["radio"]["control"] == "watching"
         with pytest.raises(ValueError, match="claim"):
@@ -308,14 +320,14 @@ def test_a_retune_starts_the_plots_over_and_blocks_come_from_the_new_tuning(serv
         ctrl.setting("cf", "123M")
         assert ctrl.source.seq == 0 or ctrl.source._streams == {}
         assert ctrl.tick()
-        assert ctrl.sink.get_cf().raw == 123e6
+        assert ctrl.sink.get_cf() == 123e6
     finally:
         ctrl.quit()
 
 def test_a_radio_retuned_by_its_controller_is_followed_by_a_viewer(server):
     ctrl = Recorder(make(server))
     try:
-        owner = pysdrlib.connect(server, "sim-0", claim=True) # the controller, somewhere else
+        owner = pysdrlib.open(f"{server}/sim-0", claim=True) # the controller, somewhere else
         try:
             if not owner.state["rx"]:
                 owner.start_rx()
@@ -323,9 +335,9 @@ def test_a_radio_retuned_by_its_controller_is_followed_by_a_viewer(server):
             ctrl.command("start")
             # the retune reaches a viewer as a message, so its first blocks can still carry the old frequency
             deadline = time.monotonic() + 2.0
-            while ctrl.sink.get_cf().raw != 77e6 and time.monotonic() < deadline:
+            while ctrl.sink.get_cf() != 77e6 and time.monotonic() < deadline:
                 assert ctrl.tick()
-            assert ctrl.sink.get_cf().raw == 77e6
+            assert ctrl.sink.get_cf() == 77e6
         finally:
             owner.detach()
     finally:
@@ -358,7 +370,7 @@ def test_tk_shows_who_controls_the_radio_and_disables_tuning_while_watching(serv
         assert str(view.cl_ent_cf.cget("state")) == "normal" and str(v.cl_btn_claim.cget("text")) == "Release"
         view.cl_var_cf.set("88M")
         ctrl.commit("cf")
-        assert ctrl.sink.get_cf().raw == 88e6
+        assert ctrl.sink.get_cf() == 88e6
         ctrl.sink_ui.toggle_control() # Release
         assert str(view.cl_ent_cf.cget("state")) == "disabled"
     finally:
@@ -378,7 +390,7 @@ def frontend_server(tmp_path):
     address, proc = start_server("--frontends", str(f))
     yield address
     proc.terminate()
-    proc.communicate(timeout=10)
+    proc.wait(timeout=10)
 
 def test_a_radio_behind_an_inverting_converter_is_flipped_back(frontend_server, monkeypatch):
     sink = GetModel(Sink.LIVE)(device=frontend_server, nfft=256).sink
@@ -426,13 +438,77 @@ def test_antennas_of_a_local_radio():
 
 def test_quitting_while_streaming_a_claimed_radio_is_quick_and_frees_it(server):
     c = Recorder(make(server, claim=True))
-    c.start_stream()
-    c.playing = True
-    end = time.monotonic() + 5
-    while len(c.ticks) < 3 and time.monotonic() < end:
-        time.sleep(0.05)
-    assert c.ticks
-    t0 = time.monotonic()
-    c.quit()
+    try:
+        c.start_stream()
+        c.playing = True
+        end = time.monotonic() + 30 # a slow runner takes a while to start streaming
+        while len(c.ticks) < 3 and time.monotonic() < end:
+            time.sleep(0.05)
+        assert c.ticks
+    finally:
+        t0 = time.monotonic()
+        c.quit() # also when it failed above: the radio must not stay claimed for the tests after it
     assert time.monotonic() - t0 < 2.0 and not c.thread.is_alive()
+    end = time.monotonic() + 5 # the server frees it as it sees the connection close
+    while hosted(server)["sim-0"]["controlled"] and time.monotonic() < end:
+        time.sleep(0.05)
     assert not hosted(server)["sim-0"]["controlled"]
+
+# --- giving the radio up while nobody watches --- #
+class Unwatched(Recorder):
+    """A view with nobody to show frames to, until `watched` says so"""
+    watched = False
+    def can_stream(self):
+        return self.watched
+
+def test_an_unwatched_hosted_radio_is_released_and_taken_again_when_somebody_watches(server):
+    ctrl = Unwatched(make(server, claim=True), idle_release=1)
+    ctrl.idle_after = 0.0 # no wait: the second look is past it
+    try:
+        assert ctrl.get_state()["radio"]["control"] == "controlling"
+        ctrl.watch_idle() # starts the clock
+        assert not ctrl.idled
+        ctrl.watch_idle()
+        assert ctrl.idled and ctrl.get_state()["radio"]["control"] == "watching" and ctrl.get_state()["radio"]["can_claim"]
+        ctrl.watched = True
+        ctrl.watch_idle()
+        assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "controlling" and not ctrl.message
+        ctrl.playing = True
+        assert ctrl.tick() # and it streams again
+    finally:
+        ctrl.quit()
+
+def test_a_radio_taken_while_unwatched_is_only_watched_when_somebody_comes_back(server):
+    ctrl = Unwatched(make(server, claim=True), idle_release=1)
+    ctrl.idle_after = 0.0
+    try:
+        ctrl.watch_idle(); ctrl.watch_idle()
+        assert ctrl.idled
+        owner = pysdrlib.open(f"{server}/sim-0", claim=True)
+        try:
+            ctrl.watched = True
+            ctrl.watch_idle()
+            assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "watching"
+            assert ctrl.message.startswith("ERROR") and "taken" in ctrl.message
+        finally:
+            owner.detach()
+    finally:
+        ctrl.quit()
+
+def test_idle_release_can_be_turned_off_and_leaves_a_recording_alone(server, tmp_path):
+    ctrl = Unwatched(make(server, claim=True), idle_release=0) # 0: never
+    try:
+        for _ in range(3):
+            ctrl.watch_idle()
+        assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "controlling"
+    finally:
+        ctrl.quit()
+    ctrl = Unwatched(make(server, claim=True), idle_release=1)
+    ctrl.idle_after = 0.0
+    try:
+        ctrl.sink.start_record(tmp_path / "r.sigmf") # a recording needs the stream
+        ctrl.watch_idle(); ctrl.watch_idle()
+        assert not ctrl.idled and ctrl.get_state()["radio"]["control"] == "controlling"
+        ctrl.sink.stop_record()
+    finally:
+        ctrl.quit()

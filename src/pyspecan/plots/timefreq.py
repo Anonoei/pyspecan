@@ -1,10 +1,11 @@
 """Time-frequency plots beyond the spectrogram: the wavelet scalogram"""
 import numpy as np
 
+from ..measure import units
 from .base import About, Plot, plot
 from .frame import IMAGE, Axis, Frame, Image, fmt_time
-from .freq import SETTING_CMAP, fmt_hz, freq_text, hz
-from .settings import Setting
+from .parse import fmt_hz, freq_text, hz
+from .settings import SETTING_CMAP, Setting
 
 
 @plot("Scalogram")
@@ -25,7 +26,7 @@ class Scalogram(Plot):
             'Analyse chirps, pulses and transients: when they start and their pitch',
             'Look at activity spanning decades of frequency',
         ),
-        cost=16,
+        cost=14,
     )
     FEATURES = frozenset({IMAGE})
     SETTINGS = (
@@ -58,6 +59,7 @@ class Scalogram(Plot):
         power = np.zeros((len(fc), cols))
         sides = {"both": (1, -1), "upper": (1,), "lower": (-1,)}[self.side] # type: ignore
         df = fs / n
+        cells: dict[int, tuple] = {} # per transform length: where each column's steps start, and how many
         for k, c in enumerate(fc):
             sigma = c / self.cycles # type: ignore # Morlet: a Gaussian in frequency, width f / cycles
             row = np.zeros(cols)
@@ -69,13 +71,17 @@ class Scalogram(Plot):
                 k_ = np.arange(lo, hi + 1)
                 m = max(cols, 1 << int(np.ceil(np.log2(len(k_)))))
                 Y = np.zeros(m, complex)
-                np.add.at(Y, k_ % m, X[k_ % n] * np.exp(-0.5 * ((k_ * df - sd * c) / sigma) ** 2))
-                w = np.abs(np.fft.ifft(Y) * (m / n)) ** 2 # on m steps across the samples
-                e = np.linspace(0, m, cols + 1).astype(int)
-                row += np.add.reduceat(w, e[:-1]) / np.diff(e)
+                Y[k_ % m] = X[k_ % n] * np.exp(-0.5 * ((k_ * df - sd * c) / sigma) ** 2) # m holds them: no index repeats
+                z = np.fft.ifft(Y)
+                w = (z.real ** 2 + z.imag ** 2) * (m / n) ** 2 # on m steps across the samples
+                if m not in cells:
+                    e = np.linspace(0, m, cols + 1).astype(int)
+                    cells[m] = (e[:-1], np.diff(e))
+                start, size = cells[m]
+                row += np.add.reduceat(w, start) / size
             # per Hz of the wavelet's band, so white noise is flat whatever the scale
             power[k] = row / (sigma * np.sqrt(2 * np.pi))
-        db = 10 * np.log10(power + 1e-30)
+        db = 10 * np.log10(power + units.FLOOR)
         top = float(db.max())
         rng = self.dyn_range # type: ignore
         img = (np.clip((db - (top - rng)) / rng, 0.0, 1.0) * 255).astype(np.uint8)[::-1] # row 0: the highest frequency

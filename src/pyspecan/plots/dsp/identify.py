@@ -5,9 +5,8 @@ import numpy as np
 
 from ..base import About, plot
 from ..frame import BLUE, GREEN, LINE, YELLOW, Axis, Band, Frame, Table, TableRow, Trace, fmt_time
-from ..freq import fmt_hz
 from ..settings import Setting
-from .analyzer import NoLock, analyzer
+from .analyzer import NoLock, analyzer, fmt_baud
 from .common import SETTING_DECAY, DSPPlot, Job, welch
 
 SPECTRUM_BINS = 512
@@ -16,8 +15,9 @@ SPECTRUM_BINS = 512
 def identify(x: np.ndarray, Fs: float, syms: np.ndarray | None):
     """rpps' waveform tests on the baseband x, then what fits its kind: the constellation by its cumulants (a single
     carrier, from the locked symbols) or the FSK parameters (a constant envelope). Runs on a Job's thread"""
-    from rpps.analysis.modulation import cumulants, fsk
+    from rpps.analysis.modulation import fsk
     from rpps.analysis.spectrum import waveform
+    from rpps.sync import cumulants
     w = waveform.classify(x, Fs)
     cm = cumulants.classify(syms)[:3] if syms is not None and len(syms) >= 256 and w.kind is None else None
     fk = fsk.analyze(x, Fs) if w.kind == "constant envelope" else None
@@ -68,7 +68,7 @@ class WaveformID(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("waveform id")
+        self.job = Job.renew(self.__dict__.get("job"), "waveform id")
         self._for = None
         self.spec: np.ndarray | None = None
 
@@ -91,7 +91,7 @@ class WaveformID(DSPPlot):
             except NoLock as e:
                 why = str(e)
         if len(x) >= 256:
-            self.job.submit(identify, np.array(x), Fs, None if lock is None else np.array(lock.syms))
+            self.job.submit(identify, x, Fs, None if lock is None else np.asarray(lock.syms), copy=True)
         axes = [self.spectrum_axis(x, Fs, sel.freq)]
         readout = self.sel_readout(sel)
         rows = []
@@ -100,7 +100,7 @@ class WaveformID(DSPPlot):
             readout.append(("Is", verdict(w, cm, fk)))
             rows = self.rows(w, cm, fk)
         if lock is not None:
-            rows.append(TableRow("lock", ["Lock", f"{lock.mod} at {fmt_hz(lock.baud).replace('Hz', 'Bd')}, Es/N0 {lock.esn0:.1f} dB"]))
+            rows.append(TableRow("lock", ["Lock", f"{lock.mod} at {fmt_baud(lock.baud)}, Es/N0 {lock.esn0:.1f} dB"]))
         elif why and (res is None or res[0].kind is None):
             rows.append(TableRow("lock", ["Lock", why]))
         readout += self.job.readout()
@@ -145,17 +145,16 @@ MAX_CAPTURE = 1 << 24 # samples a profile's capture holds at most (128 MB)
 MARK = {"found": "", "guess": "?", "unsolved": "!"}
 
 def run_profile(x: np.ndarray, fs: float, cf: float, signals, blind: bool):
-    """rpps' profiles of the capture x (rpps.analysis.profile), signals: a list of rpps Signal or None for every
+    """rpps' profiles of the capture x (rpps.analysis.identify.signals), signals: a list of rpps Signal or None for every
     signal it finds. Runs on a Job's thread"""
-    from rpps.analysis import profile
+    from rpps.analysis.identify import signals as identify
     from rpps.source import Memory
-    block = 16384
-    return profile(Memory(x, Fs=fs, cf=cf), signals=signals, blocks=len(x) // block + 1, block=block, blind=blind)
+    return identify(Memory(x, Fs=fs, cf=cf), signals=signals, seconds=len(x) / fs, blind=blind)
 
 
 @plot("Signal Profile")
 class SignalProfile(DSPPlot):
-    """Every step that processes a signal, as far as rpps' analysis tells (rpps.analysis.profile): its channel, rate and
+    """Every step that processes a signal, as far as rpps' analysis tells (rpps.analysis.identify.signals): its channel, rate and
     modulation, timing, carrier, then the code, its bit map and framing, or a profile that decodes it. A step is found
     (a definition covers it), a guess (?, a blind find) or unsolved (!), which ends the list with its likeliest
     candidates. It captures `capture` seconds of contiguous blocks, then profiles them in the background (seconds; the
@@ -166,7 +165,7 @@ class SignalProfile(DSPPlot):
     ACTIONS = ("run",)
     ABOUT = About(
         data="Contiguous blocks captured, then each signal's chain (channel, acquisition, matched filter, carrier, FEC "
-             "acquisition) run over the capture by rpps.analysis.profile, in the background",
+             "acquisition) run over the capture by rpps.analysis.identify.signals, in the background",
         shows="The steps that process the selection (or every signal found), numbered, with what is left unsolved and "
               "its likeliest candidates; the capture's spectrum with the profiled signals boxed",
         use=("Work out how to receive an unknown signal: rate, modulation, code, framing",
@@ -185,7 +184,7 @@ class SignalProfile(DSPPlot):
 
     def reset(self):
         super().reset()
-        self.job = Job("signal profile")
+        self.job = Job.renew(self.__dict__.get("job"), "signal profile")
         self.start_capture()
 
     def start_capture(self):
@@ -227,7 +226,12 @@ class SignalProfile(DSPPlot):
                 sel = analyzer(src).selection(self.dsp_freq, self.dsp_bw) # type: ignore
                 if sel is None:
                     return Frame([Axis(xfmt="freq", ylabel="dB")], title=self.TITLE, readout=[("Signal", "none found")])
-            if self._capture():
+            if self._capture() and self.job.busy: # a run cleared by "run" still ends: keep the capture, do not lose it
+                x = np.concatenate(self.parts)[-MAX_CAPTURE:]
+                self.parts, self.have = [x], len(x)
+                readout.append(("Status", "waiting for the earlier run to end"))
+                self.spec = self.spectrum(x[:1 << 20])
+            elif self.have >= min(self.capture * src.fs, MAX_CAPTURE): # type: ignore
                 x = np.concatenate(self.parts)[:MAX_CAPTURE]
                 self.parts = []
                 self.capturing = False

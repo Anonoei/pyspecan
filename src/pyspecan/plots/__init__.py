@@ -61,17 +61,19 @@ from importlib import metadata
 
 # isort: off
 # registration order is the order views list them in (sorting would also let analog's import of scope go first)
-from . import psd, spg, pst, fft, iq, scope, measure, analog, timefreq, sweep, markers
+from . import psd, spg, pst, fft, iq, scope, measure, analog, timefreq, sweep, emi, zerospan, pulse, noise, stability, markers
 # isort: on
 from . import layout
 from .base import CATEGORIES, PLOTS, About, Plot, available, plot
 from .frame import IMAGE, LINE, SCATTER, THREE_D, Axis, Frame, Image, Scroller, Trace
 from .freq import FreqPlot
 from .layout import LayoutSpec, PlotSpec, TabSpec
+from .links import Link
 from .markers import MARKER_KINDS, MarkerKind, marker_kind
-from .plotset import Link, PlotSet, Tab
+from .plotset import PlotSet
 from .settings import GLOBAL_SETTINGS, HAVE_RPPS, Setting
 from .source import Source
+from .tabs import Tab
 from .tree import Split
 
 if HAVE_RPPS: # the DSP plots and the signals marker, see plots.dsp

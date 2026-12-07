@@ -4,16 +4,20 @@ The browser is a thin view: it receives `state` and `frame` messages over a
 websocket and sends back `cmd` / `set` / `plot` messages. Everything else
 (plots, playback, settings) lives in the shared controller core.
 """
+import asyncio
 import json
 import pathlib
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ...model.model import Model
 from ...plots import PLOTS, colormap
+from ...plots.drag import TOOLS
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args
 from ...view.WEB.base import View as GUI
+from ...view.WEB.base import WebConfig
 from ..base import Controller as _Controller
 from .api import API
 from .websocket import WebSocketManager
@@ -22,8 +26,8 @@ from .wire import Encoder, encode_json
 
 def args_ctrl(parser):
     ctrl = args.get_group(parser, "View (WEB)")
-    ctrl.add_argument("-p", "--port", type=int, default=8000, help="http port")
-    ctrl.add_argument("--host", default="127.0.0.1", help="bind address, use 0.0.0.0 to expose on the network")
+    ctrl.add_argument("-p", "--port", type=int, default=WebConfig.port, help="http port")
+    ctrl.add_argument("--host", default=WebConfig.host, help="bind address, use 0.0.0.0 to expose on the network")
     ctrl.add_argument("--root", default=None, help="restrict the browser's file picker to this directory")
     return ctrl
 
@@ -38,6 +42,7 @@ class Controller(_Controller):
         if self.root is not None and not kwargs.get("record_dir"):
             self.record_dir = self.root # recordings land where the browser can open them
 
+        self._worker = ThreadPoolExecutor(1, thread_name_prefix="ws-message") # messages wait for the lock here, not in the shared pool
         self.ws = WebSocketManager(self)
         self.encoder = Encoder()
         self.api = API(self)
@@ -56,7 +61,7 @@ class Controller(_Controller):
             client_id = await self.ws.connect(websocket)
             try:
                 await self.ws.send(client_id, self.state_message(full=True))
-                while client_id in self.ws.connections: # a failed send drops the client
+                while client_id in self.ws.clients: # a failed send drops the client
                     msg = json.loads(await websocket.receive_text())
                     if msg.get("type") == "ack":
                         self.ws.ack(client_id)
@@ -64,7 +69,7 @@ class Controller(_Controller):
                     if msg.get("type") == "visible": # the page went to / came back from the background
                         self.ws.set_visible(client_id, bool(msg.get("value")))
                         continue
-                    error = self.handle_message(msg)
+                    error = await asyncio.get_running_loop().run_in_executor(self._worker, self.handle_message, msg) # it waits for the lock a block holds
                     if error:
                         await self.ws.send(client_id, {"type": "error", "data": error})
             except WebSocketDisconnect:
@@ -73,36 +78,45 @@ class Controller(_Controller):
                 self.ws.disconnect(client_id)
 
     # --- core hooks --- #
+    CONSOLE_STATUS = True
+
     def can_stream(self) -> bool:
         return self.ws.watching()
 
+    def console_parts(self) -> list[str]:
+        n = len(self.ws.clients)
+        return [*super().console_parts(), f"{n} client{'s' if n != 1 else ''}"]
+
     def deliver(self, frames: dict[str, Frame], status: dict):
         """Runs serialized (under the controller lock), so the encoder's previous frame is the one published last"""
-        full, lean = self.encoder.encode(frames, status)
+        if not self.ws.ready(): # every client is busy or hidden: this frame would be dropped, do not encode it
+            return
+        full, lean = self.encoder.encode(frames, status, lean=self.ws.lean_useful())
         self.ws.publish(full, frame=True, lean=lean)
 
-    def state_changed(self):
-        self.ws.publish(self.state_message(full=False))
+    def state_changed(self, radio: bool = True):
+        self.ws.publish(self.state_message(full=False, radio=radio))
 
     # parts of the state that never change while running: a browser gets them once, when it connects
-    STATIC_STATE = ("plot_types", "plot_info", "categories", "colormaps", "plot_fields")
+    STATIC_STATE = ("plot_types", "plot_info", "categories", "colormaps", "plot_fields", "drag_tools")
     _static: dict | None = None # colormaps and plot_fields, built on first use
 
-    def get_state(self) -> dict:
+    def get_state(self, radio: bool = True) -> dict:
         """The whole state (also /api/state): with the colormaps, and the setting fields of every plot type"""
-        state = super().get_state()
+        state = super().get_state(radio)
         if self._static is None:
             self._static = {
                 "colormaps": {name: colormap.STOPS[name] for name in colormap.names()},
+                "drag_tools": list(TOOLS),
                 "plot_fields": {name: [s.to_dict() for s in PLOTS.get(name).SETTINGS] for name in self.plot_types},
             }
         state.update(self._static)
         return state
 
-    def state_message(self, full: bool) -> bytes:
+    def state_message(self, full: bool, radio: bool = True) -> bytes:
         """The state as a message, deflated once for every client. Not `full`: without STATIC_STATE, and a plot's
         "fields" left for the browser to take from plot_fields (a plot's fields are its type's)"""
-        state = self.get_state()
+        state = self.get_state(radio)
         if not full:
             for key in self.STATIC_STATE:
                 state.pop(key, None)
@@ -162,57 +176,54 @@ class Controller(_Controller):
             self.log.warning("client message %s failed: %s: %s", msg, type(e).__name__, e)
             self.state_changed() # resync the client's inputs
             return f"{type(e).__name__}: {e}"
-        self.state_changed()
+        self.state_changed(radio=kind != "plot") # editing a plot, a marker, the layout: the radio is as it was
         return None
 
     QUIET_PLOT_OPS = ("set", "marker_set", "marker_act", "resize") # every slider drag, every marker move: logged at debug
+
+    def _tab_add(self, m: dict):
+        i = self.add_tab(m.get("name"))
+        if m.get("move"): # and moves plot "move" into it
+            self.move_plot(m["move"], None, "tab", i)
+
+    def _marker_set(self, m: dict):
+        if "params" in m:
+            self.set_marker_params(m["id"], m["marker"], m["params"])
+        else:
+            self.set_marker(m["id"], m["marker"], m["key"], m.get("value"))
+
+    def plot_ops(self) -> dict:
+        """What a client's {"type": "plot", "op": ...} message does: op -> function(message)"""
+        return {
+            "add": lambda m: self.add_plot(m["name"], m.get("tab")),
+            "del": lambda m: self.del_plot(m["id"]),
+            "type": lambda m: self.set_plot_type(m["id"], m["name"]),
+            "move": lambda m: self.move_plot(m["id"], m.get("target"), m["where"], m.get("tab")),
+            "resize": lambda m: self.resize_split(m["tab"], m["path"], m["sizes"]),
+            "tab_add": self._tab_add,
+            "tab_rename": lambda m: self.rename_tab(m["tab"], m["name"]),
+            "tab_del": lambda m: self.del_tab(m["tab"]),
+            "tab_move": lambda m: self.move_tab(m["tab"], m["to"]),
+            "tab_show": lambda m: self.show_tab(m["tab"]),
+            "link": lambda m: self.link_plot(m["id"], m["target"]),
+            "unlink": lambda m: self.unlink_plot(m["id"]),
+            "layout_load": lambda m: self.load_layout(m["text"]),
+            "state_load": lambda m: self.load_state(m["text"]),
+            "set": lambda m: self.set_plot(m["id"], m["key"], m.get("value")),
+            "marker_add": lambda m: self.add_marker(m["id"], m["kind"], **(m.get("params") or {})),
+            "marker_del": lambda m: self.del_marker(m["id"], m["marker"]),
+            "act": lambda m: self.plot_action(m["id"], m["action"]),
+            "marker_act": lambda m: self.marker_action(m["id"], m["marker"], m["action"]),
+            "marker_set": self._marker_set,
+        }
+
     def plot_command(self, op: str, msg: dict):
         if op in self.QUIET_PLOT_OPS:
             self.log.debug("plot %s %s", op, msg)
         else:
             self.log.info("plot %s %s", op, {k: v for k, v in msg.items() if k not in ("type", "op", "text")})
+        handler = self.plot_ops().get(op)
+        if handler is None:
+            raise ValueError(f"unknown plot op {op!r}")
         with self.lock:
-            if op == "add":
-                self.add_plot(msg["name"], msg.get("tab"))
-            elif op == "del":
-                self.del_plot(msg["id"])
-            elif op == "type":
-                self.set_plot_type(msg["id"], msg["name"])
-            elif op == "move":
-                self.move_plot(msg["id"], msg.get("target"), msg["where"], msg.get("tab"))
-            elif op == "resize":
-                self.resize_split(msg["tab"], msg["path"], msg["sizes"])
-            elif op == "tab_add": # and moves plot "move" into it
-                i = self.add_tab(msg.get("name"))
-                if msg.get("move"):
-                    self.move_plot(msg["move"], None, "tab", i)
-            elif op == "tab_rename":
-                self.rename_tab(msg["tab"], msg["name"])
-            elif op == "tab_del":
-                self.del_tab(msg["tab"])
-            elif op == "tab_move":
-                self.move_tab(msg["tab"], msg["to"])
-            elif op == "tab_show":
-                self.show_tab(msg["tab"])
-            elif op == "link":
-                self.link_plot(msg["id"], msg["target"])
-            elif op == "unlink":
-                self.unlink_plot(msg["id"])
-            elif op == "layout_load":
-                self.load_layout(msg["text"])
-            elif op == "set":
-                self.set_plot(msg["id"], msg["key"], msg.get("value"))
-            elif op == "marker_add":
-                self.add_marker(msg["id"], msg["kind"], **(msg.get("params") or {}))
-            elif op == "marker_del":
-                self.del_marker(msg["id"], msg["marker"])
-            elif op == "act":
-                self.plot_action(msg["id"], msg["action"])
-            elif op == "marker_act":
-                self.marker_action(msg["id"], msg["marker"], msg["action"])
-            elif op == "marker_set" and "params" in msg:
-                self.set_marker_params(msg["id"], msg["marker"], msg["params"])
-            elif op == "marker_set":
-                self.set_marker(msg["id"], msg["marker"], msg["key"], msg.get("value"))
-            else:
-                raise ValueError(f"unknown plot op {op!r}")
+            handler(msg)

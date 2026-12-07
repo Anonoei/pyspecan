@@ -10,61 +10,117 @@ has to say what it can draw (FEATURES) and what to do with frames (deliver):
 Playback is either threaded (`start_stream`, for event driven views like web / tk) or
 driven by the view calling `tick()` (console).
 """
-import datetime as dt
-import math
 import pathlib
-import sys
 import threading
-import time
 
 from .. import logger
 from ..model.model import Model
-from ..model.sink.file import FORMATS
-from ..obj import Frequency
-from ..plots import CATEGORIES, GLOBAL_SETTINGS, PLOTS, PlotSet, Source, available, layout, layout_from_kwargs
+from ..plots import PlotSet, Source, available, layout, layout_from_kwargs
 from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
-from ..utils.time import strfmt_td
+from ..utils.units import parse_ms
+from .commands import CommandMixin
+from .playback import PlaybackMixin
+from .state import StateMixin
 
 
 class ControllerConfig:
     show = 50.0 # [ms] between frames
+    idle_release = 300000.0 # [ms] nobody watching before the radio is given up
 
 def args_controller(parser):
     """Options every view's controller takes"""
     ctrl = args.get_group(parser, "Playback")
     ctrl.add_argument("--show", default=ControllerConfig.show, type=float, help="[ms] time between frames")
+    ctrl.add_argument("--autoplay", action="store_true", help="start playing at launch, without waiting for a play command (the web view still pauses while no browser is connected)")
+    ctrl.add_argument("--idle_release", default=ControllerConfig.idle_release, metavar="TIME", type=parse_ms,
+                      help="give the radio up after this long with nobody watching (the web view with no browser open): a hosted radio is released for others to claim, one attached here stops streaming; a browser coming back takes it again (a time: 30s, 5m; 0 never; default 5m)")
+    ctrl.add_argument("--scpi", default=None, metavar="[HOST:]PORT",
+                      help="serve SCPI commands on this port (127.0.0.1 unless a host is given: anyone who can connect drives the analyzer), see pyspecan.controller.scpi")
+    ctrl.add_argument("--vxi11", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
+                      help="serve the SCPI commands over VXI-11 too (VISA's TCPIP::host::inst0::INSTR): the portmapper on 127.0.0.1:111 unless given, which needs privileges (no login, like --scpi), see pyspecan.controller.vxi11")
+    ctrl.add_argument("--hislip", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
+                      help="serve the SCPI commands over HiSLIP too (VISA's TCPIP::host::hislip0::INSTR), 127.0.0.1:4880 unless given (no login, like --scpi), see pyspecan.controller.hislip")
+    ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
 
-class Controller:
-    """Parent controller class"""
+class Controller(StateMixin, CommandMixin, PlaybackMixin):
+    """Parent controller class
+
+    The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_gain`, `add_plot`...)
+    and reads `get_state()` / `get_status()`; it does not write to the model, the sink or the plots. Every change
+    takes `lock`, which a tick holds while it reads and renders, so it lands between two blocks. `model`, `source`
+    and `plots` are read only; `playing` and `message` are set only by the controller (under the lock, or on its
+    playback thread), and `get_status()` takes no lock (a view polls it, and must not wait for a tick) and asks the
+    sink for nothing that calls the device."""
     FEATURES: set[str] = {LINE, SCATTER, IMAGE}
+
+    CONSOLE_STATUS = False # a line on the terminal while playing (console.py): views that do not draw the terminal themselves
+    console = None         # the line, while it is shown
+
+    _plot_info: tuple | None = None # (plot types, their plot_info), built when asked for
+    _radio: dict | None = None      # the radio's state as get_state last asked the sink
 
     def __init__(self, model: Model, view, **kwargs):
         self.log = logger.new(type(self).__module__.removeprefix("pyspecan.").removesuffix(".base")) # controller.WEB
-        self.model = model
+        self._model = model
         self.view = view
-        self.source = Source(model)
-        self.plots = PlotSet(self.source)
+        self._source = Source(model)
+        self._plots = PlotSet(self._source)
         spec = layout_from_kwargs(kwargs)
         layout.validate(spec, self.plot_types)
         self.plots.apply(spec)
 
         self.lock = threading.RLock() # guards model + plots
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
-        self.playing = False
+        self.listener = None # the audio Listener while listening (see listen)
+        self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
+        self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""
         self.time_show = float(kwargs.get("show", ControllerConfig.show))
+        idle = kwargs.get("idle_release")
+        self.idle_after: float | None = float(idle) / 1000.0 if idle else None # [s] nobody watching before the radio is given up, None: never
+        self.idled = False  # the radio was given up for being unwatched
+        self._quiet_since: float | None = None
+        self.no_status = bool(kwargs.get("no_status", False))
         self.record_dir = pathlib.Path(kwargs.get("record_dir") or ".").expanduser()
         self.thread: threading.Thread | None = None
+        self.scpi = None
+        self.vxi11 = None
+        if kwargs.get("vxi11") is not None:
+            from . import vxi11
+            self.vxi11 = vxi11.start(self, kwargs["vxi11"])
+            self.log.info("VXI-11 portmapper on %s:%s", *self.vxi11.server_address[:2])
+        self.hislip = None
+        if kwargs.get("hislip") is not None:
+            from . import hislip
+            self.hislip = hislip.start(self, kwargs["hislip"])
+            self.log.info("HiSLIP on %s:%s", *self.hislip.server_address[:2])
+        if kwargs.get("scpi"):
+            from . import scpi
+            self.scpi = scpi.start(self, kwargs["scpi"])
+            self.log.info("SCPI on %s:%s", *self.scpi.server_address[:2])
+
+    # what the controller owns is read only: a view changes it through the controller's methods, under `lock`
+    @property
+    def model(self) -> Model:
+        return self._model
+
+    @property
+    def source(self) -> Source:
+        return self._source
+
+    @property
+    def plots(self) -> PlotSet:
+        return self._plots
 
     # --- plots --- #
     @property
     def plot_types(self) -> list[str]:
         """Plots this view can draw"""
-        return available(self.FEATURES, radio=hasattr(self.sink, "sweep"))
+        return available(self.FEATURES, radio=self.sink.RADIO)
 
     def _check_type(self, name):
         if name not in self.plot_types:
@@ -142,6 +198,48 @@ class Controller:
             self.redraw()
         self.state_changed()
 
+    def save_state(self) -> str:
+        """The instrument as json: the layout, the model's tuning, FFT size, overlap and sweep time, and what the plots'
+        traces and references hold (`plots.instrument`), for load_state"""
+        from ..plots import instrument
+        with self.lock:
+            m = self.model
+            fs = m.get_fs()
+            model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
+                     "sweep": m.get_sweep_samples() / fs * 1000.0}
+            held = [instrument.capture_plot(self.plots.get(pid)) for pid in self.plots.order()]
+            return instrument.dumps(layout.to_dict(self.plots.to_spec()), model, held)
+
+    def load_state(self, text: str):
+        """Recall a saved state: the layout, then the model's settings and the traces. Nothing changes when the file is
+        invalid; a setting the source will not take (a radio controlled elsewhere) is reported after the rest is in"""
+        from ..plots import instrument
+        d = instrument.loads(text)
+        spec = layout.from_dict(d["layout"])
+        layout.validate(spec, self.plot_types)
+        instrument.check(d["plots"])
+        problems = []
+        with self.lock:
+            for key, now in (("fs", self.model.get_fs()), ("cf", self.model.get_cf())):
+                if key in d["model"] and d["model"][key] != now:
+                    try:
+                        self.setting(key, d["model"][key])
+                    except Exception as e:
+                        problems.append(f"{key}: {e}")
+            for key in ("nfft_exp", "overlap", "sweep"):
+                if key in d["model"]:
+                    try:
+                        self.setting(key, d["model"][key])
+                    except Exception as e:
+                        problems.append(f"{key}: {e}")
+            self.plots.apply(spec) # after the settings: they reset the plots
+            for pid, held in zip(self.plots.order(), d["plots"], strict=False):
+                problems += instrument.restore_plot(self.plots.get(pid), held)
+            self.redraw()
+        self.state_changed()
+        if problems:
+            raise ValueError("state recalled, but " + "; ".join(problems))
+
     def link_plot(self, pid: str, target: str) -> str:
         """Link `pid` to `target`: they share level / processing settings, the auto ref level and markers"""
         with self.lock:
@@ -180,18 +278,24 @@ class Controller:
 
     def render(self) -> dict:
         """The plots' frames for the current block, kept as each one's latest"""
-        frames = self.plots.update(self.log)
+        frames = self.plots.update(self.report_error)
         self.latest.update(frames)
         for pid in [p for p in self.latest if p not in self.plots.plots]: # removed plots
             del self.latest[pid]
         return frames
 
     def export(self, pid: str, what: str = "csv") -> str:
-        """Plot `pid`'s latest frame as text: "csv" its traces, "table" its marker table, "json" all of it"""
-        from ..plots.export import FORMATS
-        if what not in FORMATS:
-            raise ValueError(f"export as {what!r}? one of {', '.join(FORMATS)}")
-        self.plots.get(pid) # an unknown plot raises
+        """Plot `pid`'s latest frame as text: "csv" its traces, "table" its marker table, "json" all of it; "limits" is
+        the log of its limit markers' verdicts"""
+        from ..plots.export import FORMATS, limits_csv
+        if what not in (*FORMATS, "limits"):
+            raise ValueError(f"export as {what!r}? one of {', '.join((*FORMATS, 'limits'))}")
+        plot = self.plots.get(pid) # an unknown plot raises
+        if what == "limits":
+            text = limits_csv(getattr(getattr(plot, "markers", None), "log", None))
+            if not text:
+                raise ValueError(f"{pid} has tested no limit yet: add a limit marker and step or play")
+            return text
         frame = self.latest.get(pid)
         if frame is None:
             raise ValueError(f"{pid} has drawn nothing yet: step or play first")
@@ -199,6 +303,89 @@ class Controller:
         if not text:
             raise ValueError(f"{pid} has no {what} to export")
         return text
+
+    def listen(self, mode: str | None, freq: float | None = None, bw: float | None = None, target: str | None = None) -> str:
+        """Listen to the signal at `freq` (the center when None) demodulated as `mode` (AM, FM, NFM, USB, LSB) through a filter
+        `bw` wide (the mode's usual when None): to the speakers, or to the WAV file `target`. `mode` None (or "off") stops.
+        Returns what it did"""
+        from ..measure import audio
+        from .audio import Listener, SpeakerOutput, WavOutput
+        with self.lock:
+            if self.listener is not None:
+                self.listener.close()
+                self.listener = None
+            if mode is None or str(mode).lower() == "off":
+                return "listening off"
+            if str(mode).upper() not in audio.MODES:
+                raise ValueError(f"unknown mode {mode!r}, one of {', '.join(audio.MODES)}")
+            out = WavOutput(target, audio.AUDIO_RATE) if target else SpeakerOutput(audio.AUDIO_RATE)
+            self.listener = Listener(mode, freq, bw, out)
+            where = f"{freq:g} Hz" if freq is not None else "the center"
+            return f"listening to {where} as {str(mode).upper()} on {out.path}"
+
+    def trigger_record(self, directory: str | None, pre: float = 0.0, post: float = 1.0) -> str:
+        """Record on trigger: a SigMF file in `directory` for each trigger event, with `pre` seconds before it and `post` after
+        the last one (see `trigrec`). A trigger is a plot with its Trigger on mask, gated or external finding its event, or an
+        external trigger event. `directory` None (or "off") stops it. Returns what it did"""
+        from .trigrec import TriggerRecorder
+        with self.lock:
+            if self.trigrec is not None:
+                self.trigrec.close()
+            if directory is None or str(directory).lower() == "off":
+                files = len(self.trigrec.files) if self.trigrec is not None else 0
+                self.trigrec = None
+                return f"trigger recording off ({files} recorded)"
+            self.trigrec = TriggerRecorder(directory, pre, post)
+            return f"recording on trigger to {self.trigrec.dir}: {pre:g} s before, {post:g} s after"
+
+    def calibrate(self, pid: str, level_dbm: float) -> str:
+        """Calibrate the levels against a source of known power: plot `pid`'s strongest peak is read as `level_dbm`. Sets the manual
+        Cal (and Cal source to manual) so the plot's unit reads that level, and returns what it did. A power unit is needed
+        (dBm, dBmV, dBuV), and the source has to be the strongest signal in the span"""
+        import numpy as np
+
+        from ..measure import units
+        with self.lock:
+            plot = self.plots.get(pid)
+            last = getattr(plot, "last", None)
+            if last is None or not len(last):
+                raise ValueError(f"{pid} has no trace yet: step or play first")
+            unit = getattr(plot, "unit", None)
+            if unit not in units.LEVEL_OFFSET or units.is_density(unit):
+                raise ValueError(f"calibrate needs a power unit (dBm, dBmV, dBuV), {pid} is in {unit}")
+            read_dbm = float(np.max(last)) - units.LEVEL_OFFSET[unit]
+            if not np.isfinite(read_dbm) or read_dbm < -250:
+                raise ValueError("no signal to calibrate against")
+            cal = plot.calibration()[0]
+            new = cal + (level_dbm - read_dbm)
+            self.plots.set_global("cal_source", "manual")
+            self.plots.set_global("cal_db", new)
+            self.redraw()
+            return f"Cal {cal:.2f} -> {new:.2f} dB: the strongest peak read {read_dbm:.2f} dBm, set to {level_dbm:.2f} dBm (Cal source: manual)"
+
+    def report(self, title: str = "pyspecan report") -> str:
+        """The latest frames of the plots shown as an HTML page (`plots.report`): the instrument's tuning, and for each plot
+        its drawing, readout, table and the log of its limit verdicts"""
+        from .. import __version__
+        from ..plots import report
+        from ..plots.parse import fmt_hz
+        with self.lock:
+            if not self.latest:
+                raise ValueError("nothing has been drawn yet: step or play first")
+            m = self.model
+            fs = m.get_fs()
+            sink = getattr(self, "sink", None)
+            source = type(sink).__name__ if sink is None else f"{type(sink).__name__} {getattr(sink, 'path', '') or ''}".strip()
+            facts = [("Source", source), ("Center", fmt_hz(m.get_cf())), ("Sample rate", fmt_hz(fs)), ("FFT size", str(m.get_nfft())),
+                     ("Overlap", f"{m.get_overlap():g}"), ("pyspecan", __version__)]
+            sections = []
+            for pid in self.plots.order():
+                frame = self.latest.get(pid)
+                if frame is not None:
+                    plot = self.plots.get(pid)
+                    log = getattr(getattr(plot, "markers", None), "log", None)
+                    sections.append(report.plot_section(pid, plot.NAME, frame, list(log) if log else None))
+            return report.report_html(title, facts, sections)
 
     def plot_action(self, pid: str, action: str):
         """One of a plot's ACTIONS (a PSD's "store ref")"""
@@ -211,13 +398,30 @@ class Controller:
 
     def marker_action(self, pid: str, mid: str, action: str):
         """A marker's action (a peak marker's next / prev peak) on the plot's latest trace"""
+        from ..plots.markers.core import MARKER_TO
         with self.lock:
-            plot = self.plots.get(pid)
-            markers = self._markers(pid)
-            if plot.last is None:
-                raise ValueError("no trace yet: step or play first")
-            markers.act(mid, action, plot, plot.last, plot.bin_freqs(len(plot.last)))
+            markers = self._markers(pid) # raises when the plot has none
+            if action in MARKER_TO:
+                self._marker_to(pid, markers, mid, action)
+                return
+            self.plots.get(pid).marker_action(mid, action)
             self.redraw()
+
+    def _marker_to(self, pid: str, markers, mid: str, action: str):
+        """"to center": tune the analyzer to the marker's frequency; "to ref": the plot's reference level at its level"""
+        from ..plots.markers.core import MARKER_KINDS
+        mid = str(mid).upper()
+        if mid not in markers.items:
+            raise ValueError(f"no marker {mid}")
+        if action not in MARKER_KINDS.get(markers.items[mid]["kind"]).ACTIONS:
+            raise ValueError(f"a {markers.items[mid]['kind']} marker has no action {action!r}")
+        if mid not in markers.positions:
+            raise ValueError(f"{mid} has no position yet: step or play first")
+        f, level = markers.positions[mid]
+        if action == "to center":
+            self.setting("cf", f)
+        else:
+            self.set_plot(pid, "ref_level", f"{level:.1f}")
 
     def set_marker_params(self, pid: str, mid: str, values: dict):
         """Several settings of one marker at once, one redraw (a mouse drag edits center and width together)"""
@@ -245,314 +449,3 @@ class Controller:
     def state_changed(self):
         """Something other than frames changed (settings, playing, plots), tell the view"""
 
-    # --- state --- #
-    @property
-    def sink(self):
-        return self.model.sink
-
-    def get_status(self) -> dict:
-        """The parts of the state that change while streaming"""
-        status = {"playing": self.playing, "message": self.message}
-        radio = self.sink.live_status()
-        if radio is not None: # what changes block to block, the rest of the radio is in the state
-            status["radio_live"] = radio
-        stream = self.sink.stream_status()
-        if stream is not None:
-            status["stream"] = stream
-        if self.sink.SEEKABLE:
-            status.update({
-                "cur_samp": self.sink.cur_samp,
-                "time_cur": strfmt_td(dt.timedelta(seconds=self.sink.cur_time())),
-            })
-        return status
-
-    def plot_info(self) -> dict:
-        """{plot type: its category and what it does} for the plot types this view draws, see plots.base.About"""
-        return {name: PLOTS.get(name).about() for name in self.plot_types}
-
-    def plot_groups(self) -> list[tuple[str, list[str]]]:
-        """[(category, plot types)] in CATEGORIES order, only the ones that have any"""
-        info = self.plot_info()
-        return [(c, [n for n in self.plot_types if info[n]["category"] == c]) for c in CATEGORIES
-                if any(info[n]["category"] == c for n in self.plot_types)]
-
-    def get_state(self) -> dict:
-        with self.lock:
-            sink = self.sink
-            state = {
-                **self.get_status(),
-                "sink": type(sink).__name__,
-                "fs": str(sink.get_fs()),
-                "cf": str(sink.get_cf()),
-                "nfft": self.model.get_nfft(),
-                "nfft_exp": int(math.log2(self.model.get_nfft())),
-                "overlap": self.model.get_overlap(),
-                "block_size": self.model.get_block_size(),
-                "sweep": round(self.model.get_sweep_time(), 3),
-                "sweep_samples": self.model.get_sweep_samples(),
-                "show": self.time_show,
-                "plot_types": self.plot_types,
-                "plot_info": self.plot_info(),
-                "categories": list(CATEGORIES),
-                **self.plots.describe(),
-            }
-            radio = sink.status()
-            if radio is not None:
-                state["radio"] = radio
-            if sink.SEEKABLE:
-                state.update({
-                    "path": str(sink.get_path() or ""),
-                    "fmt": sink.get_fmt().name,
-                    "formats": FORMATS,
-                    "max_samp": sink.max_samp,
-                    "time_tot": strfmt_td(dt.timedelta(seconds=sink.tot_time())),
-                })
-            return state
-
-    # --- commands --- #
-    QUIET_COMMANDS = ("next", "prev") # stepping block by block: logged at debug
-    def command(self, cmd: str):
-        (self.log.debug if cmd in self.QUIET_COMMANDS else self.log.info)("command %s", cmd)
-        if cmd == "stop":
-            # not under the lock: the playback thread holds it for a whole block (a persistence plot takes long),
-            # and waiting for it here freezes a view that calls this from its event loop. The flag is all it needs,
-            # the block in flight finishes and the next tick sees it
-            self.playing = False
-            return
-        with self.lock:
-            if cmd == "start":
-                if not self.sink.ready():
-                    raise ValueError("no file selected" if self.sink.SEEKABLE else "no device")
-                self.playing = True
-                self.message = ""
-            elif cmd == "stop":
-                self.playing = False
-            elif cmd == "reset":
-                self.playing = False
-                self.model.reset()
-                self.reset_plots()
-                self.message = ""
-            elif cmd == "record":
-                self.start_record()
-            elif cmd == "record_stop":
-                self.stop_record()
-            elif cmd in ("claim", "release", "reconnect"):
-                self._need_radio()
-                self.playing = False
-                if cmd == "reconnect":
-                    self.sink.reconnect()
-                    self.reset_plots()
-                elif cmd == "claim":
-                    self.sink.claim_control()
-                    self.reset_plots()
-                else:
-                    self.sink.release_control()
-                self.message = f"{self.sink.status()['control']}: {self.sink.name}"
-                self.state_changed()
-            elif cmd in ("next", "prev"):
-                if not self.sink.ready():
-                    raise ValueError("no file selected" if self.sink.SEEKABLE else "no device")
-                if cmd == "prev" and not self.sink.SEEKABLE:
-                    raise ValueError("sink does not support going back")
-                self.playing = False
-                self.message = "" if self.step(cmd == "next") else "END"
-            else:
-                raise ValueError(f"unknown command {cmd!r}")
-
-    def setting(self, key: str, value):
-        self.log.info("set %s = %s", key, value)
-        with self.lock:
-            if key == "fs" and str(value).strip().lower() == "measured": # a network stream's arrival rate, when asked
-                value = self.measured_fs()
-            if key in ("fs", "cf"):
-                asked = Frequency.get(value)
-                (self.model.set_fs if key == "fs" else self.model.set_cf)(value)
-                self.reset_plots() # the carried samples and what was averaged are from the old tuning
-                got = (self.model.get_fs() if key == "fs" else self.model.get_cf())
-                # the radio decides what it can do (pysdrlib clamps and snaps), say so instead of looking like it took it
-                self.message = "" if got.raw == asked.raw else f"{key} is {got} ({asked} is not available)"
-            elif key == "device":
-                self._need_radio()
-                self.playing = False
-                self.sink.set_device(value)
-                self.reset_plots()
-                self.message = f"{self.sink.status()['control']}: {self.sink.name}"
-                self.state_changed()
-            elif key == "antenna":
-                self._need_radio()
-                self.sink.set_antenna(value)
-                self.reset_plots() # a chain with another converter retunes it
-                self.message = f"antenna {value}"
-                self.state_changed()
-            elif key == "nfft_exp":
-                exp = int(value)
-                if not 2 <= exp <= 20:
-                    raise ValueError("nfft exponent must be 2-20")
-                self.model.set_nfft(2**exp)
-                self.reset_plots()
-            elif key == "overlap":
-                self.model.set_overlap(value)
-                self.reset_plots()
-            elif key == "sweep":
-                self.model.set_sweep_time(float(value))
-                self.reset_plots()
-            elif key == "show":
-                self.time_show = max(float(value), 0.0)
-            elif key == "samp":
-                self._need_file()
-                self.playing = False
-                self.sink.seek(int(value))
-                self.source.reset()
-            elif key == "path":
-                self.set_path(value)
-            elif key in {g.key for g in GLOBAL_SETTINGS}:
-                self.plots.set_global(key, value)
-                self.redraw()
-            elif key == "fmt":
-                self._need_file()
-                if value not in FORMATS:
-                    raise ValueError(f"unknown format {value!r}")
-                self.playing = False
-                self.sink.set_fmt(value)
-                self.sink.reset()
-                self.reset_plots()
-            else:
-                raise ValueError(f"unknown setting {key!r}")
-
-    def measured_fs(self) -> float:
-        """The rate samples arrive at (a network stream), to 4 significant digits: a second's measurement jitters"""
-        rate = self.sink.measured_rate()
-        if not rate:
-            raise ValueError("no measured rate: nothing has arrived yet, or this source does not measure one")
-        return float(round(rate, 3 - int(math.floor(math.log10(rate)))))
-
-    def _need_radio(self):
-        if self.sink.status() is None:
-            raise ValueError("the sink is a file, there is no radio")
-
-    def radios(self) -> list[dict]:
-        """Radios that can be picked, a server that is down does not get in the way"""
-        return self.sink.radios() if self.sink.status() is not None else []
-
-    # --- recording a live radio --- #
-    def record_path(self) -> pathlib.Path:
-        """A new recording's path when none is given: pyspecan-<UTC time>-<center frequency>.sigmf in record_dir"""
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return self.record_dir / f"pyspecan-{stamp}-{int(self.sink.get_cf().raw)}Hz.sigmf"
-
-    def start_record(self, path=None) -> str:
-        """Record every sample the radio delivers to `path` (default: record_path()), and play if stopped: reading is what
-        records. A path whose extension names no format (.cfile, .cs16, .cu8...) is a SigMF recording"""
-        with self.lock:
-            self._need_radio()
-            path = pathlib.Path(path).expanduser() if path else self.record_path()
-            written = self.sink.start_record(path)
-            self.playing = True
-            self.message = f"recording to {written}"
-        self.log.info("recording to %s", written)
-        self.state_changed()
-        return written
-
-    def stop_record(self):
-        with self.lock:
-            self._need_radio()
-            rec = self.sink.recording()
-            self.sink.stop_record()
-            self.message = f"recorded {rec['seconds']:g} s to {rec['path']}" if rec else ""
-        self.log.info("%s", self.message or "recording stopped")
-        self.state_changed()
-
-    def _need_file(self):
-        if not self.sink.SEEKABLE:
-            raise ValueError("sink does not support seeking")
-
-    def set_path(self, value):
-        """Open a file, views can restrict where files may come from"""
-        self._need_file()
-        path = pathlib.Path(str(value)).expanduser().resolve()
-        if not path.is_file():
-            raise ValueError(f"not a file: {path}")
-        self.playing = False
-        self.sink.set_path(path)
-        self.reset_plots()
-        self.message = self.sink.note # what was assumed about it (its format), else nothing
-        self.log.info("opened %s", path)
-
-    # --- playback --- #
-    def step(self, forward=True) -> bool:
-        """Read one block and run the plots on it, returns False if no data was available"""
-        sink = self.sink
-        count = self.model.get_block_size()
-        if not forward:
-            self.source.reset() # the carried samples are no longer adjacent
-        valid = sink.next(count) if forward else sink.prev(count)
-        if not valid:
-            return False
-        if sink.take_retuned(): # a radio controlled elsewhere was retuned: what was carried is from the old tuning
-            self.source.reset()
-            self.plots.reset()
-            self.state_changed()
-        self.source.tick(sink.contiguous)
-        self.deliver(self.render(), self.get_status())
-        return True
-
-    def tick(self) -> bool:
-        """One playback step paced to `show`, returns False when playback stopped (end of data, error)"""
-        t0 = time.perf_counter()
-        with self.lock:
-            if not self.playing:
-                return False
-            try:
-                valid = self.step()
-                if not valid:
-                    self.message = "END"
-                    self.log.info("playback stopped: %s", "end of the file" if self.sink.SEEKABLE else "no samples")
-                elif self.message == "END":
-                    self.message = ""
-            except Exception as e: # keep playback alive
-                self.report_error("playback failed", e)
-                valid = False
-            if not valid:
-                self.playing = False
-        if not valid:
-            self.state_changed()
-            return False
-        wait = self.time_show/1000 - (time.perf_counter() - t0)
-        if wait > 0:
-            time.sleep(wait)
-        return True
-
-    def report_error(self, what: str, error: Exception):
-        """Failures must not be silent: the logger is off by default, so also print to stderr"""
-        import traceback
-        traceback.print_exception(error, file=sys.stderr)
-        self.log.error("%s: %s", what, error)
-        self.message = f"ERROR: {type(error).__name__}: {error}"
-
-    def _stream(self):
-        while self.running:
-            if not self.playing or not self.can_stream():
-                time.sleep(0.05)
-                continue
-            self.tick()
-
-    def can_stream(self) -> bool:
-        """Views with nobody to show frames to (no browser connected) pause playback"""
-        return True
-
-    def start_stream(self):
-        self.thread = threading.Thread(target=self._stream, name="stream", daemon=True)
-        self.thread.start()
-
-    QUIT_WAIT = 3.0 # [s] the stream thread gets to finish its block (a radio read waits at most 2 s) before the sink closes
-
-    def quit(self):
-        self.running = False
-        self.playing = False
-        t = self.thread
-        if t is not None and t is not threading.current_thread() and t.is_alive():
-            t.join(timeout=self.QUIT_WAIT) # closing the radio under a read in progress would fail that read
-        try:
-            self.sink.close() # a radio on a server is detached from, not left streaming
-        except Exception as e:
-            self.log.warning("closing the sink: %s", e)

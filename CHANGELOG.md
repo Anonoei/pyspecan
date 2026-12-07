@@ -1,0 +1,150 @@
+# Changelog
+
+What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
+PyPI.
+
+## 0.8.0 (2026-12-06)
+
+### Upgrading
+
+- Install pysdrlib 0.8.0 or later and, for the DSP plots, rpps 0.10.0 or later (`pip install "pyspecan[dsp]"`).
+- A pyspecan on a machine that reaches a radio on a pysdrlib server needs the server upgraded too: pysdrlib 0.8.0's
+  remote protocol does not talk to an older one. A USRP B2xx on a server is now `b210-0`, not `uhd-0` (`-d
+  radiohost/uhd` still works).
+- New optional pieces: `pip install "pyspecan[audio]"` for listening through the speakers (a WAV file needs nothing). `--scpi`, `--hislip` and
+  `--vxi11` have no login: they listen on 127.0.0.1 unless you give another address.
+- A web view now gives its radio up after 5 minutes with no browser open (`--idle_release 0` keeps the old behavior).
+
+### Breaking
+
+- `FreqPlot.rbw()` is `bin_rbw()`: `rbw` is the plot's new RBW setting.
+- Frequencies and rates are floats in Hz, parsed and printed by `pysdrlib.units`. `pyspecan.obj` (`Frequency`) is
+  removed: `Model.get_fs()` and `get_cf()` return floats.
+- `-st` / `--sweep_time` takes a time with a unit (`50`, `0.1s`); a bare number is still milliseconds.
+- `--Fs` and `--cf` given on the command line win over the sink's defaults (a given `--Fs 1` was taken for "not
+  given"), and a file or radio's own values apply only when you give none.
+- FFT sizes are a power of two from 2**2 to 2**20; `-n` refuses others.
+- `pyspecan.plots.markers` is a package (one module per kind family) and `pyspecan.plots.dsp.structure` too; import
+  from `pyspecan.plots.markers` as before, but the modules inside moved. `Controller.model`, `source` and `plots`,
+  `PlotSet.plots`, `tabs` and `globals` and `Sink.samples` are read-only.
+- The sinks and Frame Raster follow pysdrlib 0.8.0 (`open()` for `connect()`, `File.read` for `next`) and rpps 0.10.0
+  (`survey` for `find_signals`, `identify.signals` for `profile`).
+
+### Added
+
+**Measurements and plots**
+
+- Marker kinds **sem** (spectrum emission mask: segments of offset from the channel edge, dBc or absolute, margin per
+  segment, pass / fail in the log) and **spurs** (peaks outside the carrier against a limit), and channel presets
+  (LTE, Wi-Fi 20 MHz, FM) for the channel and ACPR markers.
+- **Zero Span**: the level at one frequency against time through a Gaussian RBW filter, in any level unit, with a free
+  run, video or rf power trigger (a level to drag, pre-trigger percent).
+- **Sweep segments**: ranges with a resolution bandwidth and averaging of their own (`150k-30M:9k;30M-1G:120k`); markers and channel
+  measurements work on the uneven grid.
+- **EMI Scan**: a sweep through the CISPR bands' 6 dB filters (Gaussian approximation) with a limit line and a **final** measurement
+  of the strongest peaks (dwell time, peak, quasi-peak, average, margin to the limit).
+- **Decode standards**: pick BLE advertising, Wi-Fi (11a/b/n, 2.4 and 5 GHz), ZigBee, GSM, LTE or NR and a channel number, and Decode
+  sets the RPPS profile and the frequency.
+- **Frequency Stability** plot: a carrier's frequency, drift and Allan deviation against averaging time.
+- **Noise correction** on the PSD (store noise, `noise_corr`): the power measurements subtract the analyzer's own noise.
+  Channel power and ACPR through a root raised cosine filter (`filter` rrc, WCDMA's preset), presets for NR, Wi-Fi 40 to 160 MHz,
+  Bluetooth, ZigBee and GSM, a **noise** density marker and a **counter** marker (peak frequency to a fraction of a bin).
+- **Frequency mask trigger** (`trig_mode` mask, `mask`, `mask_side` on the PSD): only the frames that break a frequency mask are
+  kept, and the **probability of intercept** (the 100% duration and the chance for a given signal length) on Persistence.
+- **External trigger** for Zero Span (`trig_mode` external): a software event (`*TRG`, the web page's Trigger, the console's
+  `trigger`) makes the next block the triggered one.
+- **Noise Figure** plot: the Y-factor method with a noise source (ENR as a number or a table), captured hot and cold over
+  a number of blocks, with a receiver calibration for a device's own noise figure and gain.
+- **Pulse** plot: each block's pulses found at the 50% crossings between the base and top levels, with width, rise and
+  fall (10 to 90%), period, duty, top and peak level, droop and overshoot in a table, and the repetition rate and jitter.
+
+**Levels, units and calibration**
+
+- **EMC limit lines**: the limit marker's `preset` has CISPR 32 class A and B radiated and conducted limits and FCC part 15 radiated limits,
+  with an `offset` for a margin.
+- **Transducer** table (`--transducer`, a CSV of `frequency, dB` added to every calibrated unit) and **calibrate** (`calibrate <id> <dBm>`,
+  SCPI `CALibration:LEVel`): read the strongest peak as a known power to set Cal.
+- **dBuV/m** level unit: dBuV plus an antenna factor table (`--antenna file.csv`, a CSV of `frequency, dB`, interpolated),
+  on the spectra, Sweep and Zero Span.
+- An `average` display detector (the mean of the envelope), and the **quasi-peak** and **cispr average** trace modes with
+  the time constants of CISPR band A, B or C/D (`cispr_band`, `auto` from the center frequency); the readout warns when
+  the RBW is not the band's.
+- A spectrum plot has its own **RBW** (`rbw=3k`; `auto`, the default, follows the model's FFT size): it transforms
+  with the power of two nearest it for its window, and the model reads blocks long enough for the biggest. **VBW**
+  takes a bandwidth too (`vbw=3k`; a bare number is still bins), and linked plots with different RBWs each find their
+  own `auto` reference level.
+- Levels in dBmV and dBuV (across 50 ohm), next to dBm.
+- The level calibration of a radio (pysdrlib's level table or calibration, less its chain's gain) scales the calibrated
+  units on its own: the new global **Cal source** (`auto`, `manual`, `--cal_source`) says whether it or the manual Cal
+  wins. The readout shows where levels come from and their accuracy, and warns over the station's `max_input_dbm`.
+- A limit marker can follow a line through `freq:level` points (`1M:-40, 2M:-50`, a step by repeating a frequency); the
+  line is drawn, the margin is the least distance to it, and every change of verdict is logged. `export <id> limits
+  <file>` (and `?what=limits` on the web API) saves the log as CSV.
+
+**Controlling it and getting results out**
+
+- SCPI over TCP (`--scpi [HOST:]PORT`, 127.0.0.1 by default, no login): IEEE 488.2 basics and the error queue, the
+  tuning, FFT size, sweep time, a plot's RBW, VBW, detector, window, unit and reference level, any plot setting, trace
+  data, markers and state store / recall (`pyspecan.controller.scpi`).
+- Save and recall the whole instrument: `savestate <file>` / `recall <file>` (console), `GET /api/instrument` and the
+  `state_load` operation (web), `Controller.save_state()` / `load_state()`: the layout, tuning, FFT size, overlap and sweep
+  time, and what the traces and references hold.
+- **HiSLIP** (`--hislip`): the SCPI commands as a VISA instrument (`TCPIP::host::hislip0::INSTR`).
+- **VXI-11** (`--vxi11`): the same as `TCPIP::host::inst0::INSTR`, for VISA clients without HiSLIP (portmapper on port 111, or the port given).
+- **Listening**: `listen am|fm|nfm|usb|lsb [freq] [bw] [file.wav]` demodulates a signal to the speakers (`pyspecan[audio]`) or a WAV file.
+- Marker functions: **to center** and **to ref** on point, peak and counter markers tune the analyzer to the marker and put the plot's
+  reference level at it.
+- Console scripts: `run <file>` (stops at the first failing line) and `wait <seconds>`.
+- **Record on trigger** (`trigrec <dir> [before] [after]`, SCPI `TRIGger:RECord`): a SigMF file around each mask, gated or external
+  trigger event, with a pre-trigger buffer.
+- **Report**: the plots' latest frames as one HTML page (drawings, readouts, tables, limit logs): the web Report button,
+  `report <file>`, SCPI `MMEMory:STORe:REPort`, `Controller.report()`.
+
+**Running it**
+
+- Radio options matching pysdrlib's: `--remote SERVER`, `--label`, `--init KEY=VALUE` and `--arg KEY=VALUE`; `-d`
+  takes a pysdrlib target (`radiohost`, `radiohost/hackrf-0`, `radiohost:5556/hackrf@SERIAL`, `tcp://host:port`).
+- `--idle_release TIME` (default 5 minutes, `0` never): the web view gives its radio up after that long with no browser open (a hosted
+  radio is released for others to claim, a local one stops streaming) and takes it back when one connects.
+- Running as a service (`docs/guide/server.md`): `--autoplay`, systemd `Type=notify` (READY and STOPPING), a clean stop
+  on SIGTERM that releases the radio, `--no-log_time`, and a unit file in the guide.
+- A live status line on the terminal while the web and tk views play (pysdrlib's `Status`); `--no-status` turns it off.
+- A job that finds the oldest supported pysdrlib and rpps in CI, and the browser tests in the Linux jobs.
+- Contributing checklists for adding a plot, marker kind, setting and command.
+- **The web view on a phone** (tested at Android Chrome and iPhone sizes): one plot fills the screen with chips to switch between
+  plots, Source and Inspector open as bottom sheets, a ⋮ menu holds the less used buttons, and touch targets are larger.
+
+### Changed
+
+- Faster ticks: the spectrogram computes only the row it shows (1.26 to 0.44 ms), PSD 3.4 to 1.9 ms, Power vs Time
+  4.3 to 1.9 ms, Persistence 12.4 to 5 ms, Scalogram 14 to 12 ms; the web view handles messages off the event loop,
+  encodes no frame when no client can take one and deflates once for full and lean variants; Cyclic Spectrum runs on a
+  background job.
+- The web page is tighter: a smaller base font and less padding and margin in the toolbar, panels, plot headers, tables
+  and menus, so more fits on screen.
+- Failures are reported to the view's status and stderr (`Controller.report_error`) instead of printed or swallowed.
+- The trace logger is pysdrlib's.
+
+### Fixed
+
+- Persistence with `every` above 1 crashed: its update counters collided with the histogram state.
+- A DSP background job published its result, error and time separately, and a reset orphaned a running thread; it
+  publishes one tuple and is reused. Signal Profile keeps its capture while its job is busy.
+- A failed signal search was tried once per plot per block; it is tried once per block.
+- FFT sizes that are not a power of two got a wrong exponent.
+- `--list` ignored `--remote`, and `-d radiohost` (a bare host name) was documented as picking a radio on that server,
+  but pysdrlib reads a bare name as a driver: write `-d radiohost/` (the help and guides say so).
+- The web and tk Source panel named a radio on a server `RemoteDevice`; it says its id (`b210-0`).
+- Samples lost while playback was paused (no browser connected, or Stop) were counted as lost by the radio: the count
+  starts when playback resumes.
+- Decode's declared cost (7 PSDs) was far above its measured median (0.5 to 0.8).
+- A duplicate `finish_cl()` and a dead `stop` branch are gone.
+- A plot that fails on one block no longer leaves its error in the status until you act: it clears when the next block
+  renders cleanly (the traceback still goes to stderr and the log).
+- A NaN or zero-power bin no longer turns the whole spectrogram image to noise.
+- The last, shorter block of a file is documented and tested; web messages wait for the controller lock on their own
+  worker thread instead of the shared pool; `Stream.win` is the plain window again.
+
+## 0.7.1
+
+The release before this changelog: see the [GitHub releases](https://github.com/Anonoei/pyspecan/releases).

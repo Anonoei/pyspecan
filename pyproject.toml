@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyspecan"
-version = "0.7.1"
+version = "0.8.0"
 description = "A spectrum analyzer library"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -26,13 +26,14 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 keywords = ["anonoei", "sdr", "speca", "specan"]
-dependencies = ["numpy>=2.0", "pysdrlib>=0.6.1"]
+dependencies = ["numpy>=2.0", "pysdrlib>=0.8.0"]
 
 [project.optional-dependencies]
 tk = ["matplotlib"]
+audio = ["sounddevice"] # listening to a demodulated signal through the speakers (pyspecan.controller.audio)
 web = ["fastapi", "uvicorn", "jinja2", "websockets"]
-dsp = ["rpps>=0.8.0"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
-test = ["pytest", "httpx", "pysdrlib[remote]", "playwright"]
+dsp = ["rpps>=0.10.0"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
+test = ["pytest", "httpx", "pysdrlib[remote]", "playwright", "pyvisa-py"]
 docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0"]
 dev = ["pyspecan[tk,web,dsp,test,docs]", "twine", "build", "bumpver"]
 
@@ -74,7 +75,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.bumpver]
-current_version = "0.7.1"
+current_version = "0.8.0"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
