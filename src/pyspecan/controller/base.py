@@ -200,13 +200,18 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
     def save_state(self) -> str:
         """The instrument as json: the layout, the model's tuning, FFT size, overlap and sweep time, and what the plots'
-        traces and references hold (`plots.instrument`), for load_state"""
+        traces and references hold (`plots.instrument`), for load_state. A radio's controls (gain stages, filter, DC correction...) are in it too
+        (not bias-T)"""
         from ..plots import instrument
         with self.lock:
             m = self.model
             fs = m.get_fs()
             model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
                      "sweep": m.get_sweep_samples() / fs * 1000.0}
+            if self.sink.RADIO:
+                # the radio's controls, but not the total gain (the stages say it) and not bias-T (power out of the connector is never a surprise)
+                model["radio"] = {o["key"]: o["value"] for o in self.sink.status()["options"]
+                                  if o["value"] is not None and o["key"] not in ("gain", "bias_t")}
             held = [instrument.capture_plot(self.plots.get(pid)) for pid in self.plots.order()]
             return instrument.dumps(layout.to_dict(self.plots.to_spec()), model, held)
 
@@ -226,6 +231,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
                         self.setting(key, d["model"][key])
                     except Exception as e:
                         problems.append(f"{key}: {e}")
+            for key, value in (d["model"].get("radio") or {}).items() if self.sink.RADIO else ():
+                try:
+                    self.setting(f"radio:{key}", value)
+                except Exception as e:
+                    problems.append(f"{key}: {e}")
             for key in ("nfft_exp", "overlap", "sweep"):
                 if key in d["model"]:
                     try:

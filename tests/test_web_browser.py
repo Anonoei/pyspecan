@@ -537,7 +537,7 @@ def test_source_controls_wait_for_the_state(page):
     pg = ctx.new_page()
     pg.route("**/static/app.js", lambda route: route.abort())
     pg.goto(page.url)
-    assert pg.locator(".radio-only").is_hidden() and pg.locator("#btn-open").is_hidden() and pg.locator("#sld-samp").is_hidden()
+    assert pg.evaluate("[...document.querySelectorAll('.radio-only')].every((e) => e.offsetParent === null)") and pg.locator("#btn-open").is_hidden() and pg.locator("#sld-samp").is_hidden()
     ctx.close()
 
 def test_a_restarted_server_is_found_again_without_failed_websockets(page, tmp_path):

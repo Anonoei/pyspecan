@@ -52,6 +52,19 @@ class SourceCommands:
         for a in self.sink.antennas():
             print(f"  {'*' if a['selected'] else ' '} {a['label']}{'  (spectrum mirrored, corrected)' if a['inverted'] else ''}")
 
+    def cmd_radio(self, args):
+        """radio [key [value]]: the radio's controls and their values, or set one (see `radio_options`)"""
+        self._need_radio()
+        if args:
+            self._need(args, 2, "radio <key> <value>")
+            self.set_radio(args[0], " ".join(args[1:]))
+            print(f"  {self.message}")
+        for o in self.sink.status()["options"]:
+            value = "" if o["value"] is None else ("on" if o["value"] is True else "off" if o["value"] is False else o["value"])
+            unit = f" {o['unit']}" if o.get("unit") else ""
+            choices = f"  ({', '.join(o['choices'])})" if o.get("choices") else ""
+            print(f"  {o['key']:<14} {o['label']:<18} {value}{unit}{choices}")
+
     def _need_radio_ports(self):
         if self.sink.status() is None:
             raise ValueError("the sink is a file, there is no radio")

@@ -56,7 +56,7 @@ Full picture: the `pyspecan` and `pyspecan.plots` docstrings.
 | Path | What |
 |---|---|
 | `src/pyspecan/<pkg>/__init__.py` | **the package's documentation** (its docstring), rendered in the API reference |
-| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py`, `tcpiq.py`; `radios.py` lists and picks radios, `options.py` is the radio options) |
+| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py`, `tcpiq.py`; `radios.py` lists and picks radios, `options.py` is the options that name a radio, `radio_options.py` the receive controls built from `Device.caps`) |
 | `src/pyspecan/plots/` | every plot (`psd`, `spg`, `pst`, `fft`, `iq`, `scope`, `measure`, `analog`, `timefreq`, `sweep`, `emi`, `zerospan`, `pulse`, `noise`, `stability`), `markers/` (one module per kind family), `settings`, `layout`, `export` |
 | `src/pyspecan/plots/dsp/` | plots on rpps: `analyzer` (shared search and lock), `common` (`DSPPlot`, the background `Job`), `signals`, `analog`, `demod`, `quality`, `channel`, `identify`, `structure/`, `decode` |
 | `src/pyspecan/measure/` | numpy-only measurement math |

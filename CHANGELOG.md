@@ -3,6 +3,24 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.8.1 (Unreleased)
+
+### Added
+
+- **Radio controls** in the web view's Radio section, tkGUI, the console (`radio [key [value]]`), SCPI (`[SENSe:]RADio:OPTion`)
+  and `--gain` / `--option KEY=VALUE`: gain (`auto` finds the highest that does not clip, a fraction or `30dB`) and its stages,
+  gain mode (AGC), analog filter bandwidth, reference error (ppm), clock source, bias-T, DC correction, and each of the
+  radio's own settings. They are built from what pysdrlib says the radio has, work on a radio on a server for who controls it,
+  and are in saved states (`savestate` / `recall`; bias-T is not recalled). The web view and the console had no gain
+  control before.
+
+### Changed
+
+- DC offset removal is pysdrlib's (`Device.dc_correction`, a running mean), a control instead of the block average pyspecan took
+  off itself, and `--no-dc-block` still starts with it off.
+- EMI Scan's final measurement uses pysdrlib's `sweep(offset=)` to put the radio's DC spike off the signal, in place of tuning
+  off by hand.
+
 ## 0.8.0 (2026-12-06)
 
 ### Upgrading

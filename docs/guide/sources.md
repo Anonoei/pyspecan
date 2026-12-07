@@ -53,6 +53,25 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
   names known servers. With no `-d` and no radio attached here, it uses the first server that has one. `--list` and
   the radio picker show their radios too.
 - `--list` prints every radio it can use, with the options that pick each one.
+- **Radio controls**: the Radio section of the web view (and tkGUI), `radio [key [value]]` in the console, SCPI
+  `[SENSe:]RADio:OPTion "key",value` and `--gain` / `--option KEY=VALUE` at the start list what the radio has, from what
+  pysdrlib says the device can do, so a radio without a control does not show it:
+
+    | Key | What |
+    |---|---|
+    | `gain` | the total: `auto` (pysdrlib's `find_gain`: the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |
+    | `gain:<STAGE>` | one gain stage, in dB, as the device names it (`LNA`, `VGA`, `IF`...) |
+    | `gain_mode` | `auto`: the receiver sets its own gain (AGC) |
+    | `bandwidth` | the analog filter, the narrowest the radio has that is at least this wide (empty: the sample rate) |
+    | `ppm` | the error of the radio's reference clock, which pysdrlib corrects frequencies and rates by |
+    | `clock` | the reference clock source |
+    | `bias_t` | power on the antenna connector for an LNA or LNB; never recalled from a saved state |
+    | `dc` | remove the radio's DC offset (the spike at the center): pysdrlib's `dc_correction`, on by default, `--no-dc-block` starts with it off |
+    | `set:<name>` | each of the radio's own settings (dither, test modes...), as the driver lists them |
+
+  The radio refuses what it cannot do and the view says so; `--option` stops the start for a radio that refuses it.
+  Only who controls a hosted radio can change it, except `dc`, which is done here on what arrives. The controls are
+  in a saved state (`savestate`), so a recall puts the gain stages, filter and reference error back.
 - Record: every sample the radio delivers goes to a SigMF recording (cf32, with its rate, frequency, the radio, and
   where samples were lost) while it plays, even when the display skips blocks to keep up. Web and tkGUI: "Record";
   console: `record [path|stop]` (a path ending in a format's extension, `.cs16`, `.cu8`..., records that format

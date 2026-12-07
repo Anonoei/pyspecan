@@ -371,6 +371,16 @@ def test_tk_shows_who_controls_the_radio_and_disables_tuning_while_watching(serv
         view.cl_var_cf.set("88M")
         ctrl.commit("cf")
         assert ctrl.sink.get_cf() == 88e6
+        assert {"ppm", "dc"} <= v.cl_option_vars.keys() and "gain" not in v.cl_option_vars # the radio's other controls, rows of their own
+        v.cl_option_vars["ppm"].set("2.5")
+        ctrl.sink_ui.set_option("ppm")
+        assert ctrl.sink.status()["options"][[o["key"] for o in ctrl.sink.status()["options"]].index("ppm")]["value"] == 2.5
+        v.cl_option_vars["dc"].set(False)
+        ctrl.sink_ui.set_option("dc")
+        assert ctrl.sink.dev.dc_correction is False
+        v.cl_option_vars["ppm"].set("nope")
+        ctrl.sink_ui.set_option("ppm") # said, not raised
+        assert "not set" in v.cl_lbl_status.cget("text")
         ctrl.sink_ui.toggle_control() # Release
         assert str(view.cl_ent_cf.cget("state")) == "disabled"
     finally:
@@ -512,3 +522,23 @@ def test_idle_release_can_be_turned_off_and_leaves_a_recording_alone(server, tmp
         ctrl.sink.stop_record()
     finally:
         ctrl.quit()
+
+def test_a_hosted_radios_controls_are_set_by_who_controls_it_and_dc_correction_by_anyone(server):
+    viewer = make(server).sink # watching
+    try:
+        found = {o["key"]: o for o in viewer.status()["options"]}
+        assert {"gain", "ppm", "dc"} <= found.keys() and found["dc"]["value"] is True
+        with pytest.raises(ValueError, match="--claim"):
+            viewer.set_option("ppm", 2) # not the radio's to change
+        viewer.set_option("dc", "off") # what is read here, so a viewer can have it
+        assert viewer.dev.dc_correction is False
+    finally:
+        viewer.close()
+    sink = make(server, claim=True, option=["ppm=1.5"]).sink
+    try:
+        assert {o["key"]: o for o in sink.status()["options"]}["ppm"]["value"] == 1.5 # given at the start, on the server's radio
+        sink.set_option("gain", "auto")
+        sink.set_option("ppm", "0")
+        assert hosted(server)["sim-0"]["controlled"]
+    finally:
+        sink.close()

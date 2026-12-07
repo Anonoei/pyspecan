@@ -348,9 +348,40 @@ function applyRadio(r) {
     const cur = ants.find((a) => a.selected);
     asel.value = cur ? cur.port : "";
     asel.disabled = r.control === "watching";
+    applyRadioOptions(r.options || [], r.control === "watching");
     const sel = $("sel-radio");
     if (!radioList.length) sel.replaceChildren(new Option(r.device, ""));
 }
+// the radio's own controls (gain and its stages, the filter, reference error, clock, DC correction...): the rows are what the
+// radio says it has, built again only when that changes, else their values follow the radio (not the one being typed in)
+let radioOptsSig = "";
+function applyRadioOptions(opts, watching) {
+    const box = $("radio-options");
+    const sig = JSON.stringify(opts.map((o) => [o.key, o.kind, o.choices, o.label]));
+    if (sig !== radioOptsSig) {
+        radioOptsSig = sig;
+        box.replaceChildren(...opts.map(radioRow));
+    }
+    for (const o of opts) {
+        const input = box.querySelector(`[data-opt="${CSS.escape(o.key)}"]`);
+        if (!input) continue;
+        input.disabled = watching && o.key !== "dc"; // DC correction is done here, on what arrives: a viewer can have it too
+        if (input === document.activeElement) continue;
+        if (o.kind === "bool") input.checked = !!o.value;
+        else input.value = o.value == null ? "" : (o.kind === "number" && typeof o.value === "number" ? +o.value.toFixed(4) : o.value);
+        const range = o.min != null && o.max != null ? `${o.min} to ${o.max}${o.unit ? " " + o.unit : ""}` : "";
+        input.title = [o.doc, range].filter(Boolean).join(": ");
+    }
+}
+function radioRow(o) {
+    const send = (value) => set("radio:" + o.key, value);
+    const input = o.kind === "bool" ? el("input", {type: "checkbox", onchange: (e) => send(e.target.checked)})
+        : o.kind === "choice" ? el("select", {onchange: (e) => send(e.target.value)}, ...o.choices.map((c) => new Option(c, c)))
+        : el("input", {spellcheck: false, onchange: (e) => send(e.target.value)});
+    input.dataset.opt = o.key;
+    return el("div", {className: "control-group"}, el("label", {textContent: o.label + (o.unit && o.kind === "number" ? ` (${o.unit})` : ""), title: o.doc || ""}), input);
+}
+
 // a network stream (TCP IQ): who sends, and the rate samples arrive at against the one declared
 const fmtRate = (r) => r >= 1e6 ? `${(r / 1e6).toFixed(3)} MS/s` : r >= 1e3 ? `${(r / 1e3).toFixed(3)} kS/s` : `${r.toFixed(1)} S/s`;
 function applyStream(st) {

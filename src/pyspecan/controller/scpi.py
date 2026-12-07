@@ -22,6 +22,7 @@ The commands (`PLOT` below is the plot picked by the suffix):
     [SENSe:]WINDow:TYPE             PLOT's window                  UNIT:POWer               DBM | DBMV | DBUV | DBFS | ...
     DISPlay[:WINDow][:TRACe]:Y[:SCALe]:RLEVel | :PDIVision         PLOT's reference level and scale per division [unit, dB]
     PLOT:SETTING "key"[,value]      any plot setting (query with ?)
+    [SENSe:]RADio:OPTion "key"[,value]   one of the radio's controls (gain, gain:<stage>, gain_mode, bandwidth, ppm, clock, bias_t, dc, set:<name>); query with ?
     TRACe[:DATA]? [TRACE1..4]       a trace's points in the plot's unit, comma separated, at full resolution
     CALCulate:MARKer:ADD "kind"     add a marker (peak, point, channel...), returns its id (M1)
     CALCulate:MARKer<m>:VALue? "level"   a number a marker measured; CALCulate:MARKer<m>:STATe OFF removes it
@@ -366,6 +367,17 @@ class Scpi:
                     c.redraw()
                 else:
                     raise ScpiError(-224, "CALCulate:MARKer:ADD adds a marker, STATe only takes OFF")
+        def radio_option(ns, args, q):
+            key = text(self.arg(args))
+            if q:
+                options = {o["key"]: o for o in c.sink.status()["options"]} if c.sink.RADIO else {}
+                if key not in options:
+                    raise ScpiError(-224, f"no radio option {key!r} (it has: {', '.join(options) or 'no radio'})")
+                value = options[key]["value"]
+                return self.fmt(value) if isinstance(value, (bool, int, float)) else str(value if value is not None else "")
+            if len(args) < 2:
+                raise ScpiError(-109, "Missing parameter: the value")
+            c.set_radio(key, text(args[1]))
         def trig_record(ns, args, q):
             if q:
                 return self.fmt(c.trigrec is not None)
@@ -393,7 +405,7 @@ class Scpi:
             "[SENSe#]:FREQuency:CENTer": center, "[SENSe#]:FREQuency:SPAN": span, "[SENSe#]:SWEep:TIME": sweep_time,
             "[SENSe#]:FFT:LENGth": fft,
             "[SENSe#]:BANDwidth[:RESolution]": rbw, "[SENSe#]:BANDwidth:VIDeo": vbw, "[SENSe#]:DETector[:FUNCtion]": detector,
-            "[SENSe#]:WINDow:TYPE": window, "UNIT#:POWer": unit,
+            "[SENSe#]:RADio:OPTion": radio_option, "[SENSe#]:WINDow:TYPE": window, "UNIT#:POWer": unit,
             "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:RLEVel": rlevel, "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:PDIVision": pdiv,
             "PLOT#:SETTING": plot_setting, "TRACe#[:DATA]": trace,
             "CALCulate#:MARKer:ADD": marker_add, "CALCulate#:MARKer#:VALue": marker_value, "CALCulate#:MARKer#:STATe": marker_state,

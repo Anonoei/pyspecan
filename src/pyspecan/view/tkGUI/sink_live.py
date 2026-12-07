@@ -9,7 +9,7 @@ class SinkLive(Sink):
         # control panel
         "cl_var_dev", "cl_cb_dev", "cl_lbl_status", "cl_btn_claim", "cl_btn_reconnect", "cl_btn_record", "cl_lbl_live",
         "cl_var_rx", "cl_ent_rx",
-        "cl_fr_stages", "cl_stage_vars", "cl_stage_ents",
+        "cl_fr_stages", "cl_stage_vars", "cl_stage_ents", "cl_fr_options", "cl_option_vars", "cl_option_widgets",
         "cl_lbl_ant", "cl_var_ant", "cl_cb_ant"
     )
     def __init__(self, view, **kwargs):
@@ -24,6 +24,9 @@ class SinkLive(Sink):
         self.cl_cb_ant: ttk.Combobox = None # type: ignore
         self.cl_stage_vars: dict[str, tk.StringVar] = {}
         self.cl_stage_ents: dict[str, ttk.Entry] = {}
+        self.cl_fr_options: ttk.Frame = None # type: ignore
+        self.cl_option_vars: dict[str, tk.Variable] = {}
+        self.cl_option_widgets: dict[str, tk.Widget] = {}
 
     def draw_cl(self, parent, row=0):
         parent.columnconfigure(1, weight=1)
@@ -56,14 +59,40 @@ class SinkLive(Sink):
         self.cl_cb_ant.grid(row=row,column=1, sticky=tk.NSEW)
         row += 1
         self.cl_var_rx = tk.StringVar(parent)
-        ttk.Label(parent, text="Rx Gain (0-1):").grid(row=row,column=0, sticky=tk.W)
+        ttk.Label(parent, text="Rx Gain:").grid(row=row,column=0, sticky=tk.W)
         self.cl_ent_rx = ttk.Entry(parent, textvariable=self.cl_var_rx, width=5)
         self.cl_ent_rx.grid(row=row,column=1, sticky=tk.E)
         row += 1
         self.cl_fr_stages = ttk.Frame(parent)
         self.cl_fr_stages.columnconfigure(1, weight=1)
         self.cl_fr_stages.grid(row=row,column=0,columnspan=2, sticky=tk.NSEW)
+        row += 1
+        self.cl_fr_options = ttk.Frame(parent) # the radio's other controls: filter, reference error, clock, DC correction...
+        self.cl_fr_options.columnconfigure(1, weight=1)
+        self.cl_fr_options.grid(row=row,column=0,columnspan=2, sticky=tk.NSEW)
         return row
+
+    def set_options(self, options):
+        """Rebuild the rows of the radio's controls other than gain, from [{key, label, kind, choices, unit}]: (variable, widget) by key"""
+        for w in self.cl_fr_options.winfo_children():
+            w.destroy()
+        self.cl_option_vars, self.cl_option_widgets = {}, {}
+        for i, o in enumerate(options):
+            unit = f" ({o['unit']})" if o.get("unit") and o["kind"] == "number" else ""
+            ttk.Label(self.cl_fr_options, text=f"{o['label']}{unit}:").grid(row=i,column=0, sticky=tk.W)
+            if o["kind"] == "bool":
+                var = tk.BooleanVar(self.cl_fr_options)
+                widget = ttk.Checkbutton(self.cl_fr_options, variable=var)
+            elif o["kind"] == "choice":
+                var = tk.StringVar(self.cl_fr_options)
+                widget = ttk.Combobox(self.cl_fr_options, textvariable=var, values=o["choices"], state="readonly", width=12)
+            else:
+                var = tk.StringVar(self.cl_fr_options)
+                widget = ttk.Entry(self.cl_fr_options, textvariable=var, width=10)
+            widget.grid(row=i,column=1, sticky=tk.E)
+            self.cl_option_vars[o["key"]] = var
+            self.cl_option_widgets[o["key"]] = widget
+        return self.cl_option_vars, self.cl_option_widgets
 
     def set_antennas(self, labels, selected):
         """The antenna choices (hidden when the radio has none to choose from), `selected`: the label in use"""

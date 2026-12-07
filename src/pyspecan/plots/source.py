@@ -164,9 +164,9 @@ class Source:
         """The source is a radio that can be retuned across a span"""
         return bool(getattr(getattr(self.model, "sink", None), "RADIO", False))
 
-    def sweep(self, freqs, count: int):
-        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn"""
-        return self.model.sink.sweep(freqs, count)
+    def sweep(self, freqs, count: int, offset: float = 0.0):
+        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`)"""
+        return self.model.sink.sweep(freqs, count, offset)
 
     @property
     def fs(self) -> float:

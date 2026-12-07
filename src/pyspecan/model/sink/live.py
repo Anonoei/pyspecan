@@ -5,7 +5,9 @@ import pysdrlib
 from pysdrlib import devices as _devices
 from pysdrlib import err as _err
 from pysdrlib import targets as _targets
+from pysdrlib.options import parse_setting
 
+from . import radio_options
 from .options import add_device_args, request
 from .radios import (
     PROBE_TIMEOUT,
@@ -25,6 +27,8 @@ PROGRAM = "pyspecan" # what a pysdrlib server shows next to a radio this program
 def args_live(sink):
     add_device_args(sink)
     sink.add_argument("--no-dc-block", action="store_true", help="keep the DC spike at the center (radios with a direct-conversion receiver, like the HackRF, have one): by default the average of each block is removed")
+    sink.add_argument("--gain", default=None, metavar="GAIN", help="receive gain: auto (the highest that does not clip), a fraction of the radio's range (0-1) or decibels (30dB)")
+    sink.add_argument("--option", action="append", default=[], metavar="KEY=VALUE", help="a radio control, repeatable: bandwidth=1.5M, ppm=-1.2, gain:LNA=20, gain_mode=auto, clock=external, bias_t=on, dc=off, set:<name>=value (`radio` in the console lists what the radio has)")
     sink.add_argument("--claim", action="store_true", help="take control of a hosted remote radio that is free (tune it, start it), without it you only watch")
     sink.add_argument("--servers", default=None, help=f"known pysdrlib servers, comma separated (radiohost, host:5556, tcp://host:port): with no -d and no radio attached here the first usable one is picked, --list and the radio picker show theirs (default: ${SERVERS_ENV}, else $PYSDRLIB_SERVERS)")
 
@@ -32,7 +36,7 @@ class SinkLive(Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "inverted", "granted", "dc_block", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
+        "inverted", "granted", "dc_block", "bias_t", "startup", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
     )
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
@@ -43,7 +47,9 @@ class SinkLive(Sink):
         super().__init__(model, **kwargs)
         self.gain_frac = None # overall receive gain, a fraction 0-1 of the device range
         self.serial, self.label, self.init, self.open_args = want.serial, want.label, want.init, want.open_args
-        self.dc_block = not kwargs.get("no_dc_block", False) # remove the DC offset of the receiver from each block
+        self.dc_block = not kwargs.get("no_dc_block", False) # the radio removes its DC offset from what it delivers (`Device.dc_correction`)
+        self.startup = self._startup_options(kwargs) # [(key, value)] applied when a radio is opened (--gain, --option)
+        self.bias_t = False   # power on the antenna connector, as last set (a radio cannot be asked)
         self.claim = bool(kwargs.get("claim", False)) # remote: take control of a free hosted radio
         self.servers = parse_servers(kwargs.get("servers")) # known pysdrlib servers, looked at when no radio is attached here
         self.remote = False   # the device is on a pysdrlib server
@@ -230,6 +236,7 @@ class SinkLive(Sink):
         if target is not None:
             self.server = target.server
             self.dev = self._connect_remote(target)
+            self.dev.dc_correction = self.dc_block
             if self.controlling:
                 if self.asked["cf"]: # only what was asked for, a hosted radio keeps its gain
                     self.dev.set_rx_freq(self._cf)
@@ -238,20 +245,45 @@ class SinkLive(Sink):
             self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
             self.gain_frac = self.dev.get_rx_gain()
             self._read_inverted()
+            if self.controlling:
+                self._apply_startup()
             if self.controlling and not self.dev.state["rx"]:
                 self.dev.start_rx()
             elif not self.controlling:
                 self.log.warning("watching %s: it is controlled elsewhere (or nobody), use --claim to take it", name)
             return
         self.dev = self._open_local(name)
+        self.dev.dc_correction = self.dc_block
         cf = None if not self.asked["cf"] else self._cf
         Fs = None if not self.asked["Fs"] else self._Fs
         self.dev.set_rx_freq(cf)
         self.dev.set_rx_sample_rate(Fs)
         self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
         self._read_inverted()
-        self.set_rx(None)
+        self.gain_frac = self.dev.set_rx_gain(None) # the device's defaults
+        self._apply_startup()
         self.dev.start_rx()
+
+    @staticmethod
+    def _startup_options(kwargs) -> list[tuple[str, object]]:
+        """What --gain and --option ask for, as [(key, value)]. Raises ValueError saying which is wrong"""
+        found = [("gain", kwargs["gain"])] if kwargs.get("gain") is not None else []
+        for item in kwargs.get("option") or ():
+            try:
+                found.append(parse_setting(item))
+            except ValueError as e:
+                raise ValueError(f"--option: {e}") from None
+        return found
+
+    def _apply_startup(self):
+        """Give a radio that was just opened what --gain and --option say (it refuses what it cannot do: that stops the start)"""
+        for key, value in self.startup:
+            try:
+                radio_options.apply(self, key, value)
+            except Exception as e:
+                raise ValueError(f"{key}={value}: {e}") from None
+        if self.startup:
+            self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq())
 
     def _need_control(self):
         if not self.controlling:
@@ -318,8 +350,6 @@ class SinkLive(Sink):
             self.hw_time = meta.hw_time
             self.block_index = start
             self.block_time = None if meta.wall_time is None else meta.wall_time + shown / fs
-            if self.dc_block:
-                x = x - x.mean() # the receiver's own DC offset is the spike at the center, a signal there is only its average
             self.deliver(x)
             return True
         return True
@@ -365,20 +395,19 @@ class SinkLive(Sink):
         return {"path": str(rec.path), "seconds": round(rec.count / float(self._Fs), 3)}
 
     # --- sweeping --- #
-    def sweep(self, freqs, count: int):
+    def sweep(self, freqs, count: int, offset: float = 0.0):
         """Tune to each of `freqs` in turn and take `count` samples there, each received after the retune settled:
-        [(frequency, samples)], mirrored and DC offset corrected as blocks are. The radio is tuned back after"""
+        [(frequency, samples)], mirrored and DC offset corrected as blocks are. offset: pysdrlib's, the radio's DC spike lands
+        that far off the middle. The radio is tuned back after"""
         self._need_control()
         if self.recorder is not None:
             raise ValueError("not while recording: a sweep retunes the radio")
         out = []
         timeout = max(2.0, 4*count/float(self._Fs))
         try:
-            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry"):
+            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset):
                 if self.dev.get_rx_inverted(): # the chain in use can depend on where it is tuned
                     x = x.conj()
-                if self.dc_block:
-                    x = x - x.mean()
                 self.dropped += meta.dropped
                 out.append((float(freq), x))
         finally:
@@ -457,7 +486,7 @@ class SinkLive(Sink):
             "control": control, "device": self.name, "server": self.server, "id": self.dev.id if self.dev is not None else None,
             **self.live_status(),
             "can_claim": self.remote and not self.controlling, "inverted": self.inverted,
-            "antennas": self.antennas(), "antenna": self.get_antenna(),
+            "antennas": self.antennas(), "antenna": self.get_antenna(), "options": [o.json() for o in radio_options.options(self)],
         }
 
     def live_status(self) -> dict:
@@ -470,10 +499,12 @@ class SinkLive(Sink):
         """Radios that can be chosen: [{label, target}], those attached here and the server's"""
         return radio_choices(addresses(self.server, self.servers))
 
-    def set_rx(self, gain):
-        """Set the overall receive gain, a fraction of the device's range 0-1 (None: the defaults)"""
-        self.log.debug("set_rx_gain(%s)", gain)
-        self.gain_frac = self.dev.set_rx_gain(gain)
+    def set_option(self, key: str, value):
+        """Set one of the radio's controls (`radio_options`): returns what the radio chose. A change of tuning follows it"""
+        got = radio_options.apply(self, key, value)
+        self.adopt(fs=self.dev.get_rx_sample_rate(), cf=self.dev.get_rx_freq()) # a reference error or clock moves what it is tuned to
+        return got
+
     def get_rx(self):
         return self.gain_frac
 
@@ -481,11 +512,6 @@ class SinkLive(Sink):
     def rx_stages(self):
         """{stage name: GainStage(min, max, step, default)}"""
         return self.dev.rx_gain_stages()
-    def set_rx_stage(self, name, gain):
-        self.log.debug("set_rx_stage(%s, %s)", name, gain)
-        gain = self.dev.set_rx_gain_db(gain, stage=name)
-        self.gain_frac = self.dev.get_rx_gain()
-        return gain
     def get_rx_stage(self, name):
         return self.dev.get_rx_gain_db(name)
 

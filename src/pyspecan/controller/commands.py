@@ -43,6 +43,8 @@ class CommandMixin:
             if key in self.SETTINGS:
                 handler = getattr(self, self.SETTINGS[key])
                 (handler(key, value) if key in ("fs", "cf") else handler(value))
+            elif key.startswith("radio:"):
+                self.set_radio(key[6:], value)
             elif key in {g.key for g in GLOBAL_SETTINGS}:
                 self.plots.set_global(key, value)
                 self.redraw()
@@ -80,15 +82,21 @@ class CommandMixin:
     def _cmd_reconnect(self, _cmd):
         self._radio_control(self.sink.reconnect, reset=True)
 
-    def set_gain(self, gain: float, stage: str | None = None):
-        """The radio's gain, or one of its stages': under the lock, so it never lands in the middle of a tick. Raises
-        what the radio refuses"""
+    def set_gain(self, gain, stage: str | None = None):
+        """The radio's gain (`auto`, a fraction of its range, or `30dB`), or one of its stages' (dB): under the lock, so it
+        never lands in the middle of a tick. Raises what the radio refuses"""
+        self.set_radio("gain" if stage is None else f"gain:{stage}", gain)
+
+    def set_radio(self, option: str, value):
+        """One of the radio's controls (`pyspecan.model.sink.radio_options`: gain, its stages and mode, the filter, the reference
+        error, the clock, bias-T, DC correction and the radio's own settings), under the lock. Raises what the radio refuses"""
         self._need_radio()
         with self.lock:
-            if stage is None:
-                self.sink.set_rx(float(gain))
-            else:
-                self.sink.set_rx_stage(stage, float(gain))
+            got = self.sink.set_option(option, value)
+            self.reset_plots() # a level, a filter or a reference moves what the plots hold
+            shown = value if got is None else ("on" if got is True else "off" if got is False else f"{got:g}" if isinstance(got, float) else got)
+            self.message = f"{option} {shown}"
+            self.state_changed()
 
     def _radio_control(self, action, reset: bool):
         """Who controls the radio changed (or its connection): stop, do it, say who has it now"""

@@ -74,8 +74,9 @@ class Sink:
     def close(self):
         """Let go of the source (a device); nothing to do by default"""
 
-    def sweep(self, freqs, count: int):
-        """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]"""
+    def sweep(self, freqs, count: int, offset: float = 0.0):
+        """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]. offset: tune this far above each and
+        shift the samples back, so the radio's DC spike is `offset` Hz off the middle of the spectrum, not on it"""
         raise NotImplementedError(f"{type(self).__name__} is not a radio")
 
     def status(self) -> dict | None:
