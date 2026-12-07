@@ -85,7 +85,7 @@ class PST(FreqPlot):
         shown = np.where(mat > 0, new, self._seen * self.ghost)
         return (shown * 255.0).astype(np.uint8)
 
-    def _traces(self, raw):
+    def build_traces(self, raw):
         out = []
         if self.show_max:
             hi = raw.max(axis=0)
@@ -124,7 +124,7 @@ class PST(FreqPlot):
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(rows, btm, top),
             image=Image(data[::-1], cmap=self.cmap), # matrix row 0 is the lowest level
-            traces=self._traces(raw),
+            traces=self.build_traces(raw),
         )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.poi_readout(rows.shape[-1]))
         self.apply_markers(frame)
         return frame

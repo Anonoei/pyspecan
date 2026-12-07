@@ -15,11 +15,13 @@ import threading
 
 from .. import logger
 from ..model.model import Model
+from ..model.sink import radio_options
 from ..plots import PlotSet, Source, available, layout, layout_from_kwargs
 from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
 from ..utils.units import parse_ms
 from .commands import CommandMixin
+from .keeper import Keeper
 from .playback import PlaybackMixin
 from .state import StateMixin
 
@@ -42,13 +44,15 @@ def args_controller(parser):
     ctrl.add_argument("--hislip", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
                       help="serve the SCPI commands over HiSLIP too (VISA's TCPIP::host::hislip0::INSTR), 127.0.0.1:4880 unless given (no login, like --scpi), see pyspecan.controller.hislip")
     ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
+    ctrl.add_argument("--keep", default=0.0, metavar="SECONDS", type=float,
+                      help="keep the last SECONDS of samples shown in memory, so `savebuffer` (web: Save last) can write an event to a SigMF file after it happened (0: off; 64 million samples at most)")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
 
 class Controller(StateMixin, CommandMixin, PlaybackMixin):
     """Parent controller class
 
-    The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_gain`, `add_plot`...)
+    The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_radio`, `add_plot`...)
     and reads `get_state()` / `get_status()`; it does not write to the model, the sink or the plots. Every change
     takes `lock`, which a tick holds while it reads and renders, so it lands between two blocks. `model`, `source`
     and `plots` are read only; `playing` and `message` are set only by the controller (under the lock, or on its
@@ -76,6 +80,9 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
         self.listener = None # the audio Listener while listening (see listen)
         self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
+        keep = float(kwargs.get("keep") or 0.0)
+        self.keeper = Keeper(keep) if keep > 0 else None # the last seconds shown, for `save_buffer`
+        self.record_note = "" # what a recording says it is (SigMF's description), for the next one
         self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""
@@ -200,13 +207,18 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
     def save_state(self) -> str:
         """The instrument as json: the layout, the model's tuning, FFT size, overlap and sweep time, and what the plots'
-        traces and references hold (`plots.instrument`), for load_state"""
+        traces and references hold (`plots.instrument`), for load_state. A radio's controls (gain stages, filter, DC correction...) are in it too
+        (not bias-T)"""
         from ..plots import instrument
         with self.lock:
             m = self.model
             fs = m.get_fs()
             model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
                      "sweep": m.get_sweep_samples() / fs * 1000.0}
+            if self.sink.RADIO:
+                # the radio's controls, but not the total gain (the stages say it) and not bias-T (power out of the connector is never a surprise)
+                model["radio"] = {o["key"]: o["value"] for o in self.sink.status()["options"]
+                                  if o["value"] is not None and o["key"] not in ("gain", "bias_t")}
             held = [instrument.capture_plot(self.plots.get(pid)) for pid in self.plots.order()]
             return instrument.dumps(layout.to_dict(self.plots.to_spec()), model, held)
 
@@ -226,6 +238,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
                         self.setting(key, d["model"][key])
                     except Exception as e:
                         problems.append(f"{key}: {e}")
+            for key, value in sorted((d["model"].get("radio") or {}).items(), key=lambda kv: radio_options.apply_order(kv[0])) if self.sink.RADIO else ():
+                try:
+                    self.setting(f"radio:{key}", value)
+                except Exception as e:
+                    problems.append(f"{key}: {e}")
             for key in ("nfft_exp", "overlap", "sweep"):
                 if key in d["model"]:
                     try:

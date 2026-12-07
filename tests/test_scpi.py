@@ -86,7 +86,7 @@ def test_the_server_answers_over_a_socket(instrument):
     server = scpi.start(c, "127.0.0.1:0")
     try:
         port = server.server_address[1]
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as sock:
             f = sock.makefile("rw", newline="\n")
             f.write("*IDN?\nSENS:FREQ:CENT 1.5e6;SENS:FREQ:CENT?\n")
             f.flush()

@@ -6,6 +6,7 @@ import pathlib
 from pysdrlib import units
 
 from ..model.base import ModelConfig
+from ..model.sink import radio_options
 from ..model.sink.file import FORMATS
 from ..plots import GLOBAL_SETTINGS
 from ..utils.units import parse_ms
@@ -15,12 +16,12 @@ class CommandMixin:
     """Commands and settings of a Controller, one place for what each does and which values it takes"""
     QUIET_COMMANDS = ("next", "prev") # stepping block by block: logged at debug
     # what a command or setting is called by a view -> the method that does it, `_cmd_*(self)` and `_set_*(self, value)`
-    COMMANDS = {"start": "_cmd_start", "reset": "_cmd_reset", "record": "_cmd_record", "record_stop": "_cmd_record_stop",
+    COMMANDS = {"start": "_cmd_start", "reset": "_cmd_reset", "record": "_cmd_record", "record_stop": "_cmd_record_stop", "save_buffer": "_cmd_save_buffer",
                 "claim": "_cmd_claim", "release": "_cmd_release", "reconnect": "_cmd_reconnect",
                 "next": "_cmd_next", "prev": "_cmd_prev", "trigger": "_cmd_trigger"}
     SETTINGS = {"fs": "_set_tuning", "cf": "_set_tuning", "device": "_set_device", "antenna": "_set_antenna",
                 "nfft_exp": "_set_nfft_exp", "overlap": "_set_overlap", "sweep": "_set_sweep", "show": "_set_show",
-                "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt"}
+                "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt", "record_note": "_set_record_note"}
 
     def command(self, cmd: str):
         (self.log.debug if cmd in self.QUIET_COMMANDS else self.log.info)("command %s", cmd)
@@ -43,6 +44,8 @@ class CommandMixin:
             if key in self.SETTINGS:
                 handler = getattr(self, self.SETTINGS[key])
                 (handler(key, value) if key in ("fs", "cf") else handler(value))
+            elif key.startswith("radio:"):
+                self.set_radio(key[6:], value)
             elif key in {g.key for g in GLOBAL_SETTINGS}:
                 self.plots.set_global(key, value)
                 self.redraw()
@@ -80,15 +83,15 @@ class CommandMixin:
     def _cmd_reconnect(self, _cmd):
         self._radio_control(self.sink.reconnect, reset=True)
 
-    def set_gain(self, gain: float, stage: str | None = None):
-        """The radio's gain, or one of its stages': under the lock, so it never lands in the middle of a tick. Raises
-        what the radio refuses"""
+    def set_radio(self, option: str, value):
+        """One of the radio's controls (`pyspecan.model.sink.radio_options`: gain, its stages and mode, the filter, the reference
+        error, the clock, bias-T, DC correction and the radio's own settings), under the lock. Raises what the radio refuses"""
         self._need_radio()
         with self.lock:
-            if stage is None:
-                self.sink.set_rx(float(gain))
-            else:
-                self.sink.set_rx_stage(stage, float(gain))
+            got = self.sink.set_option(option, value)
+            self.reset_plots() # a level, a filter or a reference moves what the plots hold
+            self.message = f"{option} {radio_options.show(value if got is None else got)}"
+            self.state_changed()
 
     def _radio_control(self, action, reset: bool):
         """Who controls the radio changed (or its connection): stop, do it, say who has it now"""
@@ -204,10 +207,31 @@ class CommandMixin:
         with self.lock:
             self._need_radio()
             path = pathlib.Path(path).expanduser() if path else self.record_path()
-            written = self.sink.start_record(path)
+            written = self.sink.start_record(path, self.record_note or None)
             self.playing = True
             self.message = f"recording to {written}"
         self.log.info("recording to %s", written)
+        self.state_changed()
+        return written
+
+    def _cmd_save_buffer(self, _cmd):
+        self.save_buffer()
+
+    def _set_record_note(self, value):
+        self.record_note = str(value).strip()
+        self.state_changed()
+
+    def save_buffer(self, path=None) -> str:
+        """Write the last `--keep` seconds shown to `path` (default: record_path()) as a SigMF recording, with the note. Returns the path"""
+        with self.lock:
+            if self.keeper is None:
+                raise ValueError("nothing is being kept: start with --keep SECONDS")
+            path = pathlib.Path(path).expanduser() if path else self.record_path()
+            snapshot, note = self.keeper.snapshot(), self.record_note or None
+        written = self.keeper.write(snapshot, path, note) # a long write holds nothing up
+        with self.lock:
+            self.message = f"saved the last {snapshot.seconds:.1f} s to {written}"
+        self.log.info("%s", self.message)
         self.state_changed()
         return written
 

@@ -16,11 +16,12 @@ def args_sink(parser):
     parser.add_argument("-cf", "--cf", default=None, type="frequency", help=f"center frequency (default {SinkConfig.cf})")
 
 class Sink:
+    channel = 0      # the receive channel shown (a radio with several: SinkLive.channel)
     SEEKABLE = False # can jump around in the stream (files)
     RADIO = False    # a radio: status() says what it shows, a device can be chosen, claimed and tuned
     __slots__ = (
         "log", "model",
-        "_samples", "_cf", "_Fs", "asked", "contiguous", "block_index", "block_time"
+        "_samples", "_samples_b", "gain_offset_b", "_cf", "_Fs", "asked", "contiguous", "block_index", "block_time"
     )
     def __init__(self, model, **kwargs):
         self.log = logger.new(f"model.{type(self).__name__}")
@@ -35,6 +36,8 @@ class Sink:
         self._cf: float = units.parse_hz(SinkConfig.cf if cf is None else cf)
         self._Fs: float = self._valid_fs(units.parse_hz(SinkConfig.Fs if Fs is None else Fs))
         self._samples = np.empty((), dtype=np.complex64)
+        self._samples_b = None # a second channel received at the same instants as `samples`, for sinks that have one
+        self.gain_offset_b = None # dB to add to the second channel's levels to put them on the first's scale (its gain, less the first's)
 
     def reset(self):
         self._samples = np.empty(self.model.get_block_size(), dtype=np.complex64)
@@ -56,6 +59,15 @@ class Sink:
         view.flags.writeable = False
         return view
 
+    @property
+    def samples_b(self):
+        """The second channel's last block (read-only), None when the source has one channel"""
+        if self._samples_b is None:
+            return None
+        view = self._samples_b.view()
+        view.flags.writeable = False
+        return view
+
     def adopt(self, fs=None, cf=None):
         """Take the rate / center the source reports as the sink's (what it gave back, not what was asked: `asked` is
         left as it is). For the sinks' own use"""
@@ -64,9 +76,10 @@ class Sink:
         if cf is not None:
             self._cf = units.parse_hz(cf)
 
-    def deliver(self, samples):
-        """The block read, for the sink's own use"""
+    def deliver(self, samples, second=None):
+        """The block read (and the second channel's, read at the same instants), for the sink's own use"""
         self._samples = samples
+        self._samples_b = second
 
     def show(self, ind=0):
         raise NotImplementedError()
@@ -74,8 +87,9 @@ class Sink:
     def close(self):
         """Let go of the source (a device); nothing to do by default"""
 
-    def sweep(self, freqs, count: int):
-        """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]"""
+    def sweep(self, freqs, count: int, offset: float = 0.0):
+        """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]. offset: tune this far above each and
+        shift the samples back, so the radio's DC spike is `offset` Hz off the middle of the spectrum, not on it"""
         raise NotImplementedError(f"{type(self).__name__} is not a radio")
 
     def status(self) -> dict | None:
@@ -102,7 +116,7 @@ class Sink:
         if dev is None:
             return None
         try:
-            ctx = dev.get_rx_context()
+            ctx = dev.get_rx_context(self.channel)
             offset, accuracy = ctx.antenna_level_offset, ctx.level_accuracy
             top = dev.caps.station.get("max_input_dbm")
         except Exception: # a device that can't say is one that has nothing to say

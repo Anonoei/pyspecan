@@ -3,6 +3,55 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.8.1 (2026-12-07)
+
+### Upgrading
+
+- Install rpps 0.10.1 or later for the DSP plots (the new Decode standards use its newer profiles); pysdrlib 0.8.0 is enough.
+
+### Breaking
+
+- `Controller.set_gain(gain, stage)` is `set_radio("gain", gain)` / `set_radio("gain:<stage>", gain)`: gain is one of the radio's controls now.
+
+### Added
+
+- **Decode standards** from RPPS's newer profiles: BLE coded, Bluetooth BR and EDR (channels 0-78), DECT (carriers 0-9),
+  Wi-Fi 11ac / 11ax / 11be headers, 802.15.4g, Z-Wave, LoRa, Sigfox uplink, GPS L1 C/A, L1C, L2C and L5, TETRA, UMTS and cdma2000.
+  A standard whose profile rpps does not have says the profile is missing. They need rpps 0.10.1.
+- **Radio controls** in the web view's Radio section, tkGUI, the console (`radio [key [value]]`), SCPI (`[SENSe:]RADio:OPTion`)
+  and `--gain` / `--option KEY=VALUE`: gain (`auto` finds the highest that does not clip, a fraction or `30dB`) and its stages,
+  gain mode (AGC), analog filter bandwidth, reference error (ppm), clock source, bias-T, DC correction, and each of the
+  radio's own settings. They are built from what pysdrlib says the radio has, work on a radio on a server for who controls it,
+  and are in saved states (`savestate` / `recall`; bias-T is not recalled). The web view and the console had no gain
+  control before.
+- **Overload**: the web view, tkGUI and console show when the input clips (more than 1e-4 of the samples at full scale) or
+  peaks above the station's maximum input, with a level meter; **Auto gain** sets the highest gain that does not clip.
+- **Web view**: zoom a plot's frequency axis with the wheel or a two-finger pinch (shift or middle-drag pans, **1:1**
+  resets), keyboard shortcuts (`?` lists them), a first-visit welcome card, `#plot=p2` links to a plot, unit keys in
+  number fields (`2.4G`, `100k`, `5m`) with unit chips, gain sliders and a `?` help on each radio control.
+- **Receive channels**: a radio with several (a USRP B210 has two) shows one at a time, chosen with `--channel N` or the Channel control (`radio channel 1`); its gain, filter, antenna, tuning and levels are that channel's.
+- **Two channels together** (`--pair N` or the *Second channel* control, a radio with two receive channels like the B210): the
+  second is received at the same instants and compared by two new plots. **Dual Gain** merges a high and a low gain channel into
+  one trace with the dynamic range of both and shades the bins where they disagree (the receiver's own overload products).
+  **Cross Spectrum** averages the channels' cross spectrum, whose floor falls about 5 log10(n) dB under a single channel's
+  when one signal is split to both, with the coherence and phase.
+- **`--keep SECONDS`** holds the last seconds shown; **Save last** (web) or `savebuffer` (console) writes them to SigMF, and
+  **`note`** sets the description of the next recording.
+
+### Fixed
+
+- A saved state (`savestate`, the web view's state download, `/api/instrument`) failed with a Persistence plot in the layout: the plot's
+  drawing helper had the name of the trace list a state reads.
+
+### Changed
+
+- DC offset removal is pysdrlib's (`Device.dc_correction`, a running mean), a control instead of the block average pyspecan took
+  off itself, and `--no-dc-block` still starts with it off. It is applied as the radio's samples are read, so recordings, the `--keep`
+  buffer and trigger recordings have the DC offset removed too (before, only the display did): turn it off (`radio dc off`) to
+  keep the raw samples.
+- EMI Scan's final measurement uses pysdrlib's `sweep(offset=)` to put the radio's DC spike off the signal, in place of tuning
+  off by hand.
+
 ## 0.8.0 (2026-12-06)
 
 ### Upgrading

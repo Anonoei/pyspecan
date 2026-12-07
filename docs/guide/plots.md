@@ -10,7 +10,7 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 
 | Category | Plots |
 |---|---|
-| Spectrum | PSD, Persistence, FFT, Sweep |
+| Spectrum | PSD, Persistence, FFT, Sweep, Dual Gain, Cross Spectrum |
 | Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
 | Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure, Frequency Stability, EMI Scan |
@@ -29,6 +29,14 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 - With a live radio, Sweep: a span wider than the sample rate. The radio is stepped across `start` to `stop`, the
   middle 80% of each step kept and joined into one trace with the PSD's traces and markers, then tuned back. Heavy:
   raise its "Update every" to keep the rest of a layout live.
+- **Two channels together** (`--pair N`, or *Second channel* in the Radio controls: a radio with two receive channels such as
+  the B210; every other plot shows the first). Dual Gain and Cross Spectrum compare them and say so when there is no second
+  channel. **Dual Gain**: the first channel at a high gain, the second at a low one, put on one scale by the gain difference
+  and merged: the low gain trace where it is over its own floor by *Margin* (the high gain channel may be overloaded there),
+  the high gain trace elsewhere, so the dynamic range is both gains'. A bin where they differ by more than *Tolerance* is shaded
+  red: the receiver's own overload product, not a signal. **Cross Spectrum**: split one signal to both inputs; the cross spectrum
+  of the channels averaged over *Averages* frames has a floor about 5 log10(n) dB under a single channel's, since each receiver's
+  noise is its own and averages away, with the coherence (1: both receive it, 0: only noise) and phase under it.
 - **Segments**: Sweep takes `segments` instead of one range, `start-stop[:rbw[:frames]]` joined by `;`, each with the
   resolution bandwidth and the frames averaged it names: `150k-30M:9k;30M-1G:120k:8;1G-3G:1M`. The gaps are not measured
   (the line is drawn across them), markers and the channel measurements work on the uneven grid, and a power unit's

@@ -1,4 +1,5 @@
 """Controller for LIVE sink"""
+from tkinter import ttk
 
 from .sink import Sink
 
@@ -10,6 +11,8 @@ class SinkLive(Sink):
         v = self.ctrl.view.sink
         self.choices: dict[str, str | None] = {} # label -> what set_device takes
         self.antennas: dict[str, str] = {} # label -> antenna port
+        self.option_keys: list = [] # what the option rows were built for
+        self.option_shown: dict = {} # key -> what the row says, so only a change is sent
         self.list_radios()
         v.cl_cb_dev.bind("<<ComboboxSelected>>", self.handle_event)
         v.cl_cb_dev.bind("<Return>", self.handle_event) # a typed address, tcp://host:5555/id
@@ -51,6 +54,47 @@ class SinkLive(Sink):
         for w in (v.cl_ent_fs, v.cl_ent_cf, v.sink.cl_ent_rx, *v.sink.cl_stage_ents.values()):
             w.config(state=tunable)
         self.draw_gains()
+        self.draw_options(radio.get("options", []), control == "watching")
+
+    def draw_options(self, options, watching):
+        """The radio's other controls (not gain: the entries above): rows built when the radio's set changes, else their values follow it"""
+        options = [o for o in options if o["key"] != "gain" and not o["key"].startswith("gain:")]
+        v = self.ctrl.view.sink
+        keys = [(o["key"], o["kind"], tuple(o.get("choices") or ())) for o in options]
+        if keys != self.option_keys:
+            self.option_keys = keys
+            _, widgets = v.set_options(options)
+            for key, widget in widgets.items():
+                if isinstance(widget, ttk.Checkbutton):
+                    widget.config(command=lambda k=key: self.set_option(k))
+                else:
+                    widget.bind("<<ComboboxSelected>>", lambda _e, k=key: self.set_option(k))
+                    widget.bind("<Return>", lambda _e, k=key: self.set_option(k))
+                    widget.bind("<FocusOut>", lambda _e, k=key: self.set_option(k))
+        try:
+            focused = self.ctrl.view.root.focus_get()
+        except KeyError: # a combobox's list holds the focus (tkinter cannot name its window)
+            focused = None
+        for o in options:
+            value = o["value"]
+            shown = bool(value) if o["kind"] == "bool" else ("" if value is None else str(value))
+            self.option_shown[o["key"]] = shown
+            if v.cl_option_widgets[o["key"]] is not focused: # not what is being typed in
+                v.cl_option_vars[o["key"]].set(shown)
+            v.cl_option_widgets[o["key"]].state(["disabled"] if watching and o["key"] != "dc" else ["!disabled"])
+
+    def set_option(self, key):
+        v = self.ctrl.view.sink
+        value = v.cl_option_vars[key].get()
+        if value == self.option_shown.get(key):
+            return # nothing changed (a focus leaving the entry)
+        try:
+            self.ctrl.set_radio(key, value)
+        except Exception as e:
+            self.log.warning("%s: %s", key, e)
+            v.cl_lbl_status.config(text=f"{key} not set: {e}")
+            return
+        self.draw_cl()
 
     def draw_tb(self, status):
         """Samples lost and the recording, every block"""
@@ -60,6 +104,8 @@ class SinkLive(Sink):
         parts = []
         if live["dropped"]:
             parts.append(f"{live['dropped']:,} samples lost by the radio")
+        if live.get("overload"):
+            parts.append(f"OVERLOAD: {live['overload']}")
         rec = live["recording"]
         if rec:
             parts.append(f"Recording {rec['seconds']:.1f} s to {rec['path']}")
@@ -125,7 +171,7 @@ class SinkLive(Sink):
 
     def set_rx(self, gain):
         try:
-            self.ctrl.set_gain(gain)
+            self.ctrl.set_radio("gain", gain)
         except Exception as e:
             self.draw_cl()
             return self._failed(e)
@@ -133,7 +179,7 @@ class SinkLive(Sink):
 
     def set_rx_stage(self, name, gain):
         try:
-            self.ctrl.set_gain(gain, name)
+            self.ctrl.set_radio(f"gain:{name}", gain)
         except Exception as e:
             self.draw_cl()
             return self._failed(e)

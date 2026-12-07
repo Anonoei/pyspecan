@@ -2,10 +2,19 @@
 from pysdrlib import units
 
 
+def quantity(unit: str):
+    """Mark a setting parser as reading a quantity written with a unit: "hz" or "time" (a Setting that uses it says so, and views help
+    type and step it)"""
+    def mark(fn):
+        fn.unit = unit
+        return fn
+    return mark
+
 def fmt_hz(v: float) -> str:
     """1234567 -> '1.235 MHz' (four significant digits)"""
     return units.format(float(f"{v:.4g}"), "Hz")
 
+@quantity("hz")
 def freq_text(value) -> str:
     """coerce for text settings holding a frequency like '1.2M', blank stays blank"""
     s = str(value).strip()
@@ -40,6 +49,7 @@ def freq_list_text(value) -> str:
         units.parse_hz(p)
     return ", ".join(parts)
 
+@quantity("hz")
 def rbw_text(value) -> str:
     """coerce for the RBW setting: "auto" (blank too), or a resolution bandwidth like 3k"""
     s = str(value).strip()

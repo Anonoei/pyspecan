@@ -164,9 +164,9 @@ class Source:
         """The source is a radio that can be retuned across a span"""
         return bool(getattr(getattr(self.model, "sink", None), "RADIO", False))
 
-    def sweep(self, freqs, count: int):
-        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn"""
-        return self.model.sink.sweep(freqs, count)
+    def sweep(self, freqs, count: int, offset: float = 0.0):
+        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`)"""
+        return self.model.sink.sweep(freqs, count, offset)
 
     @property
     def fs(self) -> float:
@@ -195,24 +195,34 @@ class Source:
             return max(1, int(nfft * (1 - self.overlap)))
         raise ValueError(f"unknown mode {mode!r}")
 
-    def _stream(self, mode: str, window: str, nfft: int | None) -> Stream:
+    @property
+    def paired(self) -> bool:
+        """The source receives a second channel at the same instants (`samples_b`)"""
+        return self.model.samples_b is not None
+
+    @property
+    def gain_offset_b(self) -> float | None:
+        """dB that puts the second channel's levels on the first's scale (None: not known)"""
+        return self.model.gain_offset_b
+
+    def _stream(self, mode: str, window: str, nfft: int | None, second: bool = False) -> Stream:
         nfft = nfft or self.nfft
-        key = (nfft, self.hop(mode, nfft), window)
+        key = (nfft, self.hop(mode, nfft), window, second)
         stream = self._streams.get(key)
         if stream is None:
-            stream = self._streams[key] = Stream(*key)
-        stream.advance(self.samples, self.seq)
+            stream = self._streams[key] = Stream(*key[:3])
+        stream.advance(self.model.samples_b if second else self.samples, self.seq)
         return stream
 
-    def spectra(self, mode=SWEPT, window="blackman", nfft: int | None = None, last: bool = False) -> np.ndarray:
+    def spectra(self, mode=SWEPT, window="blackman", nfft: int | None = None, last: bool = False, second: bool = False) -> np.ndarray:
         """(k, nfft) complex spectra, centered on cf, of the frames completed by this tick's block (read-only).
-        `last`: just the newest frame, for a plot that shows one row"""
-        return self._stream(mode, window, nfft).frames(last)
+        `last`: just the newest frame, for a plot that shows one row. `second`: of the second channel (`paired`)"""
+        return self._stream(mode, window, nfft, second).frames(last)
 
     def psd(self, mode: str, window: str, unit: str, cal_db: float, ext_gain: float, nfft: int | None = None,
-            last: bool = False) -> np.ndarray:
+            last: bool = False, second: bool = False) -> np.ndarray:
         """The spectra in dB of `unit`, computed once for the plots asking for the same this tick (read-only)"""
         fs = self.fs
         def make(spectra):
             return units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain)
-        return self._stream(mode, window, nfft).psd((fs, unit, cal_db, ext_gain), make, last)
+        return self._stream(mode, window, nfft, second).psd((fs, unit, cal_db, ext_gain), make, last)

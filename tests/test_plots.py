@@ -956,7 +956,7 @@ def test_sink_level_calibration_reads_pysdrlib_context():
     from pyspecan.model.sink.sink import Sink
     class Dev:
         caps = NS(station={"max_input_dbm": -10})
-        def get_rx_context(self):
+        def get_rx_context(self, channel=0):
             return NS(antenna_level_offset=-42.0, level_accuracy=0.3)
     class S(Sink):
         __slots__ = ("dev",)

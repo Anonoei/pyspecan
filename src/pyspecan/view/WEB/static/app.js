@@ -194,6 +194,8 @@ function setValue(el, value) {
     else el.value = value;
 }
 
+const newRuntime = (id) => ({id, frame: null, images: {}, tool: "channel", zoom: {}, zoomFull: {}});
+
 function fillSelect(el, options, label = (o) => o) {
     if (el.options.length === options.length && options.every((o, i) => el.options[i].value === o)) return;
     el.replaceChildren(...options.map((o) => new Option(label(o), o)));
@@ -204,6 +206,7 @@ function applyStatus(s) {
     $("btn-start").disabled = s.playing;
     $("btn-stop").disabled = !s.playing;
     if (s.radio_live) applyRadioLive(s.radio_live);
+    applyKept(s);
     applyStream(s.stream);
     if (s.cur_samp !== undefined) {
         $("lbl-time").textContent = `${s.time_cur} / ${state ? state.time_tot : ""}`;
@@ -297,6 +300,7 @@ function applyState(s) {
     setValue($("in-sweep"), s.sweep);
     setValue($("in-overlap"), s.overlap);
     setValue($("in-show"), s.show);
+    setValue($("in-note"), s.record_note);
     $("lbl-block").textContent = s.block_size;
 
     const isFile = s.max_samp !== undefined;
@@ -308,6 +312,7 @@ function applyState(s) {
         $("sld-samp").max = s.max_samp;
     }
     applyRadio(s.radio);
+    applyWelcome(s);
     applyStatus(s);
     applyGlobals(s.globals);
     syncPlots(s);
@@ -329,6 +334,64 @@ function applyGlobals(g) {
     for (const f of g.fields) setValue($(`g-${f.key}`), g.settings[f.key]);
 }
 
+// keyboard shortcuts of the page (not while typing in a field or with a dialog open): the list is in the dialog of "?"
+function bindKeys() {
+    const cycle = (by) => {
+        const ids = visibleIds(state);
+        if (!ids.length) return;
+        const next = ids[(Math.max(ids.indexOf(selected), 0) + by + ids.length) % ids.length];
+        if (MOBILE.matches) focusPlot(next); else select(next);
+    };
+    const zoomKey = (factor) => {
+        const rt = selected && runtime[selected], g = rt && rt.geom && rt.geom[0];
+        if (g && !g.is3d) zoomAround(selected, 0, (g.xmin + g.xmax) / 2, factor);
+    };
+    const file = () => state && state.max_samp !== undefined;
+    const keys = {
+        " ": () => cmd(state.playing ? "stop" : "start"),
+        n: () => file() && cmd("next"), p: () => file() && cmd("prev"), r: () => cmd("reset"),
+        "[": () => cycle(-1), "]": () => cycle(1),
+        "+": () => zoomKey(0.5), "=": () => zoomKey(0.5), "-": () => zoomKey(2),
+        "0": () => { if (selected && runtime[selected]) { runtime[selected].zoom = {}; drawPlot(selected); } },
+        m: () => selected && plotOp("marker_add", {id: selected, kind: "peak", params: {}}),
+        g: () => state.radio && state.radio.control !== "watching" && set("radio:gain", "auto"),
+        s: () => setPanel("controls", !panelOpen("controls")), i: () => setPanel("inspector", !panelOpen("inspector")),
+        "?": () => $("dlg-keys").showModal(),
+    };
+    document.addEventListener("keydown", (ev) => {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey || !state || document.querySelector("dialog[open]")) return;
+        if (ev.target.closest && ev.target.closest("input, select, textarea, button, [contenteditable]") && ev.key === " ") return; // Space on a button presses it
+        if (ev.target.closest && ev.target.closest("input, select, textarea, [contenteditable]")) return;
+        const act = keys[ev.key];
+        if (!act) return;
+        ev.preventDefault();
+        act();
+    });
+}
+
+// nothing to look at yet (no file chosen, no radio open): say how to get one, with the choices there are
+function applyWelcome(s) {
+    const card = $("welcome");
+    card.hidden = s.ready !== false;
+    if (card.hidden) return;
+    const actions = $("welcome-actions");
+    actions.replaceChildren();
+    const button = (text, onclick) => actions.append(el("button", {textContent: text, onclick}));
+    if (s.sink === "SinkFile") {
+        $("welcome-title").textContent = "No file open";
+        $("welcome-text").textContent = "Open a capture to look at it: a SigMF recording, or raw IQ (pick its format and sample rate in Source).";
+        button("Open file…", () => $("btn-open").click());
+    } else if (s.sink === "SinkLive") {
+        $("welcome-title").textContent = "No radio yet";
+        $("welcome-text").textContent = radioList.length ? "Pick the radio to use:" : "No radio is attached to this machine and no server was named. Plug one in, or start pyspecan with -d <radio> or --servers <host>.";
+        for (const r of radioList) button(r.label, () => set("device", r.target));
+        button("Look again", async () => { await loadRadios(); applyWelcome(state); });
+    } else {
+        $("welcome-title").textContent = "Waiting for a sender";
+        $("welcome-text").textContent = "The stream shows up here when its sender connects.";
+    }
+}
+
 // --- the radio of a live sink --- //
 let radioList = [];
 function applyRadio(r) {
@@ -339,18 +402,68 @@ function applyRadio(r) {
     $("lbl-radio").textContent = `${what}: ${r.device}` + (r.lag > 0.1 ? ` (${Math.round(r.lag * 1000)} ms behind)` : "");
     $("btn-claim").textContent = r.control === "controlling" ? "Release" : "Claim";
     $("btn-claim").disabled = r.control === "local";
-    for (const id of ["in-fs", "in-cf"]) $(id).disabled = r.control === "watching"; // it can be looked at, not told what to do
+    for (const id of ["in-fs", "in-cf", "btn-autogain"]) $(id).disabled = r.control === "watching"; // it can be looked at, not told what to do
     if (r.inverted) $("lbl-radio").textContent += " - spectrum mirrored, corrected";
     const ants = r.antennas || [];
     $("grp-antenna").hidden = !ants.length;
     const asel = $("sel-antenna");
-    asel.replaceChildren(...ants.map((a) => new Option(a.label, a.port)));
+    fillSelect(asel, ants.map((a) => a.port), (port) => ants.find((a) => a.port === port).label);
     const cur = ants.find((a) => a.selected);
     asel.value = cur ? cur.port : "";
     asel.disabled = r.control === "watching";
+    applyRadioOptions(r.options || [], r.control === "watching");
     const sel = $("sel-radio");
     if (!radioList.length) sel.replaceChildren(new Option(r.device, ""));
 }
+// the radio's own controls (gain and its stages, the filter, reference error, clock, DC correction...): the rows are what the
+// radio says it has, built again only when that changes, else their values follow the radio (not the one being typed in)
+let radioOptsSig = "";
+function applyRadioOptions(opts, watching) {
+    const box = $("radio-options");
+    const sig = JSON.stringify(opts.map((o) => [o.key, o.kind, o.choices, o.label]));
+    if (sig !== radioOptsSig) {
+        radioOptsSig = sig;
+        box.replaceChildren(...opts.map(radioRow));
+    }
+    for (const o of opts) {
+        const input = box.querySelector(`[data-opt="${CSS.escape(o.key)}"]`);
+        if (!input) continue;
+        input.disabled = watching && o.key !== "dc"; // DC correction is done here, on what arrives: a viewer can have it too
+        const slider = box.querySelector(`[data-opt-slider="${CSS.escape(o.key)}"]`);
+        if (slider) { slider.disabled = input.disabled; if (slider !== document.activeElement && o.value != null) slider.value = o.value; }
+        if (input === document.activeElement) continue;
+        if (o.kind === "bool") input.checked = !!o.value;
+        else input.value = o.value == null ? "" : (o.kind === "number" && typeof o.value === "number" ? +o.value.toFixed(4) : o.value);
+        const range = o.min != null && o.max != null ? `${o.min} to ${o.max}${o.unit ? " " + o.unit : ""}` : "";
+        input.title = [o.doc, range].filter(Boolean).join(": ");
+    }
+}
+function radioRow(o) {
+    const send = (value) => set("radio:" + o.key, value);
+    let input;
+    let slider = null;
+    if (o.kind === "bool") input = el("input", {type: "checkbox", onchange: (e) => send(e.target.checked)});
+    else if (o.kind === "choice") input = el("select", {onchange: (e) => send(e.target.value)}, ...o.choices.map((c) => new Option(c, c)));
+    else {
+        input = el("input", {spellcheck: false, onchange: (e) => { if (slider) slider.value = e.target.value; send(e.target.value); }});
+        if (o.key.startsWith("gain:") && o.min != null && o.max != null) { // a gain stage: a slider, its number beside it
+            slider = el("input", {type: "range", min: o.min, max: o.max, step: o.step || 1, className: "opt-slider",
+                                  oninput: (e) => { input.value = e.target.value; }, onchange: (e) => send(e.target.value)});
+            slider.dataset.optSlider = o.key;
+        }
+    }
+    input.dataset.opt = o.key;
+    if (o.key === "bandwidth") quantity(input, "hz");
+    const label = el("label", {textContent: o.label + (o.unit && o.kind === "number" ? ` (${o.unit})` : ""), title: o.doc || ""});
+    const row = el("div", {className: "control-group"}, label, ...(slider ? [slider] : []), input);
+    if (!o.doc) return row;
+    // what it does, readable without a hover (a phone): a ? that opens the sentence under the row
+    const doc = el("div", {className: "opt-doc muted", textContent: o.doc, hidden: true});
+    const help = el("button", {className: "opt-help", textContent: "?", title: "what this does", onclick: () => { doc.hidden = !doc.hidden; }});
+    row.append(help);
+    return el("div", {className: "opt-row"}, row, doc);
+}
+
 // a network stream (TCP IQ): who sends, and the rate samples arrive at against the one declared
 const fmtRate = (r) => r >= 1e6 ? `${(r / 1e6).toFixed(3)} MS/s` : r >= 1e3 ? `${(r / 1e3).toFixed(3)} kS/s` : `${r.toFixed(1)} S/s`;
 function applyStream(st) {
@@ -365,8 +478,28 @@ function applyStream(st) {
 }
 
 // what changes block to block: samples lost, the recording
+let keepSeconds = null;
+function applyKept(s) { // the samples kept for "Save last" (--keep)
+    if (s.keep !== undefined) keepSeconds = s.keep;
+    const b = $("btn-savebuffer");
+    b.hidden = !keepSeconds;
+    if (keepSeconds) b.textContent = `Save last ${s.kept != null ? s.kept.toFixed(1) : 0} s`;
+}
 function applyRadioLive(r) {
     const parts = [];
+    if (r.idle) parts.push("Radio released: nobody was watching, it is taken again when a page is");
+    $("btn-overload").hidden = !r.overload; // also with the Source panel closed
+    $("btn-overload").title = r.overload ? `${r.overload}. Click: the highest gain that does not clip` : "";
+    const over = $("lbl-overload");
+    over.hidden = !r.overload;
+    over.textContent = r.overload ? `⚠ ${r.overload}` : "";
+    if (r.peak_dbfs != null) {
+        const level = $("meter-level");
+        level.value = Math.max(-80, r.peak_dbfs);
+        level.title = `peak ${r.peak_dbfs.toFixed(1)} dBFS` + (r.gain_db != null ? `, gain ${r.gain_db.toFixed(0)} dB` : "") + (r.clip ? `, ${(r.clip * 100).toPrecision(2)}% at full scale` : "");
+        level.classList.toggle("hot", !!r.overload);
+        $("lbl-meter").textContent = `${r.peak_dbfs.toFixed(0)} dBFS`;
+    }
     if (r.dropped) parts.push(`${r.dropped.toLocaleString()} samples lost by the radio`);
     if (r.recording) parts.push(`Recording ${r.recording.seconds.toFixed(1)} s to ${r.recording.path}`);
     else if (r.record_error) parts.push(r.record_error);
@@ -381,6 +514,7 @@ async function loadRadios() {
         radioList = (await res.json()).filter((o) => o.target);
         const sel = $("sel-radio");
         sel.replaceChildren(new Option(state && state.radio ? state.radio.device : "", ""), ...radioList.map((o) => new Option(o.label, o.target)));
+        if (state) applyWelcome(state);
     } catch (e) { /* the list is a convenience, typing nothing works too */ }
 }
 
@@ -422,6 +556,10 @@ function syncPlots(s) {
 // --- a small screen: one plot fills the tab, chips under the tabs switch between them --- //
 function focusForMobile(s) {
     const ids = visibleIds(s);
+    if (!selected) { // a link to a plot: #plot=p2
+        const m = /plot=(\w+)/.exec(location.hash);
+        if (m && ids.includes(m[1])) selected = m[1];
+    }
     if (!MOBILE.matches) {
         if (autoMax) { maxId = null; autoMax = false; }
         return;
@@ -432,6 +570,7 @@ function focusForMobile(s) {
 
 function focusPlot(id) {
     selected = id;
+    history.replaceState(null, "", `#plot=${id}`);
     layoutSig = "";
     syncPlots(state);
 }
@@ -650,7 +789,7 @@ function bindDrag(id, container, header) {
 
 // a plot's box, built once and moved around the tree (its canvas and images stay); rebuilt when its type or link changes
 function plotBox(id, p) {
-    const rt = runtime[id] || (runtime[id] = {id, frame: null, images: {}, tool: "channel"});
+    const rt = runtime[id] || (runtime[id] = newRuntime(id));
     const sig = JSON.stringify([p.name, p.link]);
     if (rt.container && rt.boxSig === sig) {
         rt.container.classList.toggle("selected", selected === id);
@@ -668,13 +807,15 @@ function plotBox(id, p) {
         onclick: (ev) => { ev.stopPropagation(); openMenu(more, plotMenu(id)); }});
     const ptime = el("span", {id: `ptime-${id}`, className: "muted ptime", title: "the plot's title for this frame, and the time it took to compute"});
     rt.canvas = el("canvas");
+    rt.zoomBtn = el("button", {className: "icon", textContent: "1:1", hidden: true, title: "show the whole axis again (also: double-click the plot)",
+        onclick: () => { rt.zoom = {}; drawPlot(id); }});
     bindCanvas(id, rt.canvas);
     const header = el("div", {className: "plot-header", title: "drag to move: drop on a side of another plot, or on a tab"},
         el("span", {className: "grip", textContent: "⠿"}),
         el("b", {textContent: p.name, className: "plot-name", title: aboutText(p.name, ((state && state.plot_info) || {})[p.name])}),
         el("span", {className: "muted plot-id", textContent: id}),
         ...linkChip(p), ptime,
-        el("span", {className: "right"}, pause, max, more));
+        el("span", {className: "right"}, rt.zoomBtn, pause, max, more));
     rt.readout = el("div", {className: "readout", hidden: true});
     rt.table = el("div", {className: "mtable", hidden: true});
     rt.readoutKey = rt.tableKey = null;
@@ -693,6 +834,7 @@ function select(id, open = false) {
     if (open) setPanel("inspector", true);
     if (selected === id) return;
     selected = id;
+    history.replaceState(null, "", `#plot=${id}`); // the address is a link to this plot
     document.querySelectorAll(".plot.selected").forEach((e) => e.classList.remove("selected"));
     const box = $(`plot-${id}`);
     if (box) box.classList.add("selected");
@@ -894,7 +1036,51 @@ function section(key, title, dflt, children, cls = "") {
 
 // a value is sent when it changes: Enter, leaving the field, a number's arrows, a pick. The server's answer (the value
 // it took, or the old one with an error) shows once the field is left
+// a field that takes a quantity with a unit (100M, 2.4 GHz, 10u, 5 ms): unit keys under it while it has the focus (a phone's
+// keyboard has no easy letters), and the arrows or the wheel step it by one in its leading digit (Shift: ten times, Alt: a tenth)
+const UNIT_KEYS = {hz: [["Hz", ""], ["k", "k"], ["M", "M"], ["G", "G"]], time: [["µs", "u"], ["ms", "m"], ["s", "s"]]};
+let unitBar = null;
+function showUnitBar(input, unit) {
+    if (!unitBar) {
+        unitBar = el("div", {className: "unit-bar", role: "toolbar", "aria-label": "units"});
+        unitBar.onmousedown = unitBar.onpointerdown = (ev) => ev.preventDefault(); // the field keeps the focus
+        document.body.append(unitBar);
+    }
+    unitBar.replaceChildren(...UNIT_KEYS[unit].map(([text, suffix]) => el("button", {textContent: text, type: "button", onclick: () => {
+        const m = /^\s*([-+]?[\d.]+(?:e[-+]?\d+)?)/i.exec(input.value);
+        if (!m) return;
+        input.value = m[1] + suffix; // the number, with the unit that was pressed
+        input.dispatchEvent(new Event("change"));
+    }})));
+    const r = input.getBoundingClientRect();
+    unitBar.hidden = false;
+    unitBar.style.left = `${Math.max(4, Math.min(r.left, innerWidth - 190))}px`;
+    unitBar.style.top = `${Math.max(4, r.top - 36)}px`;
+}
+function stepQuantity(input, dir, ev) {
+    const m = /^\s*([-+]?[\d.]+(?:e[-+]?\d+)?)\s*([a-zµ]*)\s*$/i.exec(input.value);
+    if (!m) return false;
+    const v = parseFloat(m[1]), base = v === 0 ? 1 : 10 ** Math.floor(Math.log10(Math.abs(v)));
+    const step = base * (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1);
+    input.value = `${+(v + dir * step).toPrecision(8)}${m[2]}`;
+    input.dispatchEvent(new Event("change"));
+    return true;
+}
+function quantity(input, unit) {
+    if (!UNIT_KEYS[unit]) return;
+    input.addEventListener("focus", () => showUnitBar(input, unit));
+    input.addEventListener("blur", () => { if (unitBar) setTimeout(() => { if (document.activeElement !== input) unitBar.hidden = true; }, 150); });
+    input.addEventListener("keydown", (ev) => {
+        if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && stepQuantity(input, ev.key === "ArrowUp" ? 1 : -1, ev)) ev.preventDefault();
+    });
+    input.addEventListener("wheel", (ev) => {
+        if (document.activeElement === input && stepQuantity(input, ev.deltaY < 0 ? 1 : -1, ev)) ev.preventDefault();
+    }, {passive: false});
+    input.title = (input.title ? input.title + ". " : "") + (unit === "hz" ? "Units: k, M, G (100M, 2.4 GHz)" : "Units: u, m, s (10u, 2 ms)") + ". Arrows or the wheel step it.";
+}
+
 function commitOn(input, f, send_) {
+    if (f.unit) quantity(input, f.unit);
     input.onchange = () => send_(f.kind === "check" ? input.checked : input.value);
     if (f.kind !== "check" && f.kind !== "select") input.onkeydown = (ev) => { if (ev.key === "Enter") input.blur(); };
 }
@@ -935,7 +1121,7 @@ function applyFrame(data) {
     applyStatus(data.status);
     for (const [id, frame] of Object.entries(data.plots)) {
         // a plot not on the page (the others while one fills a small screen) keeps its latest frame for when it is shown
-        const rt = runtime[id] || (state && state.plots[id] ? (runtime[id] = {id, frame: null, images: {}, tool: "channel"}) : null);
+        const rt = runtime[id] || (state && state.plots[id] ? (runtime[id] = newRuntime(id)) : null);
         if (!rt) continue;
         rt.frame = frame;
         if (!rt.container) { // its box is built when it is shown, from this frame
@@ -1027,6 +1213,34 @@ function applyImage(rt, i, im) {
 const EDGE_PX = 6, MIN_DRAG_PX = 6, MAX_HZ_DIGITS = 1;
 const hz_ = (v) => v.toFixed(MAX_HZ_DIGITS); // a plain number of Hz, the server parses it like "1.2M"
 
+// zooming the x axis (wheel, pinch, shift-drag): only an axis with a range of its own, so the window keeps its place while data come
+const zoomable = (axis) => axis.xmin != null && axis.xmax != null && !axis.xlog && !axis.square && axis.projection !== "3d";
+function setZoom(id, i, lo, hi) {
+    const rt = runtime[id], g = rt.geom[i];
+    if (!g || g.is3d || g.xlog) return;
+    const full = g.fmax - g.fmin, span = Math.min(Math.max(hi - lo, full / 2000), full);
+    if (span >= full * 0.999) delete rt.zoom[i];
+    else { const start = Math.min(Math.max(lo, g.fmin), g.fmax - span); rt.zoom[i] = [start, start + span]; }
+    drawPlot(id);
+}
+const zoomAround = (id, i, at, factor) => { // factor < 1: closer; `at` stays where it is on the screen
+    const g = runtime[id].geom[i];
+    if (g && !g.is3d) setZoom(id, i, at - (at - g.xmin) * factor, at + (g.xmax - at) * factor);
+};
+function startPinch(rt) {
+    const [a, b] = [...rt.pointers.values()], i = axisAt(rt, (a[1] + b[1]) / 2), g = rt.geom[i];
+    rt.drag = rt.pan = null; // the first finger was only starting a marker
+    rt.pinch = g && zoomable(rt.frame.axes[i])
+        ? {i, dist: Math.max(Math.abs(a[0] - b[0]), 20), mid: (a[0] + b[0]) / 2, lo: g.xmin, hi: g.xmax, g: {...g}} : null;
+}
+function movePinch(id, rt) {
+    const [a, b] = [...rt.pointers.values()], p = rt.pinch;
+    const scale = p.dist / Math.max(Math.abs(a[0] - b[0]), 20), mid = (a[0] + b[0]) / 2;
+    const span = (p.hi - p.lo) * scale, t0 = (p.mid - p.g.x0) / p.g.w, t1 = (mid - p.g.x0) / p.g.w;
+    const lo = p.lo + t0 * (p.hi - p.lo) - t1 * span;
+    setZoom(id, p.i, lo, lo + span);
+}
+
 function pointerPos(rt, ev) {
     const r = rt.canvas.getBoundingClientRect();
     return [ev.clientX - r.left, ev.clientY - r.top];
@@ -1115,9 +1329,27 @@ const canDraw = (id, rt, i) => rt.tool !== "off" && i >= 0 && !!rt.frame && rt.f
 
 function bindCanvas(id, canvas) {
     canvas.style.touchAction = "none";
+    const rt0 = runtime[id];
+    rt0.pointers = new Map(); // touches down: two of them are a pinch
+    canvas.addEventListener("wheel", (ev) => {
+        const rt = runtime[id], [px, py] = pointerPos(rt, ev), i = axisAt(rt, py), g = rt.geom && rt.geom[i];
+        if (!g || g.is3d || g.xlog || !zoomable(rt.frame.axes[i])) return;
+        ev.preventDefault();
+        if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) { // sideways: along the axis
+            const d = (ev.deltaX / g.w) * (g.xmax - g.xmin);
+            setZoom(id, i, g.xmin + d, g.xmax + d);
+        } else zoomAround(id, i, dataX(g, Math.min(Math.max(px, g.x0), g.x0 + g.w)), Math.exp(ev.deltaY * (ev.ctrlKey ? 0.01 : 0.002)));
+    }, {passive: false});
     canvas.addEventListener("pointerleave", () => { const rt = runtime[id]; rt.hover = null; if (!rt.drag) drawPlot(id); });
     canvas.addEventListener("pointermove", (ev) => {
         const rt = runtime[id];
+        if (rt.pointers.has(ev.pointerId)) rt.pointers.set(ev.pointerId, pointerPos(rt, ev));
+        if (rt.pinch) { if (rt.pointers.size >= 2) movePinch(id, rt); return; }
+        if (rt.pan) { // shift- or middle-drag along the axis
+            const [px] = pointerPos(rt, ev), d = ((rt.pan.px - px) / rt.pan.g.w) * (rt.pan.hi - rt.pan.lo);
+            setZoom(id, rt.pan.i, rt.pan.lo + d, rt.pan.hi + d);
+            return;
+        }
         [rt.hover_x, rt.hover_y] = pointerPos(rt, ev);
         rt.hover = true;
         if (rt.turn) { // turning a 3d axis
@@ -1155,9 +1387,20 @@ function bindCanvas(id, canvas) {
     });
     canvas.addEventListener("pointerdown", (ev) => {
         const rt = runtime[id];
-        if (ev.button !== 0 || !rt.frame) return;
+        if (!rt.frame) return;
         const [px, py] = pointerPos(rt, ev);
+        if (ev.pointerType === "touch") rt.pointers.set(ev.pointerId, [px, py]); // a mouse never pinches (and a missed release would leave it counted)
+        if (rt.pointers.size === 2) { canvas.setPointerCapture(ev.pointerId); startPinch(rt); ev.preventDefault(); return; }
+        if (rt.pointers.size > 2 || rt.pinch) return;
         const at = axisAt(rt, py);
+        const panAxis = rt.geom[at];
+        if ((ev.button === 1 || (ev.button === 0 && ev.shiftKey)) && panAxis && zoomable(rt.frame.axes[at])) {
+            rt.pan = {i: at, px, lo: panAxis.xmin, hi: panAxis.xmax, g: {...panAxis}};
+            canvas.setPointerCapture(ev.pointerId);
+            ev.preventDefault();
+            return;
+        }
+        if (ev.button !== 0) return;
         if (at >= 0 && rt.geom[at] && rt.geom[at].is3d) { // turn the view
             const v = view3d(rt, at);
             rt.turn = {i: at, px, py, az: v.az, el: v.el};
@@ -1181,6 +1424,9 @@ function bindCanvas(id, canvas) {
     });
     const finish = (ev, cancel) => {
         const rt = runtime[id];
+        rt.pointers.delete(ev.pointerId);
+        if (rt.pinch) { if (rt.pointers.size < 2) rt.pinch = null; return; }
+        if (rt.pan) { rt.pan = null; return; }
         if (rt.turn) { rt.turn = null; canvas.style.cursor = "grab"; return; }
         const d = rt.drag;
         if (!d) return;
@@ -1192,6 +1438,7 @@ function bindCanvas(id, canvas) {
     canvas.addEventListener("pointerup", (ev) => finish(ev, false));
     canvas.addEventListener("dblclick", (ev) => { // a 3d axis back to its first view
         const rt = runtime[id], i = axisAt(rt, pointerPos(rt, ev)[1]);
+        if (i >= 0 && rt.zoom[i]) { delete rt.zoom[i]; drawPlot(id); return; } // the whole axis again
         if (i >= 0 && rt.geom[i] && rt.geom[i].is3d) { rt.view3d[i] = {...VIEW3D}; drawPlot(id); }
     });
     canvas.addEventListener("pointercancel", (ev) => finish(ev, true));
@@ -1254,10 +1501,15 @@ function drawPlot(id) {
     const axes = rt.frame.axes, ah = ch / axes.length;
     rt.geom = [];
     axes.forEach((axis, i) => {
-        const out = {view: view3d(rt, i)};
+        const [fmin, fmax] = axis.image ? [axis.xmin ?? 0, axis.xmax ?? 1] : extent(axis, "x");
+        const known = rt.zoomFull[i];
+        if (rt.zoom[i] && (!zoomable(axis) || (known && (known[0] !== fmin || known[1] !== fmax)))) delete rt.zoom[i]; // retuned: it is another range
+        rt.zoomFull[i] = [fmin, fmax];
+        const out = {view: view3d(rt, i), zoom: rt.zoom[i]};
         drawAxis(ctx, dragged(rt, axis, i), rt.images[i], 0, i * ah, cw, ah, out);
         rt.geom[i] = out.geom;
     });
+    if (rt.zoomBtn) rt.zoomBtn.hidden = !Object.keys(rt.zoom).length;
     drawHover(ctx, id, rt);
 }
 
@@ -1339,7 +1591,12 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
         const side = Math.min(w, h);
         x0 += (w - side) / 2; w = side; h = side;
     }
-    const [xmin, xmax] = isImage ? [axis.xmin ?? 0, axis.xmax ?? 1] : extent(axis, "x");
+    const [fmin, fmax] = isImage ? [axis.xmin ?? 0, axis.xmax ?? 1] : extent(axis, "x");
+    let [xmin, xmax] = [fmin, fmax];
+    if (out.zoom && zoomable(axis)) { // a window into the axis (wheel, pinch, drag): what it shows, the geometry says the whole
+        [xmin, xmax] = [Math.max(fmin, out.zoom[0]), Math.min(fmax, out.zoom[1])];
+        if (!(xmax > xmin)) [xmin, xmax] = [fmin, fmax];
+    }
     const [ymin, ymax] = isImage && axis.ymin == null ? [0, 1] : extent(axis, "y");
     const xlog = !!axis.xlog && xmin > 0 && xmax > xmin;
     const lx0 = xlog ? Math.log10(xmin) : 0, lspan = xlog ? Math.log10(xmax) - lx0 : 1;
@@ -1348,7 +1605,7 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
     const fmtX = fmtXOf(axis, xmin, xmax, false);
     const fmtY = axis.yfmt === "log10" ? fmtLog10 : axis.yfmt === "freq" ? fmtHz : axis.yfmt === "logfreq" ? (v) => fmtHz(10 ** v) : fmtNum;
     const labelY = !isImage || axis.ymin != null; // a scrolling image has no y values to label
-    out.geom = {x0, y0, w, h, xmin, xmax, ymin, ymax, isImage, xlog};
+    out.geom = {x0, y0, w, h, xmin, xmax, ymin, ymax, isImage, xlog, fmin, fmax};
 
     ctx.font = "12px sans-serif";
     ctx.lineWidth = 1;
@@ -1382,11 +1639,19 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
         }
     }
     ctx.strokeRect(x0, y0, w, h);
+    if (xmin > fmin || xmax < fmax) { // say it is a window, and how big
+        ctx.textAlign = "right";
+        ctx.fillStyle = TEXT;
+        ctx.fillText(`${((fmax - fmin) / (xmax - xmin)).toFixed(1)}× zoom`, x0 + w - 6, y0 + 14);
+    }
 
     if (isImage) {
         if (image) {
             ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(image.canvas, x0, y0, w, h);
+            if (xmin > fmin || xmax < fmax) { // the columns of the window
+                const cols = image.canvas.width, sx = ((xmin - fmin) / (fmax - fmin)) * cols, sw = ((xmax - xmin) / (fmax - fmin)) * cols;
+                ctx.drawImage(image.canvas, sx, 0, Math.max(sw, 1), image.canvas.height, x0, y0, w, h);
+            } else ctx.drawImage(image.canvas, x0, y0, w, h);
         }
         if (bar) drawColorbar(ctx, axis.image.cmap, x0 + w + 8, y0, 10, h);
         drawBands(ctx, axis, xOf, isImage && axis.ymin == null ? null : yOf, x0, y0, w, h);
@@ -1633,6 +1898,8 @@ function bindInputs() {
         e.addEventListener("change", () => set(key, e.value)); // Enter, leaving the field, a number's arrows
         if (e.tagName !== "SELECT") e.addEventListener("keydown", (ev) => { if (ev.key === "Enter") e.blur(); });
     });
+    quantity($("in-fs"), "hz");
+    quantity($("in-cf"), "hz");
     $("btn-start").onclick = () => cmd("start");
     $("btn-stop").onclick = () => cmd("stop");
     $("btn-reset").onclick = () => cmd("reset");
@@ -1680,6 +1947,10 @@ function bindInputs() {
     };
     MOBILE.addEventListener("change", smallScreen);
     document.querySelector(".pyspecan").classList.toggle("mobile", MOBILE.matches);
+    bindKeys();
+    $("btn-keys").onclick = () => $("dlg-keys").showModal();
+    $("btn-savebuffer").onclick = () => cmd("save_buffer");
+    $("btn-autogain").onclick = $("btn-overload").onclick = () => set("radio:gain", "auto");
     $("btn-claim").onclick = () => cmd(state.radio.control === "controlling" ? "release" : "claim");
     $("btn-reconnect").onclick = () => cmd("reconnect");
     $("btn-measured").onclick = () => set("fs", "measured");

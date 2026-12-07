@@ -3,6 +3,7 @@
 from pysdrlib import units
 
 from ...model.base import ModelConfig, check_nfft
+from ...model.sink import radio_options
 from ...plots.parse import fmt_hz
 
 
@@ -51,6 +52,29 @@ class SourceCommands:
             self.setting("antenna", " ".join(args))
         for a in self.sink.antennas():
             print(f"  {'*' if a['selected'] else ' '} {a['label']}{'  (spectrum mirrored, corrected)' if a['inverted'] else ''}")
+
+    def cmd_savebuffer(self, args):
+        """savebuffer [path]: write the last --keep seconds to a SigMF file"""
+        print(f"  saved to {self.save_buffer(' '.join(args) or None)}")
+
+    def cmd_note(self, args):
+        """note [text]: what the next recording says it is"""
+        if args:
+            self.setting("record_note", " ".join(args))
+        print(f"  note: {self.record_note or '(none)'}")
+
+    def cmd_radio(self, args):
+        """radio [key [value]]: the radio's controls and their values, or set one (see `radio_options`)"""
+        self._need_radio()
+        if args:
+            self._need(args, 2, "radio <key> <value>")
+            self.set_radio(args[0], " ".join(args[1:]))
+            print(f"  {self.message}")
+        for o in self.sink.status()["options"]:
+            value = radio_options.show(o["value"])
+            unit = f" {o['unit']}" if o.get("unit") else ""
+            choices = f"  ({', '.join(o['choices'])})" if o.get("choices") else ""
+            print(f"  {o['key']:<14} {o['label']:<18} {value}{unit}{choices}")
 
     def _need_radio_ports(self):
         if self.sink.status() is None:

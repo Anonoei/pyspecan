@@ -13,7 +13,7 @@ The sinks (`pyspecan.model.sink`) read the samples, through pysdrlib:
 | Sink | Reads | Notes |
 |---|---|---|
 | `SinkFile` (`-s file`) | a file in any complex pysdrlib format | seekable (step back, jump); a SigMF recording brings its format, rate, frequency and start time |
-| `SinkLive` (`-s live`) | a radio, attached here or on a pysdrlib server (`-d`) | tunes, sweeps, records SigMF, counts overflows |
+| `SinkLive` (`-s live`) | a radio, attached here or on a pysdrlib server (`-d`) | tunes, sweeps, records SigMF, counts overflows; its other controls (`radio_options`) come from what pysdrlib says the device has |
 | `SinkTcpIq` (`-s tcpiq`) | a TCP IQ stream, as client or listening server | measures the rate samples arrive at |
 
 Every sink sets `contiguous` per block: False when samples were lost in or before it (a radio overflow), which makes

@@ -13,8 +13,17 @@ from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Source
 from pyspecan.plots.settings import HAVE_RPPS
 
+
+def _shipped() -> bool:
+    """rpps has its shipped config (RPPS_CONFIG_SHIPPED=0 leaves it out: no profiles, no blind tools' names)"""
+    if not HAVE_RPPS:
+        return False
+    import rpps.profile
+    return bool(rpps.profile.ls())
+
 ROOT = Path(__file__).resolve().parent.parent
 need_rpps = pytest.mark.skipif(not HAVE_RPPS, reason="needs rpps (pyspecan[dsp])")
+need_config = pytest.mark.skipif(not _shipped(), reason="needs rpps' shipped config (RPPS_CONFIG_SHIPPED=0 leaves it out)")
 
 FS = 1e6
 BLOCK = 12500
@@ -382,6 +391,7 @@ def decoding(meta, **settings):
     return c, pid
 
 @need_rpps
+@need_config
 def test_decode_lists_the_profiles_and_what_the_rate_can_run(tmp_path):
     meta, _ = adsb_recording(tmp_path, frames=1)
     c, pid = decoding(meta)
@@ -394,6 +404,7 @@ def test_decode_lists_the_profiles_and_what_the_rate_can_run(tmp_path):
         c.set_plot(pid, "profile", "adsb/nope")
 
 @need_rpps
+@need_config
 def test_decode_reads_adsb_off_a_recording_newest_first_at_its_time(tmp_path):
     meta, payloads = adsb_recording(tmp_path)
     c, pid = decoding(meta, profile="adsb/mode_s")
@@ -419,6 +430,7 @@ def test_decode_reads_adsb_off_a_recording_newest_first_at_its_time(tmp_path):
     assert any(row.cells[2] == "FAIL" for row in c.latest[pid].table.rows)
 
 @need_rpps
+@need_config
 def test_decode_says_why_it_cannot(tmp_path):
     meta, _ = adsb_recording(tmp_path, frames=1)
     c, pid = decoding(meta, profile="ieee80211b/long") # 22 MHz of channel at 2 MS/s
@@ -456,6 +468,7 @@ def ofdm(n, nfft=64, cp=16, seed=0):
     return (x + 0.01 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)
 
 @need_rpps
+@need_config
 def test_waveform_id_names_a_single_carrier_by_its_cumulants():
     model, src, plots = setup("Waveform ID")
     frame, = settled(model, src, plots, capture(tone=False))
@@ -466,6 +479,7 @@ def test_waveform_id_names_a_single_carrier_by_its_cumulants():
     assert frame.axes[0].xfmt == "freq" and frame.axes[0].traces
 
 @need_rpps
+@need_config
 def test_waveform_id_finds_ofdm_by_its_cyclic_prefix():
     model, src, plots = one("Waveform ID", {"dsp_freq": "0", "dsp_bw": "900k"})
     frame, = settled(model, src, plots, ofdm(BLOCK * 4), blocks=2)
@@ -513,6 +527,7 @@ def tdma(bursts=10, period=5000, sym=300, sps=10, f0=50e3, seed=4):
     return (x + 0.01 * (rng.standard_normal(len(x)) + 1j * rng.standard_normal(len(x)))).astype(np.complex64)
 
 @need_rpps
+@need_config
 def test_bursts_demodulates_each_burst_and_finds_the_frame():
     model, src, plots = one("Bursts", {"dsp_freq": "50k", "dsp_bw": "160k"})
     frame, = settled(model, src, plots, tdma(), blocks=1, block=50000) # 10 bursts a block
@@ -615,6 +630,7 @@ def test_found_signals_keep_their_numbers():
     assert 100 not in shown and -450 not in shown and shown[250] == s250
 
 @need_rpps
+@need_config
 def test_signal_profile_captures_then_lists_the_steps():
     model, src, plots = one("Signal Profile", capture=0.04)
     sig = capture(tone=False)
@@ -687,6 +703,10 @@ def test_standards_turn_a_channel_number_into_a_frequency():
     assert st.frequency("Wi-Fi 5 GHz 11a", 36) == 5180e6 and st.frequency("Wi-Fi 5 GHz 11n", 149) == 5745e6
     assert st.frequency("ZigBee 802.15.4", 11) == 2405e6 and st.frequency("ZigBee 802.15.4", 26) == 2480e6
     assert st.frequency("LTE downlink") is None # the cell is where the analyzer is tuned
+    assert st.frequency("DECT", 0) == 1897.344e6 and abs(st.frequency("DECT", 9) - 1881.792e6) < 1
+    assert st.frequency("Bluetooth BR ACL", 0) == 2402e6 and st.frequency("Bluetooth EDR", 78) == 2480e6
+    assert st.frequency("Wi-Fi 5 GHz 11ax", 149) == 5745e6 and st.frequency("BLE coded advertising", 39) == 2480e6
+    assert st.frequency("GPS L1C") is None
     for name, bad in (("BLE advertising", 10), ("Wi-Fi 2.4 GHz 11n", 15), ("Wi-Fi 5 GHz 11a", 37), ("Wi-Fi 5 GHz 11a", 148), ("ZigBee 802.15.4", 27)):
         with pytest.raises(ValueError):
             st.frequency(name, bad)
@@ -694,6 +714,7 @@ def test_standards_turn_a_channel_number_into_a_frequency():
         st.standard("Nope")
 
 @need_rpps
+@need_config
 def test_every_standard_names_a_profile_rpps_has():
     from pyspecan.plots.dsp import standards as st
     from pyspecan.plots.dsp.decode import catalogue
@@ -701,6 +722,7 @@ def test_every_standard_names_a_profile_rpps_has():
     assert all(s.profile in have for s in st.STANDARDS.values())
 
 @need_rpps
+@need_config
 def test_decode_reads_ble_advertising_by_the_standard_at_its_channel_offset(tmp_path):
     import rpps as rp
     from pysdrlib import FileSink
@@ -733,3 +755,36 @@ def test_decode_reads_ble_advertising_by_the_standard_at_its_channel_offset(tmp_
     c.command("reset")
     c.step()
     assert dict(c.latest[pid].readout)["Profile"] == "ble/adv_2m"
+
+@need_config
+def test_decode_says_when_rpps_lacks_the_standards_profile(tmp_path, monkeypatch):
+    from pysdrlib import FileSink
+
+    from pyspecan.plots.dsp import standards as st
+    monkeypatch.setitem(st.STANDARDS, "LoRa", st.Standard("lora/from_the_future")) # a standard from a newer rpps
+    with FileSink(tmp_path / "x.sigmf", rate=4e6, freq=2.4e9) as out:
+        out.write(np.zeros(40000, np.complex64))
+    c, pid = decoding(tmp_path / "x.sigmf-meta", standard="LoRa")
+    c.step()
+    assert "is missing from rpps" in dict(c.latest[pid].readout)["Decode"]
+
+@need_rpps
+def test_decode_without_any_profiles_says_so_and_does_not_crash(tmp_path, monkeypatch):
+    import rpps.profile
+    from pysdrlib import FileSink
+
+    from pyspecan.plots.dsp import decode
+    from pyspecan.plots.dsp import standards as st
+    monkeypatch.setattr(decode, "_CATALOGUE", [])
+    monkeypatch.setattr(rpps.profile, "catalogue", lambda: []) # rpps with nothing to list
+    monkeypatch.setitem(st.STANDARDS, "LoRa", st.Standard("lora/not_shipped"))
+    with FileSink(tmp_path / "x.sigmf", rate=4e6, freq=2.4e9) as out:
+        out.write(np.zeros(40000, np.complex64))
+    c, pid = decoding(tmp_path / "x.sigmf-meta")
+    c.step() # no profile chosen: the table would list them
+    assert "no profiles" in dict(c.latest[pid].readout)["Decode"]
+    with pytest.raises(ValueError, match="no profiles"):
+        c.set_plot(pid, "profile", "adsb/mode_s")
+    c.set_plot(pid, "standard", "LoRa") # a standard names a profile that is not there to load
+    c.step()
+    assert "is missing from rpps" in dict(c.latest[pid].readout)["Decode"]
