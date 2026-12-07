@@ -32,6 +32,7 @@ def args_live(sink):
     sink.add_argument("--gain", default=None, metavar="GAIN", help="receive gain: auto (the highest that does not clip), a fraction of the radio's range (0-1) or decibels (30dB)")
     sink.add_argument("--option", action="append", default=[], metavar="KEY=VALUE", help="a radio control, repeatable: bandwidth=1.5M, ppm=-1.2, gain:LNA=20, gain_mode=auto, clock=external, bias_t=on, dc=off, set:<name>=value (`radio` in the console lists what the radio has)")
     sink.add_argument("--channel", type=int, default=0, metavar="N", help="the radio's receive channel to show, for a radio with several (a USRP B210 has two, 0 and 1): its controls and levels follow it")
+    sink.add_argument("--pair", type=int, default=None, metavar="N", help="receive channel N together with --channel, at the same instants (a B210 has two): the Dual Gain and Cross Spectrum plots compare them, every other plot shows --channel")
     sink.add_argument("--claim", action="store_true", help="take control of a hosted remote radio that is free (tune it, start it), without it you only watch")
     sink.add_argument("--servers", default=None, help=f"known pysdrlib servers, comma separated (radiohost, host:5556, tcp://host:port): with no -d and no radio attached here the first usable one is picked, --list and the radio picker show theirs (default: ${SERVERS_ENV}, else $PYSDRLIB_SERVERS)")
 
@@ -39,7 +40,7 @@ class SinkLive(Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "inverted", "channel", "granted", "dc_block", "bias_t", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
+        "inverted", "channel", "pair", "peak_b", "_offset", "granted", "dc_block", "bias_t", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle"
     )
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
@@ -49,6 +50,10 @@ class SinkLive(Sink):
         device = want.target
         super().__init__(model, **kwargs)
         self.channel = int(kwargs.get("channel") or 0) # which of the radio's receive channels is shown
+        pair = kwargs.get("pair")
+        self.pair = None if pair in (None, "", "off") else int(pair) # a second channel received together with it (see `--pair`)
+        self.peak_b = 0.0
+        self._offset = None # (time, dB): the gain difference of a pair, as last asked of the radio
         self.gain_frac = None # overall receive gain, a fraction 0-1 of the device range
         self.serial, self.label, self.init, self.open_args = want.serial, want.label, want.init, want.open_args
         self.dc_block = not kwargs.get("no_dc_block", False) # the radio removes its DC offset from what it delivers (`Device.dc_correction`)
@@ -258,7 +263,7 @@ class SinkLive(Sink):
             if self.controlling:
                 self._apply_startup()
             if self.controlling and not self.dev.state["rx"]:
-                self.dev.start_rx(channels=(self.channel,))
+                self.dev.start_rx(channels=self._streamed())
             elif not self.controlling:
                 self.log.warning("watching %s: it is controlled elsewhere (or nobody), use --claim to take it", name)
             return
@@ -272,7 +277,7 @@ class SinkLive(Sink):
         self._read_inverted()
         self.gain_frac = self.dev.set_rx_gain(None, channel=self.channel) # the device's defaults
         self._apply_startup()
-        self.dev.start_rx(channels=(self.channel,))
+        self.dev.start_rx(channels=self._streamed())
 
     @staticmethod
     def _startup_options(kwargs) -> list[tuple[str, object]]:
@@ -294,6 +299,25 @@ class SinkLive(Sink):
                 raise ValueError(f"{key}={value}: {e}") from None
         if self.startup:
             self.adopt(fs=self.dev.get_rx_sample_rate(self.channel), cf=self.dev.get_rx_freq(self.channel))
+
+    OFFSET_TTL = 2.0 # [s] the gain difference of a pair is asked of the radio at most this often (when its blocks do not say)
+
+    def _gain_offset(self, a, b):
+        """dB by which the first channel's gain exceeds the second's: from the blocks' own, else from the radio's gains"""
+        if a is not None and b is not None:
+            return float(a - b)
+        now = time.monotonic()
+        if self._offset is None or now - self._offset[0] > self.OFFSET_TTL:
+            try:
+                got = float(self.dev.get_rx_gain_db(channel=self.channel) - self.dev.get_rx_gain_db(channel=self.pair))
+            except Exception: # a radio that cannot say has no difference to put on the levels
+                got = None
+            self._offset = (now, got)
+        return self._offset[1]
+
+    def _streamed(self) -> tuple:
+        """The receive channels the stream carries: the one shown, and its pair"""
+        return (self.channel,) if self.pair is None else (self.channel, self.pair)
 
     def _need_control(self):
         if not self.controlling:
@@ -318,7 +342,12 @@ class SinkLive(Sink):
             recording = self.recorder is not None
             n = max(count, min(self.dev.wait_available(0, channel=self.channel), int(self.RECORD_READ_S * fs))) if recording else count
             try:
-                x, meta = self.dev.read(n, timeout=timeout, meta=True, latest=not recording, channel=self.channel)
+                if self.pair is None:
+                    x, meta = self.dev.read(n, timeout=timeout, meta=True, latest=not recording, channel=self.channel)
+                    xb = meta_b = None
+                else:
+                    both, metas = self.dev.read(n, timeout=timeout, meta=True, latest=not recording, channel=self._streamed())
+                    (x, xb), (meta, meta_b) = both, metas
             except _err.Lost as e: # unplugged, failing, or its server is gone
                 if recording and e.samples is not None and len(e.samples): # what came before the end is recorded too
                     self._record(e.samples.conj() if self.inverted else e.samples, e.meta)
@@ -340,6 +369,8 @@ class SinkLive(Sink):
                 self._resumed = False
                 self.dropped = self.skipped = 0
             if self.inverted:
+                if xb is not None:
+                    xb = xb.conj()
                 x = x.conj() # conjugating the IQ mirrors the spectrum back (a recording is stored the right way round)
             if recording:
                 self._record(x, meta)
@@ -352,6 +383,12 @@ class SinkLive(Sink):
             self.lag = max(0.0, time.monotonic() - meta.time - n/fs) if meta.time else 0.0
             shown = n - count # the newest `count` are shown
             x = x[shown:]
+            if xb is not None:
+                xb = xb[shown:]
+                self.peak_b = float(max(np.abs(xb.real).max(), np.abs(xb.imag).max())) if len(xb) else 0.0
+                self.gain_offset_b = self._gain_offset(meta.gain_db, meta_b.gain_db)
+            else:
+                self.peak_b, self.gain_offset_b = 0.0, None
             self.clip = pysdrlib.clip_fraction(x)
             self.peak = float(max(np.abs(x.real).max(), np.abs(x.imag).max())) if len(x) else 0.0
             self.gain_db = meta.gain_db
@@ -363,7 +400,7 @@ class SinkLive(Sink):
             self.hw_time = meta.hw_time
             self.block_index = start
             self.block_time = None if meta.wall_time is None else meta.wall_time + shown / fs
-            self.deliver(x)
+            self.deliver(x, xb)
             return True
         return True
 
@@ -479,15 +516,33 @@ class SinkLive(Sink):
             raise ValueError(f"the radio has receive channels 0-{n - 1}, not {channel}")
         self._need_control()
         self.channel = int(channel)
+        if self.pair == self.channel:
+            self.pair = None
         if self.dev.state["rx"]: # the stream carries other channels: restart it with this one
             self.dev.stop_rx()
-        self.dev.start_rx(channels=(self.channel,))
+        self.dev.start_rx(channels=self._streamed())
         self.adopt(fs=self.dev.get_rx_sample_rate(self.channel), cf=self.dev.get_rx_freq(self.channel))
         self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
         self._read_inverted()
         self._opts = None
         self._next_index = None
         return self.channel
+    def set_pair(self, channel):
+        """Receive another channel together with the one shown (None, "" or "off": only the one shown), at the same instants"""
+        off = channel in (None, "", "off")
+        if not off and not 0 <= int(channel) < self.channels():
+            raise ValueError(f"the radio has receive channels 0-{self.channels() - 1}, not {channel}")
+        if not off and int(channel) == self.channel:
+            raise ValueError(f"channel {channel} is the one shown: pick the other")
+        self._need_control()
+        self.pair = None if off else int(channel)
+        if self.dev.state["rx"]:
+            self.dev.stop_rx()
+        self.dev.start_rx(channels=self._streamed())
+        self._next_index = None
+        self._opts = None
+        self._samples_b = None
+        return self.pair
     def get_antenna(self):
         return self._call_dev("get_rx_antenna")
     def set_antenna(self, port):
@@ -513,7 +568,7 @@ class SinkLive(Sink):
         self.dev.claim() # pysdrlib raises Busy when somebody has it
         self.dev.refresh()
         if not self.dev.state["rx"]:
-            self.dev.start_rx(channels=(self.channel,))
+            self.dev.start_rx(channels=self._streamed())
         self._sync()
     def release_control(self):
         """Give the radio up (it stops receiving), and keep watching"""
@@ -568,7 +623,7 @@ class SinkLive(Sink):
         try:
             got = radio_options.apply(self, key, value)
         finally:
-            self._opts = self._cal = None
+            self._opts = self._cal = self._offset = None
         self.adopt(fs=self.dev.get_rx_sample_rate(self.channel), cf=self.dev.get_rx_freq(self.channel)) # a reference error or clock moves what it is tuned to
         return got
 
@@ -584,7 +639,7 @@ class SinkLive(Sink):
 
     def start_rx(self):
         self.log.debug("start_rx()")
-        self.dev.start_rx(channels=(self.channel,))
+        self.dev.start_rx(channels=self._streamed())
     def stop_rx(self):
         self.log.debug("stop_rx()")
         self.dev.stop_rx()

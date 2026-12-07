@@ -60,6 +60,8 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
     | Key | What |
     |---|---|
     | `channel` | which receive channel is shown, for a radio with several (a USRP B210 has two): `--channel N`; gain, filter, antenna and levels are that channel's |
+    | `pair` | `off`, or another channel received together with the shown one, at the same instants (`--pair N`): the Dual Gain and Cross Spectrum plots compare them, the others show the first |
+    | `gain_b` | the second channel's gain, like `gain` |
     | `gain` | the total: `auto` (pysdrlib's `find_gain`: the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |
     | `gain:<STAGE>` | one gain stage, in dB, as the device names it (`LNA`, `VGA`, `IF`...) |
     | `gain_mode` | `auto`: the receiver sets its own gain (AGC) |

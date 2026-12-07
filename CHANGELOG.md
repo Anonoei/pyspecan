@@ -19,6 +19,11 @@ PyPI.
   resets), keyboard shortcuts (`?` lists them), a first-visit welcome card, `#plot=p2` links to a plot, unit keys in
   number fields (`2.4G`, `100k`, `5m`) with unit chips, gain sliders and a `?` help on each radio control.
 - **Receive channels**: a radio with several (a USRP B210 has two) shows one at a time, chosen with `--channel N` or the Channel control (`radio channel 1`); its gain, filter, antenna, tuning and levels are that channel's.
+- **Two channels together** (`--pair N` or the *Second channel* control, a radio with two receive channels like the B210): the
+  second is received at the same instants and compared by two new plots. **Dual Gain** merges a high and a low gain channel into
+  one trace with the dynamic range of both and shades the bins where they disagree (the receiver's own overload products).
+  **Cross Spectrum** averages the channels' cross spectrum, whose floor falls about 5 log10(n) dB under a single channel's
+  when one signal is split to both, with the coherence and phase.
 - **`--keep SECONDS`** holds the last seconds shown; **Save last** (web) or `savebuffer` (console) writes them to SigMF, and
   **`note`** sets the description of the next recording.
 

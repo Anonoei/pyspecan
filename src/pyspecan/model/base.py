@@ -63,6 +63,11 @@ class Model:
     def samples(self):
         return self.sink.samples
 
+    @property
+    def samples_b(self):
+        """The second channel of a source that receives two together (None: it has one)"""
+        return self.sink.samples_b
+
     def get_fs(self) -> float:
         return self.sink.get_fs()
     def set_fs(self, fs):

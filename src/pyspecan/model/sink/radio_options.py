@@ -10,7 +10,7 @@ settings), so the controls are built from that and no driver is named here. `opt
     apply(sink, "bandwidth", "1.5M")
 
 Keys: `gain` (a fraction of the range, `30dB` or `auto`, as `pysdrlib.units.parse_gain` reads it), `gain:<STAGE>` (dB),
-`gain_mode`, `bandwidth` (Hz, empty: the sample rate), `channel` (which receive channel is shown, for a radio with several), `ppm` (the reference's error), `clock`, `bias_t`, `dc` (DC offset
+`gain_mode`, `bandwidth` (Hz, empty: the sample rate), `channel` (which receive channel is shown, for a radio with several), `pair` (another received together with it) and `gain_b` (its gain), `ppm` (the reference's error), `clock`, `bias_t`, `dc` (DC offset
 removal, `Device.dc_correction`) and `set:<name>` for each of the device's own settings.
 """
 from dataclasses import asdict, dataclass
@@ -62,6 +62,12 @@ def options(sink) -> list[Option]:
     if count > 1:
         add("channel", "Channel", "choice", str(ch), choices=tuple(str(i) for i in range(count)),
             doc="which of the radio's receive channels is shown: its gain, filter, antenna and levels are that channel's")
+        add("pair", "Second channel", "choice", "off" if sink.pair is None else str(sink.pair),
+            choices=("off", *(str(i) for i in range(count) if i != ch)),
+            doc="receive another channel together with this one, at the same instants: the Dual Gain and Cross Spectrum plots compare them")
+        if sink.pair is not None:
+            add("gain_b", "Second channel gain", "text", safe(lambda: f"{dev.get_rx_gain(channel=sink.pair):.2f}"),
+                doc="the second channel's gain, like Gain: auto, a fraction of the range (0-1) or decibels (30dB). Dual Gain wants it lower than the first")
     stages = dev.rx_gain_stages(ch)
     add("gain", "Gain", "text", None if sink.gain_frac is None else f"{sink.gain_frac:.2f}",
         doc="auto (the highest gain that does not clip), a fraction of the range (0-1) or decibels (30dB)")
@@ -125,8 +131,14 @@ def apply(sink, key: str, value):
         return sink.dc_block
     if key == "channel":
         return sink.set_channel(int(text))
+    if key == "pair":
+        return sink.set_pair(text)
     sink._need_control()
     ch = sink.channel
+    if key == "gain_b":
+        if sink.pair is None:
+            raise ValueError("no second channel: set pair first")
+        return dev.set_rx_gain(_units.parse_gain(text), channel=sink.pair, flush=True)
     if key == "gain":
         got = dev.set_rx_gain(_units.parse_gain(text), channel=ch, flush=True)
         sink.gain_frac = dev.get_rx_gain(channel=ch)
