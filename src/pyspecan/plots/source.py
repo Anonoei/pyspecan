@@ -13,6 +13,7 @@ asking for the same (mode, nfft, window) get the same frames, computed once per 
 """
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from numpy.typing import NDArray
 
 from ..measure import units, windows
 from ..measure.windows import WindowLUT
@@ -102,6 +103,8 @@ class Source:
         self._level = None # the source's level calibration, and the tick it was read at
         self._level_seq = -1
         self.analyzer = None # the DSP plots' shared analyzer (plots.dsp.analyzer.analyzer makes it on first use)
+        self.flatness = None # the receiver's response across its band (measure.Flatness), taken out where asked (psd's flat)
+        self._flat_front: tuple = () # the sink's front_end it was measured through
 
     # --- per tick --- #
     def tick(self, contiguous: bool = True):
@@ -130,7 +133,7 @@ class Source:
 
     # --- model view --- #
     @property
-    def samples(self) -> np.ndarray:
+    def samples(self) -> NDArray[np.complex64]:
         return self.model.samples
 
     @property
@@ -164,9 +167,17 @@ class Source:
         """The source is a radio that can be retuned across a span"""
         return bool(getattr(getattr(self.model, "sink", None), "RADIO", False))
 
+    def tune_range(self) -> tuple[float, float] | None:
+        """The lowest and highest frequency the radio tunes, None when not known"""
+        return self.model.sink.tune_range() if self.can_sweep() else None
+
     def sweep(self, freqs, count: int, offset: float = 0.0):
         """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`)"""
         return self.model.sink.sweep(freqs, count, offset)
+
+    def swept_clipped(self) -> list[tuple[float, float]]:
+        """[(frequency, share of samples at full scale)] of the steps of the last `sweep` that clipped"""
+        return self.model.sink.swept_clipped
 
     @property
     def fs(self) -> float:
@@ -220,9 +231,28 @@ class Source:
         return self._stream(mode, window, nfft, second).frames(last)
 
     def psd(self, mode: str, window: str, unit: str, cal_db: float, ext_gain: float, nfft: int | None = None,
-            last: bool = False, second: bool = False) -> np.ndarray:
-        """The spectra in dB of `unit`, computed once for the plots asking for the same this tick (read-only)"""
+            last: bool = False, second: bool = False, flat: bool = False) -> np.ndarray:
+        """The spectra in dB of `unit`, computed once for the plots asking for the same this tick (read-only).
+        `flat`: the receiver's response (`flatness`) taken out, when one was measured at this sample rate"""
         fs = self.fs
+        gain = self.flat_gain(fs, nfft or self.nfft) if flat else None
         def make(spectra):
-            return units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain)
-        return self._stream(mode, window, nfft, second).psd((fs, unit, cal_db, ext_gain), make, last)
+            psd = units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain)
+            return psd if gain is None else psd - gain.astype(psd.dtype)
+        return self._stream(mode, window, nfft, second).psd((fs, unit, cal_db, ext_gain, gain is not None and id(self.flatness)), make, last)
+
+    def front_end(self) -> tuple:
+        sink = getattr(self.model, "sink", None)
+        return sink.front_end() if sink is not None else ()
+
+    def store_flatness(self, flatness):
+        """Keep (None: forget) a response measured through the source as it is now"""
+        self.flatness, self._flat_front = flatness, self.front_end()
+
+    def flat_here(self) -> bool:
+        """There is a flatness, measured through this radio, channel and filter (or file)"""
+        return self.flatness is not None and self._flat_front == self.front_end()
+
+    def flat_gain(self, fs: float, n: int) -> np.ndarray | None:
+        """The flatness on `n` bins at `fs`, None without one measured at that rate through this front end"""
+        return self.flatness.at(fs, n) if self.flatness is not None and self.flat_here() else None

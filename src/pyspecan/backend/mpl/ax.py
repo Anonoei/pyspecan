@@ -1,3 +1,5 @@
+from typing import Any
+
 from matplotlib.axes import Axes
 
 
@@ -5,7 +7,7 @@ class Ax:
     def __init__(self, ax: Axes, parent=None):
         self.parent = parent
         self.ax = ax
-        self._art = {}
+        self._art: dict[Any, Any] = {} # name -> its artist (a Line2D, an AxesImage, a Text...)
         for i, art in enumerate(ax.artists):
             self.add_artist(i, art)
 
@@ -21,7 +23,8 @@ class Ax:
     def artists(self):
         return self._art
 
-    def art(self, name):
+    def art(self, name) -> Any:
+        """The artist registered as `name`, of whatever kind it was drawn as; None when there is none"""
         return self._art.get(name, None)
 
     def add_artist(self, name, art):

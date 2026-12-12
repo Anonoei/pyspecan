@@ -1,5 +1,6 @@
 """Bursts: TDMA bursts demodulated one by one"""
 import numpy as np
+from numpy.typing import NDArray
 
 from ....measure import trigger
 from ...base import About, plot
@@ -76,17 +77,20 @@ class Bursts(DSPPlot):
                          title=self.TITLE, readout=readout)
         r, (t, p) = res
         sps = Fs / r.baud
-        boxes, rows, data, pre = [], [], [], []
+        boxes, rows = [], []
+        data: list[NDArray[np.complexfloating]] = []
+        pre: list[NDArray[np.complexfloating]] = []
         for k, b in enumerate(r.bursts, 1):
             n = len(b.symbols) if b.symbols is not None else 0
             a, z = b.start / Fs, (b.start + max(n, 1) * sps) / Fs
             color = RED if not b.ok else SLOT_COLORS[(b.slot or 0) % len(SLOT_COLORS)]
             label = f"{b.frame}.{b.slot}" if b.ok and b.slot is not None else f"B{k}"
             boxes.append(Band(a, z, color, 0.22, label))
-            if b.ok:
+            syms = b.symbols
+            if b.ok and syms is not None: # (a burst is ok with its symbols)
                 npre = len(r.preambles[b.kind]) if b.kind is not None else len(r.preamble)
-                pre.append(b.symbols[:npre])
-                data.append(b.symbols[npre:])
+                pre.append(syms[:npre])
+                data.append(syms[npre:])
             if len(rows) < self.rows: # type: ignore
                 rows.append(TableRow(f"B{k}", [f"B{k}", fmt_time(a), str(n),
                                                fmt_hz(b.cfo) if b.ok else "-", f"{100 * b.evm:.1f}%" if b.ok else "-",

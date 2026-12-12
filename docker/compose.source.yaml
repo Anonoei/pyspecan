@@ -1,0 +1,7 @@
+# This checkout in place of the release:  docker compose -f compose.yaml -f compose.source.yaml up -d --build
+services:
+  pyspecan:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.source
+    image: pyspecan:source

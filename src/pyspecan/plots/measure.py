@@ -154,15 +154,15 @@ class Occupancy(FreqPlot):
         self.counts += (rows > self.thr).sum(axis=0)
         self.frames += len(rows)
         pct = 100.0 * self.counts / self.frames
-        self.last = rows[-1]
-        live = self.smooth(self.last)
-        btm, top = self.y_range(self.last)
+        self.last = last = rows[-1]
+        live = self.smooth(last)
+        btm, top = self.y_range(last)
         fmin, fmax = self.source.freq_range()
         lx, ly = self.reduced(live, self.points)
         px, py = self.reduced(pct, self.points)
         u = self.unit
         return Frame([
-            Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(self.last, btm, top), ylabel=u,
+            Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(last, btm, top), ylabel=u,
                  traces=[Trace(ly, lx, name="live")],
                  markers=[Marker(0.0, self.thr, "threshold", RED, kind="hline", edit="threshold")]),
             Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=0.0, ymax=100.0, ylabel="% of frames",
@@ -299,11 +299,9 @@ class Autocorrelation(Plot):
         lags = int(round(span * fs)) if span > 0 else self.source.nfft
         lags = max(2, min(lags, len(x) // 2))
         r = correlate.autocorr(x, lags, self.remove_dc) # type: ignore
-        if self.r is None or len(self.r) != len(r):
-            self.r = r
-        else:
-            self.r = self.decay * self.r + (1 - self.decay) * r # type: ignore
-        r = self.r
+        if self.r is not None and len(self.r) == len(r):
+            r = self.decay * self.r + (1 - self.decay) * r # type: ignore
+        self.r = r
         t = np.arange(len(r)) / fs
         found = correlate.peaks(r, self.count, floor=4 / np.sqrt(len(x))) # type: ignore # noise reads about 1/sqrt(n)
         db = self.scale == "dB" # type: ignore

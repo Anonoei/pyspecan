@@ -232,7 +232,7 @@ class EyeDiagram(DSPPlot):
     def compute(self, sel, lk):
         u, z = eye_points(lk, self.cols)
         lim = 1.6 * float(max(np.max(np.abs(lk.points.real)), np.max(np.abs(lk.points.imag)), 0.5))
-        rng = [[-lim, lim], [0.0, 2.0]]
+        rng = ((-lim, lim), (0.0, 2.0))
         new = np.stack([density(part, u, self.rows, self.cols, rng[0], rng[1]) for part in (z.real, z.imag)])
         self.hist = accumulate(self.hist, new, self.decay) # type: ignore
         axes = [Axis(xmin=0.0, xmax=2.0, ymin=-lim, ymax=lim, xlabel="Symbols", ylabel=name,

@@ -54,6 +54,7 @@ class PeakTable(MarkerKind):
             at = at or (f, lvl)
             rows.append([f"P{k} {fmt_hz(f)}", ctx.level_text(lvl)])
             marks.append(Marker(f, lvl, f"{mid}.{k}", self.COLOR))
+        assert at is not None # found is not empty
         return Result(rows, marks, at=at, values=[ctx.level_value(at[1]), ("freq", at[0], "Hz")])
 
 @marker_kind("harmonics")
@@ -165,8 +166,9 @@ class Limit(MarkerKind):
                 return Result([[p["preset"], f"needs the unit {unit}, this plot is in {ctx.unit}"]])
             note = f"{p['preset']}, {det}"
         sel = (ctx.freqs >= lo) & (ctx.freqs <= hi)
+        curve = None # the limit's (freqs, levels) when it is a line of points
         if pts:
-            fx, fy = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
+            fx, fy = curve = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
             sel &= (ctx.freqs >= fx[0]) & (ctx.freqs <= fx[-1])
             line, traces = [], [Trace(fy, fx, color=self.COLOR, name=f"{mid} limit")]
         else:
@@ -174,7 +176,7 @@ class Limit(MarkerKind):
         if not sel.any():
             return Result([["-", "outside span"]], line, bands, traces=traces)
         tr, freqs = ctx.trace[sel], ctx.freqs[sel]
-        limit = np.interp(freqs, fx, fy) if pts else p["level"]
+        limit = np.interp(freqs, *curve) if curve is not None else p["level"]
         gap = (limit - tr) if p["side"] == "upper" else (tr - limit) # above zero: inside the limit
         k = int(np.argmin(gap))
         margin, f, worst = float(gap[k]), float(freqs[k]), float(tr[k])

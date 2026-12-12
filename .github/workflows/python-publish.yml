@@ -71,3 +71,26 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+  # The release's image (docker/Dockerfile) installs from PyPI, so it can only be built now
+  release-image:
+    needs: [pypi-publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      # (PyPI takes a few minutes to offer what was just uploaded)
+      - name: Build the image
+        run: |
+          for attempt in $(seq 10); do
+            docker build -t pyspecan docker && exit 0
+            sleep 60
+          done
+          exit 1
+
+      - name: The web view answers
+        run: |
+          docker run -d --name pyspecan -p 127.0.0.1:8000:8000 pyspecan
+          curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/api/status || { docker logs pyspecan; exit 1; }

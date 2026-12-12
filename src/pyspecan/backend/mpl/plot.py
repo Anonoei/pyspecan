@@ -28,6 +28,9 @@ class _Plot:
     def ax(self, name) -> Ax:
         return self._axs[name]
 
+    def has_ax(self, name) -> bool:
+        return name in self._axs
+
     def axes(self):
         return [v for v in self._axs.values()]
 

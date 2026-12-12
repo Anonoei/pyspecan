@@ -1,11 +1,17 @@
 """A plot's marker table: selecting a row, editing and acting on its marker"""
 import tkinter as tk
 from tkinter import simpledialog, ttk
+from typing import TYPE_CHECKING
 
 from ...plots.frame import Frame
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class MarkerTableMixin:
+
+class MarkerTableMixin(Host):
     """Methods of PlotPane (they read its `mpl`, `plot` and `ctrl`)"""
     def _marker_op(self, fn) -> bool:
         """Run a marker change, showing what went wrong, True when it worked"""

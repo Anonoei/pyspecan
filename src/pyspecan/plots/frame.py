@@ -85,12 +85,15 @@ class Image:
     scroll=False: `data` is the whole image (rows, cols).
     scroll=True:  `data` holds the newest rows (n, cols) ordered oldest first, they are
                   pushed onto the top of a history `rows` tall. Use `Scroller` to keep the history.
+
+    The axis' zmin / zmax, when given, are the levels of 0 and 255: views label the color bar with them.
     """
     data: np.ndarray
     cmap: str = "magma"
     scroll: bool = False
     rows: int = 0
     clear: bool = False
+    span: float | None = None   # scroll: the seconds the `rows` of history span, views label y from 0 (top) to it
 
 @dataclass
 class Surface:
@@ -98,6 +101,28 @@ class Surface:
     spectrogram). data (rows, cols) uint8: 0 is zmin, 255 is zmax. Row 0 is at ymin, column 0 at xmin"""
     data: np.ndarray
     cmap: str = "magma"
+
+@dataclass
+class Levels:
+    """The level scale beside an image: the levels its colors span (lo..hi, clipped past them), and a histogram of the
+    levels it holds (`counts` of bins `step` wide from `start`). `edit`: the settings of lo and hi, which views let the
+    user drag (a two-ended slider over the histogram); a double click sets them both to "auto" """
+    lo: float
+    hi: float
+    start: float = 0.0
+    step: float = 1.0
+    counts: np.ndarray | list = field(default_factory=list)
+    edit: tuple[str, str] | None = None
+    shown: tuple[float, float] | None = None # the levels the scale shows, held while a handle is dragged (None: range())
+
+    def range(self, pad: float = 0.08) -> tuple[float, float]:
+        """The levels a scale shows: the histogram's and the colors', with a margin"""
+        if self.shown is not None:
+            return self.shown
+        n = len(self.counts)
+        lo, hi = min(self.lo, self.start if n else self.lo), max(self.hi, self.start + self.step * n if n else self.hi)
+        m = max((hi - lo) * pad, 1.0)
+        return lo - m, hi + m
 
 @dataclass
 class Axis:
@@ -119,6 +144,7 @@ class Axis:
     traces: list[Trace] = field(default_factory=list)
     image: Image | None = None
     surface: Surface | None = None   # 3d axes only
+    levels: Levels | None = None     # an image's level scale, drawn beside it (in place of the color bar)
     markers: list[Marker] = field(default_factory=list)
     bands: list[Band] = field(default_factory=list)
 
@@ -185,9 +211,15 @@ def _axis_dict(ax: Axis, digits) -> dict:
         data = np.ascontiguousarray(im.data, dtype=np.uint8)
         d["image"] = {
             "data": base64.b64encode(data.tobytes()).decode(), "rows_in": data.shape[0], "cols": data.shape[1],
-            "cmap": im.cmap, "scroll": im.scroll, "rows": im.rows, "clear": im.clear,
+            "cmap": im.cmap, "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span,
         }
+    if ax.levels is not None:
+        d["levels"] = levels_dict(ax.levels)
     return d
+
+def levels_dict(lv: Levels) -> dict:
+    return {"lo": float(lv.lo), "hi": float(lv.hi), "start": float(lv.start), "step": float(lv.step),
+            "counts": [int(c) for c in lv.counts], "edit": list(lv.edit) if lv.edit else None}
 
 def time_unit(span: float) -> tuple[float, str]:
     """(scale, name) of the unit that shows times up to `span` seconds, for xfmt "time" """

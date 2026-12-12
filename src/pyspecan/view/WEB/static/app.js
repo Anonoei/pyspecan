@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const SI = [[1e9, "G"], [1e6, "M"], [1e3, "k"]];
 const MARGIN = {l: 62, r: 12, t: 8, b: 24};
 const GRID = "rgba(255,255,255,0.15)", TEXT = "#bbb";
+const DIV_LINE = "rgba(255,255,255,0.22)", DIVS = 10; // the division lines, drawn over the data; 10 across and 10 up, as an analyzer's screen
 
 // colormaps arrive in the state as stops [[pos, [r, g, b]], ...] (channels 0..1), expanded to 256 packed ABGR entries
 const LUTS = {};
@@ -383,7 +384,7 @@ function applyWelcome(s) {
         button("Open file…", () => $("btn-open").click());
     } else if (s.sink === "SinkLive") {
         $("welcome-title").textContent = "No radio yet";
-        $("welcome-text").textContent = radioList.length ? "Pick the radio to use:" : "No radio is attached to this machine and no server was named. Plug one in, or start pyspecan with -d <radio> or --servers <host>.";
+        $("welcome-text").textContent = radioList.length ? "Pick the radio to use:" : "No radio is attached to the pyspecan server and no pysdrlib server was named. Plug one in, or start pyspecan with -d <radio> or --servers <host>.";
         for (const r of radioList) button(r.label, () => set("device", r.target));
         button("Look again", async () => { await loadRadios(); applyWelcome(state); });
     } else {
@@ -398,10 +399,10 @@ function applyRadio(r) {
     document.querySelectorAll(".radio-only").forEach((el) => (el.hidden = !r));
     if (!r) return;
     applyRadioLive(r);
-    const what = {local: "Radio on this machine", controlling: "Controlling", watching: "Watching, it is controlled elsewhere"}[r.control];
+    const what = {none: "Choose one above", local: "Radio on the pyspecan server", controlling: "Controlling", watching: "Watching, it is controlled elsewhere"}[r.control];
     $("lbl-radio").textContent = `${what}: ${r.device}` + (r.lag > 0.1 ? ` (${Math.round(r.lag * 1000)} ms behind)` : "");
     $("btn-claim").textContent = r.control === "controlling" ? "Release" : "Claim";
-    $("btn-claim").disabled = r.control === "local";
+    $("btn-claim").disabled = r.control === "local" || r.control === "none";
     for (const id of ["in-fs", "in-cf", "btn-autogain"]) $(id).disabled = r.control === "watching"; // it can be looked at, not told what to do
     if (r.inverted) $("lbl-radio").textContent += " - spectrum mirrored, corrected";
     const ants = r.antennas || [];
@@ -489,7 +490,7 @@ function applyRadioLive(r) {
     const parts = [];
     if (r.idle) parts.push("Radio released: nobody was watching, it is taken again when a page is");
     $("btn-overload").hidden = !r.overload; // also with the Source panel closed
-    $("btn-overload").title = r.overload ? `${r.overload}. Click: the highest gain that does not clip` : "";
+    $("btn-overload").title = r.overload ? `${r.overload}. Click: auto gain (the least with about the best SNR, below clipping)` : "";
     const over = $("lbl-overload");
     over.hidden = !r.overload;
     over.textContent = r.overload ? `⚠ ${r.overload}` : "";
@@ -1270,6 +1271,12 @@ function hitTest(rt, px, py) {
     if (i < 0 || !rt.frame) return null;
     const g = rt.geom[i], axis = rt.frame.axes[i];
     if (!g || g.is3d) return null;
+    const lv = axis.levels;
+    if (lv && lv.edit && onScale(g.scale, px, py)) { // the level scale: the handle nearest the pointer jumps to it
+        const s = g.scale, yOf = (v) => s.y + (1 - (v - s.rlo) / (s.rhi - s.rlo)) * s.h;
+        const which = Math.abs(py - yOf(lv.hi)) <= Math.abs(py - yOf(lv.lo)) ? "hi" : "lo";
+        return {i, mode: "scale", which, key: lv.edit[which === "lo" ? 0 : 1], val: lv[which], range: [s.rlo, s.rhi], lo: 0, hi: 0};
+    }
     for (const m of axis.markers || []) { // points first: they sit on top of the bands
         if (!m.edit || m.kind === "hline" || Math.abs(pixX(g, m.x) - px) > EDGE_PX) continue;
         const ym = Math.min(Math.max(g.y0 + (1 - (m.y - g.ymin) / (g.ymax - g.ymin)) * g.h, g.y0 + 26), g.y0 + g.h); // as drawMarkers places the triangle
@@ -1304,6 +1311,7 @@ function dragged(rt, axis, i) {
     if (d.mode === "new") {
         return {...axis, bands: [...(axis.bands || []), {lo, hi, color: "#5cb85c", alpha: 0.15, label: "", edit: ["freq", "bw"]}]};
     }
+    if (d.mode === "scale") return {...axis, levels: {...axis.levels, [d.which]: d.val, shown: d.range}};
     const same = (m) => m.edit && m.owner === d.owner && m.edit === d.edit;
     if (d.mode === "marker") {
         return {...axis, markers: (axis.markers || []).map((m) => (same(m) && m.kind !== "hline" ? {...m, x: d.lo} : m))};
@@ -1364,11 +1372,12 @@ function bindCanvas(id, canvas) {
             const [px, py] = pointerPos(rt, ev), hit = hitTest(rt, px, py);
             const i = axisAt(rt, py);
             if (i >= 0 && rt.geom[i] && rt.geom[i].is3d) { canvas.style.cursor = "grab"; return; }
-            canvas.style.cursor = hit ? (hit.mode === "move" ? "grab" : hit.mode === "level" ? "ns-resize" : "ew-resize")
+            canvas.style.cursor = hit ? (hit.mode === "move" ? "grab" : hit.mode === "level" || hit.mode === "scale" ? "ns-resize" : "ew-resize")
                 : (canDraw(id, rt, i) ? "crosshair" : "");
             return;
         }
         const [qx, qy] = pointerPos(rt, ev), d = rt.drag, g = rt.geom[d.i];
+        if (d.mode === "scale") { moveScale(id, rt, d, g, qy); return; }
         const x = dataX(g, Math.min(Math.max(qx, g.x0), g.x0 + g.w));
         if (d.mode === "level") {
             const y = dataY(g, Math.min(Math.max(qy, g.y0), g.y0 + g.h));
@@ -1419,6 +1428,7 @@ function bindCanvas(id, canvas) {
         const g = rt.geom[d.i], x = dataX(g, px);
         rt.drag = {...d, startX: x, startY: d.mode === "level" ? d.lo : dataY(g, py), lo0: d.lo, hi0: d.hi, startPx: px, moved: false};
         canvas.setPointerCapture(ev.pointerId);
+        if (d.mode === "scale") { moveScale(id, rt, rt.drag, g, py); ev.preventDefault(); return; }
         canvas.style.cursor = d.mode === "move" ? "grabbing" : canvas.style.cursor;
         ev.preventDefault();
     });
@@ -1437,15 +1447,40 @@ function bindCanvas(id, canvas) {
     };
     canvas.addEventListener("pointerup", (ev) => finish(ev, false));
     canvas.addEventListener("dblclick", (ev) => { // a 3d axis back to its first view
-        const rt = runtime[id], i = axisAt(rt, pointerPos(rt, ev)[1]);
+        const rt = runtime[id], [qx, qy] = pointerPos(rt, ev), i = axisAt(rt, qy);
+        const lv = i >= 0 && rt.frame && rt.frame.axes[i].levels;
+        if (lv && lv.edit && rt.geom[i] && onScale(rt.geom[i].scale, qx, qy)) { // the level scale back to auto
+            rt.drag = null;
+            for (const key of lv.edit) plotOp("set", {id, key, value: "auto"});
+            return;
+        }
         if (i >= 0 && rt.zoom[i]) { delete rt.zoom[i]; drawPlot(id); return; } // the whole axis again
         if (i >= 0 && rt.geom[i] && rt.geom[i].is3d) { rt.view3d[i] = {...VIEW3D}; drawPlot(id); }
     });
     canvas.addEventListener("pointercancel", (ev) => finish(ev, true));
 }
 
+// a level scale's handle follows the pointer (kept a step inside the other), the plot hears of it as it goes
+// (at most every 150 ms, so the image recolors while dragging) and at the end (commitDrag)
+function moveScale(id, rt, d, g, py) {
+    const lv = rt.frame.axes[d.i].levels, other = d.which === "lo" ? lv.hi : lv.lo;
+    const s = {...g.scale, rlo: d.range[0], rhi: d.range[1]}, min = (s.rhi - s.rlo) / 200;
+    const v = scaleLevel(s, py);
+    d.val = d.which === "lo" ? Math.min(v, other - min) : Math.max(v, other + min);
+    d.moved = true;
+    const now = performance.now();
+    if (!d.sentAt || now - d.sentAt > 150) { d.sentAt = now; plotOp("set", {id, key: d.key, value: +d.val.toFixed(1) + ""}); }
+    drawPlot(id);
+}
+
 // send what a finished drag means: move / resize an existing marker, or add a new one
 function commitDrag(id, rt, d, g) {
+    if (d.mode === "scale") {
+        plotOp("set", {id, key: d.key, value: +d.val.toFixed(1) + ""});
+        const mine = rt.drag = {...d, committed: true};
+        setTimeout(() => { if (rt.drag === mine) { rt.drag = null; drawPlot(id); } }, 1500);
+        return;
+    }
     const lo = Math.min(d.lo, d.hi), hi = Math.max(d.lo, d.hi);
     const wide = (pixX(g, hi) - pixX(g, lo)) >= MIN_DRAG_PX;
     let sent = true;
@@ -1516,6 +1551,7 @@ function drawPlot(id) {
 // crosshair with the frequency / level under the pointer, and the edges of a band being dragged
 function drawHover(ctx, id, rt) {
     if (!rt.hover && !rt.drag) return;
+    if (rt.drag && rt.drag.mode === "scale") return;
     const i = rt.drag ? rt.drag.i : axisAt(rt, rt.hover_y);
     const g = rt.geom[i], axis = i >= 0 && rt.frame.axes[i];
     if (!g || !axis || g.is3d) return;
@@ -1531,6 +1567,8 @@ function drawHover(ctx, id, rt) {
         lines.push(`${fx(lo)} – ${fx(hi)}`, `width ${fx(hi - lo)}   center ${fx((lo + hi) / 2)}`);
     } else {
         lines.push(`${xname} ${fx(x)}`);
+        const span = g.isImage && axis.ymin == null && axis.image && axis.image.span;
+        if (span) lines.push(`${fmtTime(((py - g.y0) / g.h) * span, span)} ago`);
     }
     if (!g.isImage) {
         const y = g.ymax - ((py - g.y0) / g.h) * (g.ymax - g.ymin);
@@ -1585,8 +1623,10 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
     let x0 = ox + MARGIN.l, y0 = oy + MARGIN.t, w = W - MARGIN.l - MARGIN.r, h = H - MARGIN.t - MARGIN.b;
     if (w <= 10 || h <= 10) return;
     const isImage = !!axis.image;
-    const bar = isImage && axis.ymin != null && w > 160; // a level axis image gets a color bar (relative hits)
-    if (bar) w -= 44;
+    const scaleW = isImage && axis.levels && w > 240 ? 96 : 0; // a level scale (histogram and two-ended slider) beside the image
+    const bar = !scaleW && isImage && (axis.ymin != null || axis.zmin != null) && w > 160; // a color bar: relative hits (a level axis image) or levels (zmin..zmax)
+    if (scaleW) w -= scaleW;
+    else if (bar) w -= 44;
     if (axis.square) {
         const side = Math.min(w, h);
         x0 += (w - side) / 2; w = side; h = side;
@@ -1609,35 +1649,35 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
 
     ctx.font = "12px sans-serif";
     ctx.lineWidth = 1;
-    ctx.strokeStyle = GRID;
     ctx.fillStyle = TEXT;
-    const ny = labelY ? Math.max(2, Math.min(10, Math.floor(h / 28))) : 0, nx = 4; // fewer y divisions on short plots
-    for (let i = 0; i <= ny; i++) {
-        const y = y0 + (i / ny) * h;
-        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + w, y); ctx.stroke();
+    // labels outside the plot area now, the division lines over the data after it (drawGrid)
+    const ystep = labelStep(h / DIVS, 20), xstep = labelStep(w / DIVS, 72); // label every division that has room
+    const span = isImage && axis.ymin == null ? axis.image.span : null; // a scrolling image's rows as time back from the newest
+    if (labelY || span) for (let i = 0; i <= DIVS; i += ystep) {
         ctx.textAlign = "right";
-        ctx.fillText(fmtY(ymax - (i / ny) * (ymax - ymin)), x0 - 6, y + 4);
+        ctx.fillText(span ? fmtTime((i / DIVS) * span, span) : fmtY(ymax - (i / DIVS) * (ymax - ymin)), x0 - 6, y0 + (i / DIVS) * h + 4);
     }
+    const xlines = [];
     if (xlog) { // a line at every decade (labeled) and its 2..9 (faint)
         for (let d = Math.floor(lx0); d <= Math.ceil(lx0 + lspan); d++) {
             for (let m = 1; m < 10; m++) {
                 const v = m * 10 ** d;
                 if (v < xmin || v > xmax) continue;
-                const x = xOf(v);
-                ctx.globalAlpha = m === 1 ? 1 : 0.35;
-                ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + h); ctx.stroke();
-                ctx.globalAlpha = 1;
-                if (m === 1) { ctx.textAlign = "center"; ctx.fillText(fmtX(v), x, y0 + h + 16); }
+                xlines.push([xOf(v), m === 1 ? 1 : 0.35]);
+                if (m === 1) { ctx.textAlign = "center"; ctx.fillText(fmtX(v), xOf(v), y0 + h + 16); }
             }
         }
     } else {
-        for (let i = 0; i <= nx; i++) {
-            const x = x0 + (i / nx) * w;
-            if (!isImage) { ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + h); ctx.stroke(); }
-            ctx.textAlign = i === 0 ? "left" : i === nx ? "right" : "center";
-            ctx.fillText(fmtX(xmin + (i / nx) * (xmax - xmin)), x, y0 + h + 16);
+        for (let i = 0; i <= DIVS; i++) {
+            const x = x0 + (i / DIVS) * w;
+            xlines.push([x, 1]);
+            if (i % xstep) continue;
+            ctx.textAlign = i === 0 ? "left" : i === DIVS ? "right" : "center";
+            ctx.fillText(fmtX(xmin + (i / DIVS) * (xmax - xmin)), x, y0 + h + 16);
         }
     }
+    const grid = () => drawGrid(ctx, xlines, x0, y0, w, h);
+    ctx.strokeStyle = GRID;
     ctx.strokeRect(x0, y0, w, h);
     if (xmin > fmin || xmax < fmax) { // say it is a window, and how big
         ctx.textAlign = "right";
@@ -1653,7 +1693,9 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
                 ctx.drawImage(image.canvas, sx, 0, Math.max(sw, 1), image.canvas.height, x0, y0, w, h);
             } else ctx.drawImage(image.canvas, x0, y0, w, h);
         }
-        if (bar) drawColorbar(ctx, axis.image.cmap, x0 + w + 8, y0, 10, h);
+        if (bar) drawColorbar(ctx, axis.image.cmap, x0 + w + 8, y0, 10, h, axis.zmin, axis.zmax);
+        if (scaleW) out.geom.scale = drawLevelScale(ctx, axis.image.cmap, axis.levels, x0 + w + 10, y0, scaleW - 12, h);
+        grid();
         drawBands(ctx, axis, xOf, isImage && axis.ymin == null ? null : yOf, x0, y0, w, h);
         if (axis.ymin != null && axis.traces.length) { // traces over a level axis image (persistence)
             ctx.save();
@@ -1670,12 +1712,87 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
     drawBands(ctx, axis, xOf, isImage && axis.ymin == null ? null : yOf, x0, y0, w, h);
     drawTraces(ctx, axis, xOf, yOf);
     ctx.restore(); // also restores globalAlpha
+    grid();
     drawMarkers(ctx, axis, xOf, yOf, x0, y0, w, h);
     drawOffscale(ctx, axis, x0, y0, w, h);
 }
 
-// the color map of a level image, 0 (bottom) to 1 (top): the share of the brightest pixel's hits, as tk's color bar
-function drawColorbar(ctx, cmap, x, y, w, h) {
+// the levels a scale shows: the histogram's and the colors', with a margin (plots.frame.Levels.range)
+function levelRange(lv) {
+    if (lv.shown) return lv.shown; // held while a handle is dragged
+    const n = (lv.counts || []).length;
+    const lo = Math.min(lv.lo, n ? lv.start : lv.lo), hi = Math.max(lv.hi, n ? lv.start + lv.step * n : lv.hi);
+    const m = Math.max((hi - lo) * 0.08, 1);
+    return [lo - m, hi + m];
+}
+
+// an image's level scale (as R&S's color mapping): a histogram of the levels the image holds, each bar in the color
+// its level gets, the color map from lo to hi (clipped past them) and a handle at each end to drag. Returns its geometry
+function drawLevelScale(ctx, cmap, lv, x, y, W, h) {
+    const [rlo, rhi] = levelRange(lv);
+    const lut = lutFor(cmap), yOf = (v) => y + (1 - (v - rlo) / (rhi - rlo)) * h;
+    const color = (v) => { const c = lut[Math.round(Math.min(Math.max((v - lv.lo) / (lv.hi - lv.lo), 0), 1) * 255)];
+        return `rgb(${c & 255},${(c >> 8) & 255},${(c >> 16) & 255})`; };
+    const hw = W - 46, gx = x + hw + 3; // histogram, then the color bar, then the labels
+    ctx.save();
+    ctx.fillStyle = "rgba(255,255,255,0.04)";
+    ctx.fillRect(x, y, hw, h);
+    const counts = lv.counts || [], top = Math.log1p(Math.max(1, ...counts));
+    counts.forEach((c, j) => { // bars grow left from the color bar, log scaled so the tails show
+        if (!c) return;
+        const v = lv.start + j * lv.step, ya = yOf(v + lv.step), len = (Math.log1p(c) / top) * hw;
+        ctx.fillStyle = color(v + lv.step / 2);
+        ctx.fillRect(x + hw - len, ya, len, Math.max(1, yOf(v) - ya));
+    });
+    for (let r = 0; r < h; r++) { ctx.fillStyle = color(rhi - (r / h) * (rhi - rlo)); ctx.fillRect(gx, y + r, 8, 1); }
+    ctx.strokeStyle = GRID; ctx.strokeRect(gx, y, 8, h);
+    ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+    let yl = yOf(lv.lo), yh = yOf(lv.hi);
+    const handle = (yy, label, ly) => {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(gx + 8, yy); ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.beginPath(); ctx.moveTo(gx + 9, yy); ctx.lineTo(gx + 15, yy - 5); ctx.lineTo(gx + 15, yy + 5); ctx.closePath(); ctx.fill();
+        ctx.fillText(label, gx + 17, Math.min(Math.max(ly, y + 9), y + h - 1) + 4);
+    };
+    const gap = 13, mid = (yl + yh) / 2, apart = yl - yh < gap; // labels kept apart when the handles are close
+    ctx.fillStyle = "#777";
+    if (yOf(rhi) + 10 < yh - gap) ctx.fillText(fmtNum(+rhi.toFixed(1)), gx + 17, y + 10);
+    if (yOf(rlo) - 2 > yl + gap) ctx.fillText(fmtNum(+rlo.toFixed(1)), gx + 17, y + h - 2);
+    handle(yh, fmtNum(+lv.hi.toFixed(1)), apart ? mid - gap / 2 : yh);
+    handle(yl, fmtNum(+lv.lo.toFixed(1)), apart ? mid + gap / 2 : yl);
+    ctx.restore();
+    return {x, y, w: W, h, rlo, rhi};
+}
+
+// the level at pixel row py of a level scale
+const scaleLevel = (s, py) => s.rlo + (1 - (Math.min(Math.max(py, s.y), s.y + s.h) - s.y) / s.h) * (s.rhi - s.rlo);
+const onScale = (s, px, py) => !!s && px >= s.x - 4 && px <= s.x + s.w + 4 && py >= s.y - 6 && py <= s.y + s.h + 6;
+
+// every `step`th division labeled, the first step (1, 2, 5, 10) leaving `room` px between labels
+function labelStep(px, room) {
+    return [1, 2, 5, 10].find((k) => k * px >= room) || DIVS;
+}
+
+// the division lines over the data: 10 up, and the x lines given ([x, alpha]), translucent so the data shows through
+function drawGrid(ctx, xlines, x0, y0, w, h) {
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = DIV_LINE;
+    ctx.beginPath();
+    for (let i = 1; i < DIVS; i++) { const y = Math.round(y0 + (i / DIVS) * h) + 0.5; ctx.moveTo(x0, y); ctx.lineTo(x0 + w, y); }
+    ctx.stroke();
+    for (const [x, alpha] of xlines) {
+        if (x <= x0 + 0.5 || x >= x0 + w - 0.5) continue; // the frame draws the edges
+        ctx.globalAlpha = alpha;
+        ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y0); ctx.lineTo(Math.round(x) + 0.5, y0 + h); ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// the color map of an image, bottom to top: levels zmin..zmax when given, else 0..1 (the share of the brightest
+// pixel's hits, as tk's color bar)
+function drawColorbar(ctx, cmap, x, y, w, h, zmin = null, zmax = null) {
     const lut = lutFor(cmap);
     for (let r = 0; r < h; r++) {
         const c = lut[Math.round((1 - r / Math.max(h - 1, 1)) * 255)];
@@ -1684,7 +1801,8 @@ function drawColorbar(ctx, cmap, x, y, w, h) {
     }
     ctx.strokeStyle = GRID; ctx.strokeRect(x, y, w, h);
     ctx.fillStyle = TEXT; ctx.textAlign = "left"; ctx.font = "11px sans-serif";
-    for (const v of [0, 0.5, 1]) ctx.fillText(v.toFixed(1), x + w + 3, y + (1 - v) * (h - 8) + 8);
+    const levels = zmin != null && zmax != null;
+    for (const v of [0, 0.5, 1]) ctx.fillText(levels ? fmtNum(zmin + v * (zmax - zmin)) : v.toFixed(1), x + w + 3, y + (1 - v) * (h - 8) + 8);
 }
 
 // --- 3d axes: an orthographic view of the data box, turned by dragging, a double click resets it --- //

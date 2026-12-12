@@ -1,5 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from PyInstaller.utils.hooks import collect_all
+
+# pysdrlib finds its drivers by listing its package and imports them by name: bundle all of it, its libraries too
+datas, binaries, drivers = collect_all('pysdrlib')
+
 options = [
     ("O", None, "OPTION"),
     ("hash_seed=0", None, "OPTION")
@@ -8,9 +13,9 @@ options = [
 
 a = Analysis(['main.py'],
     pathex=[],
-    binaries=None,
-    datas=None,
-    hiddenimports=['pyspecan.view.tk_gui', 'pyspecan.controller.tk_gui'],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=['pyspecan.view.tk_gui', 'pyspecan.controller.tk_gui', *drivers],
     hookspath=None,
     hooksconfig={},
     runtime_hooks=None,

@@ -1,15 +1,21 @@
 """The mouse on a plot: dragging markers and bands, picking a signal, the hover readout"""
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ...plots.drag import MIN_DRAG_PX, Drag, commit, hit_test
+from ...plots.drag import MIN_DRAG_PX, Drag, commit, hit_test, scale_hit
 from ...plots.format import fmt_log10
 from ...plots.frame import Frame, fmt_time
 from ...plots.parse import fmt_hz
 from .axes import mark_y
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class InteractionMixin:
+
+class InteractionMixin(Host):
     """Methods of PlotPane (they read its `mpl`, `plot` and `ctrl`)"""
     def _mouse_axis(self, event) -> int:
         """Index of the 2d axis under the pointer, -1 for none"""
@@ -20,6 +26,40 @@ class InteractionMixin:
             if ax.projection == "2d" and self.plotter.ax(i).ax is event.inaxes:
                 return i
         return -1
+
+    def _scale_axis(self, event) -> int:
+        """Index of the axis whose level scale is under the pointer, -1 for none"""
+        frame = self.keep.get("frame")
+        if self.plotter is None or frame is None or event.inaxes is None:
+            return -1
+        for i, ax in enumerate(frame.axes):
+            if ax.levels is not None and self.plotter.has_ax(("scale", i)) and self.plotter.ax(("scale", i)).ax is event.inaxes:
+                return i
+        return -1
+
+    def _scale_level(self, i: int, py: float) -> float:
+        """Pixel row -> level on axis i's level scale"""
+        ax = self.plotter.ax(("scale", i)).ax # type: ignore
+        lo, hi = sorted(ax.get_ylim())
+        return float(min(max(ax.transData.inverted().transform((0.0, py))[1], lo), hi))
+
+    def _on_scale_press(self, i: int, event):
+        """A press on a level scale: a double click sets both ends to auto, else the nearer handle jumps to it"""
+        frame = self.keep["frame"]
+        lv = frame.axes[i].levels
+        if event.dblclick:
+            self.drag = None
+            if lv.edit:
+                self._set_plot({key: "auto" for key in lv.edit})
+            return
+        tr = self.plotter.ax(("scale", i)).ax.transData # type: ignore
+        d = scale_hit(lv, i, lambda v: float(tr.transform((0.0, v))[1]), event.y)
+        if d is None:
+            return
+        d.shown = self.scale_range(lv) # what this view shows: held while dragging
+        d.to(0.0, 0.0, self._scale_level(i, event.y))
+        self.drag = d
+        self._redraw()
 
     def _can_draw(self, i: int) -> bool:
         """Can new markers be drawn on axis i (a frequency axis of a plot with markers)"""
@@ -66,6 +106,10 @@ class InteractionMixin:
         self.ctrl.panels.select(self.pid)
         if event.button != 1 or self.drag is not None:
             return
+        si = self._scale_axis(event)
+        if si >= 0:
+            self._on_scale_press(si, event)
+            return
         i = self._mouse_axis(event)
         if i < 0:
             return
@@ -82,6 +126,10 @@ class InteractionMixin:
 
     def _on_motion(self, event):
         d = self.drag
+        if d is not None and not d.committed and d.mode == "scale":
+            d.to(0.0, 0.0, self._scale_level(d.i, event.y))
+            self._redraw()
+            return
         if d is not None and not d.committed:
             x, y = self._data_xy(d.i, event.x, event.y)
             if d.mode == "level":
@@ -95,6 +143,9 @@ class InteractionMixin:
         self.hover = (i, event.x, event.y) if i >= 0 else None
         cursor = ""
         hit = self._hit(i, event)
+        if self._scale_axis(event) >= 0:
+            self._cursor("sb_v_double_arrow")
+            return
         if hit is not None:
             cursor = {"move": "fleur", "level": "sb_v_double_arrow"}.get(hit.mode, "sb_h_double_arrow")
         elif self._can_draw(i) and self.keep["tool"] != "off":
@@ -108,7 +159,7 @@ class InteractionMixin:
             return
         to_px = self._to_px(d.i)
         lo, hi = d.span
-        action = commit(self.keep["tool"], d, abs(to_px(hi) - to_px(lo)) >= MIN_DRAG_PX)
+        action = commit(self.keep["tool"], d, d.mode == "scale" or abs(to_px(hi) - to_px(lo)) >= MIN_DRAG_PX)
         if action is None:
             self.drag = None
         else:
@@ -187,7 +238,7 @@ class InteractionMixin:
             if mpl.art("hov_t") is None:
                 if not show:
                     continue
-                style = dict(color="white", alpha=0.35, linewidth=1, linestyle=(0, (3, 3)))
+                style: dict[str, Any] = dict(color="white", alpha=0.35, linewidth=1, linestyle=(0, (3, 3)))
                 mpl.add_artist("hov_v", mpl.ax.axvline(0, **style))
                 mpl.add_artist("hov_h", mpl.ax.axhline(0, **style))
                 mpl.add_artist("hov_t", mpl.ax.text(0.99, 0.98, "", transform=mpl.ax.transAxes, ha="right", va="top",

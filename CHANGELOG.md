@@ -1,7 +1,80 @@
 # Changelog
 
-What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
-PyPI.
+pyspecan is 0.x: a minor version may rename or remove things, and old names are not kept as aliases. Every release lists
+what breaks under **Breaking**, with what to use instead. Each release is tagged `vX.Y.Z` on GitHub, and the same version
+is on PyPI.
+
+## 0.9.0 (Unreleased)
+
+### Highlights
+
+- Needs pysdrlib 0.10.0. `auto` gain now aims for SNR, and a radio on a server is only watched without `--claim`.
+- Spectrogram color levels with a level scale and a time axis, flatness correction, and a better auto ref level.
+- Gapless panning, LO offset, antenna `auto`, and starting without a radio.
+- Docker images and compose files in `docker/`.
+
+### Breaking
+
+#### Radios
+- pyspecan needs pysdrlib 0.10.0 or newer, on a pysdrlib server too.
+- A radio on a pysdrlib server is only watched, not taken, unless you give `--claim` (or use the Claim control).
+- A frequency the radio can't tune is refused, not moved to the nearest, at `--cf`, on a retune and in a Sweep or EMI Scan.
+- `--gain auto` (**Auto gain**, the overload badge) is the least gain with about the best SNR. For the highest that
+  doesn't clip, what `auto` was, use `auto-clip`.
+- The radio's own gain control is `gain_mode=agc` (was `auto`).
+- Bias-T is `set:bias_t` (`--option set:bias_t=on`), not `bias_t`.
+
+#### Files and library
+- Format names are pysdrlib's: `ci16`, `ci8`, `cu8` (not `ci16t`, `ci8t`, `cui8`; those file extensions are still read).
+- `pyspecan.model.sink.options` is gone: `pysdrlib.options.add_device_args` and `pysdrlib.options.request`.
+
+### Added
+
+#### Radios
+- `-d none` starts without a radio, to be picked in the view; so does finding no radio when `-d` isn't given.
+- `--no-local`: list and open only the radios of pysdrlib servers.
+- `--lo-offset 1.5M` (the `lo_offset` control) moves the LO's leakage and DC spike off the center.
+- Antenna `auto`, the new default: the best port at each frequency.
+- Gain modes `track` and `track-clip` keep `auto` or `auto-clip` up to date.
+- A `spectrum_inversion` control, and `antenna` as an `--option`.
+- A live radio's center frequency pans without a retune or a gap where the captured band reaches it.
+
+#### Spectra and spectrograms
+- Flatness correction: a PSD's **store flat** measures the radio's response from a quiet input (`--flat_corr`), applied
+  to the spectrum plots through the radio, channel and filter (or file) it was measured on.
+- Spectrograms: **Color min** / **Color max** and **fit levels**, with a level scale to drag in the web and tk views.
+- Spectrograms: the y axis is time, and **History** takes a time (`10s`) as well as rows.
+- Sweep and EMI Scan say when a step clipped.
+
+#### Running it
+- `docker/`: a Dockerfile and compose files for the release and for a checkout (the Docker guide).
+
+### Changed
+
+#### Display
+- The grid is 10 by 10 divisions, drawn over the data (web and tk views).
+- The web page calls the radios where pyspecan runs "the pyspecan server", not "this machine".
+
+#### Recording
+- A path with a format's extension (`cap.cu8`) gets SigMF metadata beside it, which keeps how the radio received.
+- Record on trigger marks the trigger in the recording.
+- A mirrored spectrum is put right as the radio is read, so recordings are too.
+
+### Fixed
+
+#### Display
+- Auto ref level could put the noise floor off screen or leave a peak above the top.
+- VBW smoothing bent the ends of a trace down.
+- Changing a setting or marker while stopped added copies of the last spectrogram row.
+
+#### Radios and web view
+- The web page froze when the radio stopped answering.
+- A strong out-of-band signal overloading the converter went unreported behind a DDC (still so over a server).
+- `--list` and the radio picker said 0 Hz for a hosted radio.
+- The console's `trigrec` command always failed.
+
+#### Standalone executable
+- It had no radio drivers: no radio could be opened.
 
 ## 0.8.1 (2026-12-07)
 

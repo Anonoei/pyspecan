@@ -13,6 +13,7 @@ nav = [
   { "Guides" = [
     "guide/sources.md",
     "guide/server.md",
+    "guide/docker.md",
     "guide/layouts.md",
     "guide/plots.md",
     "guide/dsp.md",
@@ -45,7 +46,8 @@ features = [
   "navigation.indexes",
   "navigation.instant",
   "navigation.path",
-  "navigation.sections",
+  "navigation.tabs",           # Guides, API, ... across the top: the sidebar lists one section's pages
+  "navigation.tabs.sticky",
   "navigation.top",
   "navigation.tracking",
   "search.highlight",

@@ -218,13 +218,27 @@ def test_launching_with_just_the_server_address_connects(server, capsys):
     assert not hosted(server)["sim-0"]["controlled"]
 
 def test_a_new_radio_opened_through_an_empty_server_is_closed_with_us(empty_server):
-    sink = GetModel(Sink.LIVE)(device=empty_server, nfft=256).sink
+    sink = GetModel(Sink.LIVE)(device=empty_server, claim=True, nfft=256).sink
     try:
         assert sink.controlling and not sink.hosted # opened for us
         assert len(hosted(empty_server)) == 1 and sink.next(2048)
     finally:
         sink.close()
     assert hosted(empty_server) == {} # and gone with us
+
+@pytest.mark.parametrize("device", ["", "/sim"])
+def test_a_radio_opened_through_a_server_without_claim_is_set_up_and_only_watched(empty_server, device, capsys):
+    sink = GetModel(Sink.LIVE)(device=empty_server + device, Fs="1M", cf="100M", nfft=256).sink
+    try:
+        assert not sink.controlling and not sink.hosted and sink.get_fs() == 1e6 and sink.get_cf() == 100e6 # tuned as asked
+        (radio,) = hosted(empty_server).values()
+        assert not radio["controlled"]
+        assert "claim it to start it" in capsys.readouterr().out
+        sink.claim_control()
+        assert sink.controlling and sink.next(2048)
+    finally:
+        sink.close()
+    assert hosted(empty_server) == {} # still ours to close
 
 def test_no_device_named_uses_the_first_radio_found(monkeypatch, capsys):
     monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: [pysdrlib.DeviceInfo(driver="sim", label="Simulated radio 0"), pysdrlib.DeviceInfo(driver="sim", label="Simulated radio 1")])
@@ -236,10 +250,34 @@ def test_no_device_named_uses_the_first_radio_found(monkeypatch, capsys):
         finally:
             sink.close()
 
-def test_nothing_attached_says_what_to_do(monkeypatch):
+def test_nothing_attached_starts_without_a_radio_and_says_what_to_do(monkeypatch, capsys):
     monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: [])
-    with pytest.raises(pysdrlib.err.NoDevice, match="--list"):
-        GetModel(Sink.LIVE)(device=None, nfft=256)
+    sink = GetModel(Sink.LIVE)(device=None, nfft=256).sink
+    assert not sink.ready() and "--list" in sink.note and "--list" in capsys.readouterr().out
+    with pytest.raises(pysdrlib.err.NoDevice): # asked for again while running: that is an error
+        sink.set_device("auto")
+
+def test_device_none_opens_nothing_until_one_is_chosen(monkeypatch):
+    monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: pytest.fail("looked for a radio"))
+    c = Recorder(GetModel(Sink.LIVE)(device="none", cf="100M", nfft=256), nfft=256)
+    sink = c.sink
+    try:
+        state = c.get_state()
+        assert not state["ready"] and state["radio"]["control"] == "none" and state["radio"]["device"] == "no radio"
+        for cmd in ("start", "claim", "record", "reconnect"):
+            if cmd == "reconnect":
+                c.command(cmd) # nothing to connect to again: still none
+            else:
+                with pytest.raises(ValueError):
+                    c.command(cmd)
+        c.setting("fs", "2M") # kept for the radio chosen next, as --cf is
+        c.add_plot("Sweep")
+        c.setting("device", "sim")
+        assert sink.ready() and sink.get_cf() == 100e6 and sink.get_fs() == 2e6 and sink.next(2048)
+        c.setting("device", "none")
+        assert not sink.ready() and c.message == "no radio"
+    finally:
+        sink.close()
 
 def _dead_address():
     with socket.socket() as s:
@@ -266,8 +304,8 @@ def test_known_servers_are_used_when_nothing_is_attached(server, monkeypatch, ca
     finally:
         sink.close()
     monkeypatch.setenv("PYSPECAN_SERVERS", dead)
-    with pytest.raises(pysdrlib.err.NoDevice, match=dead):
-        GetModel(Sink.LIVE)(device=None, nfft=256)
+    sink = GetModel(Sink.LIVE)(device=None, nfft=256).sink
+    assert not sink.ready() and dead in sink.note
 
 def test_a_local_radio_comes_before_the_known_servers(server, monkeypatch):
     monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: [pysdrlib.DeviceInfo(driver="sim", label="Simulated radio 0")])
@@ -411,34 +449,27 @@ def frontend_server(tmp_path):
     proc.terminate()
     stop(proc)
 
-def test_a_radio_behind_an_inverting_converter_is_flipped_back(frontend_server, monkeypatch):
-    sink = GetModel(Sink.LIVE)(device=frontend_server, nfft=256).sink
+def test_a_radio_behind_an_inverting_converter_is_flipped_back(frontend_server):
+    sink = GetModel(Sink.LIVE)(device=frontend_server, claim=True, nfft=256).sink
     try:
-        assert sink.inverted and sink.status()["inverted"]
-        raw = []
-        read = sink.dev.read
-        def spy(*a, **k):
-            out = read(*a, **k)
-            raw.append(out[0].copy())
-            return out
-        monkeypatch.setattr(sink.dev, "read", spy)
+        assert sink.dev.spectrum_inversion and sink.inverted() and sink.status()["inverted"] # pysdrlib's read flips it, here
+        assert sink.dev.get_rx_context(0).undone # and a recording says it was put right
         assert sink.next(2048)
-        assert np.array_equal(sink.samples, np.conj(raw[-1])) # mirrored back
-        sink.inverted = False
-        assert sink.next(2048)
-        assert np.array_equal(sink.samples, raw[-1])
+        assert {"spectrum_inversion", "dc"} <= {o["key"] for o in sink.options()}
+        sink.set_option("spectrum_inversion", "off")
+        assert not sink.dev.spectrum_inversion and not sink.inverted()
     finally:
         sink.close()
 
 def test_a_server_with_no_frontends_is_not_flipped(server):
     sink = make(server).sink
     try:
-        assert not sink.inverted and not sink.status()["inverted"]
+        assert not sink.inverted() and not sink.status()["inverted"]
     finally:
         sink.close()
 
 def test_antennas_are_listed_with_what_is_fitted(frontend_server):
-    sink = GetModel(Sink.LIVE)(device=frontend_server, nfft=256).sink
+    sink = GetModel(Sink.LIVE)(device=frontend_server, claim=True, nfft=256).sink
     try:
         ants = sink.antennas()
         assert ants and all({"port", "antenna", "label", "selected", "inverted"} <= a.keys() for a in ants)
@@ -451,7 +482,7 @@ def test_antennas_of_a_local_radio():
     sink = GetModel(Sink.LIVE)(device="sim", nfft=256).sink
     try:
         assert isinstance(sink.antennas(), list) # sim has no ports to choose: nothing listed, no error
-        assert not sink.inverted
+        assert not sink.inverted()
     finally:
         sink.close()
 
@@ -549,5 +580,22 @@ def test_a_hosted_radios_controls_are_set_by_who_controls_it_and_dc_correction_b
         sink.set_option("gain", "auto")
         sink.set_option("ppm", "0")
         assert hosted(server)["sim-0"]["controlled"]
+    finally:
+        sink.close()
+
+def test_a_browser_calls_the_pyspecan_machine_the_server():
+    from pyspecan.controller.commands import CommandMixin
+    from pyspecan.controller.WEB.base import Controller as WEB
+    assert WEB.HERE != "this machine" and "server" in WEB.HERE
+    assert CommandMixin.HERE == "this machine"
+
+def test_no_local_does_not_look_for_radios_here(server, monkeypatch, capsys):
+    monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: pytest.fail("looked for a radio here"))
+    sink = GetModel(Sink.LIVE)(device=None, no_local=True, nfft=256).sink
+    assert not sink.ready() and sink.radios() == []
+    sink = GetModel(Sink.LIVE)(device=None, no_local=True, servers=server, claim=True, nfft=256).sink
+    try:
+        assert sink.remote and sink.radios()
+        assert all(c["target"] is None or c["target"].startswith((short(server), "none")) for c in sink.radios())
     finally:
         sink.close()

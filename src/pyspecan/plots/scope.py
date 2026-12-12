@@ -10,6 +10,7 @@ and pushed in from the right, so every sample is shown at a fixed drawing cost.
 from dataclasses import replace
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..measure import trigger
 from .base import About, Plot, plot
@@ -30,7 +31,7 @@ def _per_div(value) -> str:
         raise ValueError("per division must be positive")
     return s
 
-def components(x: np.ndarray, channel: str) -> list[tuple[str, np.ndarray, str]]:
+def components(x: NDArray[np.complexfloating], channel: str) -> list[tuple[str, np.ndarray, str]]:
     """(name, values, color) of what `channel` shows"""
     if channel == "I/Q":
         return [("i", x.real, YELLOW), ("q", x.imag, BLUE)]

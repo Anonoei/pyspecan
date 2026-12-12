@@ -164,4 +164,7 @@ GLOBAL_SETTINGS = (
     Setting("antenna", "Antenna factor", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--antenna",), scope="global",
             group="Calibration", help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
             "interpolated between points"),
+    Setting("flat_corr", "Flatness correction", "check", default=True, flags=("--flat_corr",), scope="global", group="Calibration",
+            help="take the receiver's response across its band (stored with a PSD's 'store flat') out of the spectrum plots, so "
+            "the edges do not roll off"),
 ) + (ANALYSIS_SETTINGS if HAVE_RPPS else ())

@@ -1,10 +1,11 @@
 """Oscilloscope triggering and decimation, and the gate that picks the frames of a gated spectrum"""
 import numpy as np
+from numpy.typing import NDArray
 
 SOURCES = ("I", "Q", "Mag")
 EDGES = ("rising", "falling")
 
-def signal(samples: np.ndarray, source: str = "I") -> np.ndarray:
+def signal(samples: NDArray[np.complexfloating], source: str = "I") -> np.ndarray:
     """The real signal a trigger watches"""
     if source == "I":
         return samples.real

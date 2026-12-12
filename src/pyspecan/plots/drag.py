@@ -9,12 +9,13 @@ python (tk). A view maps between data and its own pixels, these functions do the
 - `commit` turns a finished drag into the marker add / set (or plot setting) to send
 
 Points, vlines and bands are dragged along x, hlines (levels) along y. A mark whose `owner` is "" edits
-a setting of the plot itself.
+a setting of the plot itself. An image's level scale (`frame.Levels`) is a two-ended slider: `scale_hit` grabs the
+handle nearer the pointer, which moves along the scale's levels ("scale"), a step inside the other end.
 """
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from .frame import GREEN, Axis, Band
+from .frame import GREEN, Axis, Band, Levels
 
 TOOLS = ("channel", "acpr", "obw", "point", "off") # what dragging over empty space draws, a click draws a point
 EDGE_PX = 6     # how near (pixels) a band edge or marker has to be to grab it
@@ -36,13 +37,23 @@ class Drag:
     hi0: float = 0.0
     moved: bool = False
     committed: bool = False      # sent, kept on screen until the plot's answer arrives
+    which: str = ""              # scale: the handle ("lo" / "hi")
+    other: float = 0.0           # scale: the other handle's level
+    shown: tuple[float, float] | None = None # scale: the levels it shows, held while dragging
 
     def __post_init__(self):
         self.lo0, self.hi0 = self.lo, self.hi
 
     def to(self, x: float, px_moved: float, y: float | None = None):
         """Follow the pointer to data (x, y), `px_moved`: how far in pixels it is from the start (along y
-        for a level)"""
+        for a level, a scale)"""
+        if self.mode == "scale":
+            if y is not None:
+                step = (self.shown[1] - self.shown[0]) / 200 if self.shown else 0.1
+                y = min(y, self.other - step) if self.which == "lo" else max(y, self.other + step)
+                self.lo = self.hi = y
+            self.moved = True # a press on the scale moves the handle there
+            return
         if self.mode == "level":
             if y is not None:
                 self.lo = self.hi = y
@@ -107,10 +118,22 @@ def hit_test(axis: Axis, i: int, to_px: Px, px: float, py: float | None = None, 
             return Drag(i, "move", b.lo, b.hi, b.owner, b.edit)
     return None
 
+def scale_hit(levels: Levels, i: int, level_py: Px, py: float) -> Drag | None:
+    """The handle of a level scale nearer pixel row `py` (`level_py`: level -> pixel row on the scale), None when
+    its levels can not be changed"""
+    if not levels.edit:
+        return None
+    which = "hi" if abs(level_py(levels.hi) - py) <= abs(level_py(levels.lo) - py) else "lo"
+    v = levels.hi if which == "hi" else levels.lo
+    return Drag(i, "scale", v, v, edit=levels.edit[1] if which == "hi" else levels.edit[0], which=which,
+                other=levels.lo if which == "hi" else levels.hi, shown=levels.range())
+
 def preview(axis: Axis, drag: Drag | None, i: int) -> Axis:
     """`axis` (axis `i`) with what is being dragged where the pointer is. The axis given is not changed"""
     if drag is None or drag.i != i:
         return axis
+    if drag.mode == "scale":
+        return axis if axis.levels is None else replace(axis, levels=replace(axis.levels, shown=drag.shown, **{drag.which: drag.lo}))
     lo, hi = drag.span
     if drag.mode == "new":
         return replace(axis, bands=[*axis.bands, Band(lo, hi, GREEN, 0.15, "", edit=("freq", "bw"))])
@@ -129,6 +152,8 @@ def settled(axis: Axis, drag: Drag) -> bool:
     Markers snap to bins, so near is enough: within half a percent of the axis"""
     if drag.mode == "new":
         return True
+    if drag.mode == "scale":
+        return axis.levels is not None and abs(getattr(axis.levels, drag.which) - drag.lo) <= 0.2
     tol = abs((axis.xmax or 0.0) - (axis.xmin or 0.0)) * 0.005 or 1.0
     if drag.mode == "marker":
         return any(_same(m, drag) and abs(m.x - drag.lo) <= tol for m in axis.markers)
@@ -163,6 +188,8 @@ def commit(tool: str, drag: Drag, wide: bool) -> tuple[str, str, dict] | None:
             return "plot", "", {drag.edit[0]: hz((lo + hi) / 2), drag.edit[1]: hz(max(hi - lo, 1.0))}
         return None
     op = "set" if drag.owner else "plot"
+    if drag.mode == "scale":
+        return "plot", "", {drag.edit: f"{drag.lo:.1f}"} # type: ignore[dict-item]
     if drag.mode == "level":
         return op, drag.owner, {drag.edit: num(drag.lo)} # type: ignore[dict-item]
     if drag.mode == "marker":

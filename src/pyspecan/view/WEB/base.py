@@ -3,8 +3,10 @@ import asyncio
 import logging
 import socket
 import sys
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -47,7 +49,7 @@ class View(_View):
     def __init__(self, **kwargs):
         self.host = kwargs.get("host", WebConfig.host)
         self.port = int(kwargs.get("port", WebConfig.port))
-        self.on_quit = None
+        self.on_quit: Callable[[], None] | None = None
         self._quit = False
         self.server: uvicorn.Server | None = None
         self.log = logger.new("web")
@@ -82,13 +84,14 @@ class View(_View):
             print(f"pyspecan web view: {', '.join(urls)}", flush=True)
         where = "every interface" if self.host in ("0.0.0.0", "::", "") else "this address only"
         self.log.info("serving on %s:%s (%s): %s", self.host, self.port, where, ", ".join(urls))
-        options = {} if level is None else { # our handlers (logger.setup), not uvicorn's own config
+        options: dict[str, Any] = {} if level is None else { # our handlers (logger.setup), not uvicorn's own config
             "log_config": None,
             # uvicorn's lines (every request, every websocket) only from debug on: clients are logged by the controller
             "log_level": "debug" if level <= logging.DEBUG else "warning",
             "access_log": level <= logging.DEBUG,
         }
-        config = uvicorn.Config(self.app, host=self.host, port=self.port, **({"log_level": "warning"} | options),
+        settings: dict[str, Any] = {"log_level": "warning"} | options
+        config = uvicorn.Config(self.app, host=self.host, port=self.port, **settings,
                                 ws_per_message_deflate=False) # frames come deflated already, once for all clients (see WEB.wire)
         self.server = uvicorn.Server(config) # SIGINT and SIGTERM end it cleanly: a service is stopped with the latter
         try:

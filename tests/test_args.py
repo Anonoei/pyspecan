@@ -58,16 +58,15 @@ def test_short_choices_in_help(capsys):
     assert "{cui,tk,web}" in out and "{file,live,tcpiq}" in out
 
 def test_file_format_is_capital_f_and_d_is_the_radio():
-    assert m.parse_args(["-F", "ci16t"]).fmt == "ci16t"
+    assert m.parse_args(["-F", "ci16"]).fmt == "ci16"
     assert m.parse_args(["-s", "live", "-d", "uhd"]).device == "uhd"
     with pytest.raises(SystemExit):
         m.parse_args(["-d", "cf64"]) # file sink: no -d any more
 
-def test_file_format_takes_pysdrlibs_other_spellings(capsys):
-    assert m.parse_args(["-F", "ci16"]).fmt == "ci16t" # pysdrlib's alias, named as -h lists it
+def test_file_format_is_one_of_pysdrlibs_names(capsys):
     with pytest.raises(SystemExit):
-        m.parse_args(["-F", "cs16"])
-    assert "one of ci4t" in capsys.readouterr().err
+        m.parse_args(["-F", "cs16"]) # an extension, not a format's name
+    assert "one of ci4, ci8, ci16" in capsys.readouterr().err
 
 def test_each_layer_gets_only_its_options():
     from pyspecan.arguments import split
@@ -134,17 +133,13 @@ def test_sweep_time_reads_milliseconds_and_units():
     assert ns.sweep_time == 100
 
 def test_device_options_say_what_radio_is_asked_for():
-    from pyspecan.model.sink.options import Request, request
-    assert request({"device": "sim"}) == Request("sim")
-    assert request({"device": "hackrf", "serial": "7", "init": ["n=3"], "arg": ["path=x"]}) == \
-        Request("hackrf", "7", None, {"n": 3}, {"path": "x"})
-    assert request({"device": "hackrf@12", "remote": "radiohost:5556"}) == Request("radiohost:5556/hackrf@12", "12")
-    assert request({"remote": "radiohost"}) == Request("radiohost/")
-    assert request({"device": "hackrf", "remote": "radiohost", "serial": "9"}).target == "radiohost/hackrf@9"
+    from pysdrlib.options import Request, request
+    ns = m.parse_args(["-v", "cui", "-s", "live", "-d", "hackrf", "--serial", "7", "--init", "n=3", "--arg", "path=x"])
+    assert request(ns, ns.device) == Request("hackrf", "7", None, {"n": 3}, {"path": "x"}) # pysdrlib's, read from pyspecan's parser
+    ns = m.parse_args(["-v", "cui", "-s", "live", "--remote", "radiohost"])
+    assert request(ns, ns.device).target == "radiohost/"
     with pytest.raises(ValueError, match="--remote"):
-        request({"device": "radiohost/sim-0", "remote": "other"})
-    with pytest.raises(ValueError, match="KEY=VALUE"):
-        request({"init": ["oops"]})
+        request({"remote": "other"}, "radiohost/sim-0")
 
 def test_the_device_flags_are_on_the_live_parser():
     ns = m.parse_args(["-v", "cui", "-s", "live", "-d", "sim", "--label", "x", "--init", "a=1", "--arg", "b=2", "--remote", "h"])

@@ -3,6 +3,7 @@
 The sink logs where it listens or connects, and (on a thread of its own, playing or not) every sender that connects,
 drops or takes over, what arrives, and a rate that disagrees with the declared one"""
 import threading
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pysdrlib
@@ -10,6 +11,9 @@ import pysdrlib.tcpiq
 from pysdrlib import err as _err
 
 from .sink import Sink
+
+if TYPE_CHECKING:
+    from pysdrlib.tcpiq.tcpiq import TcpIq
 
 
 class TcpIqConfig:
@@ -45,7 +49,7 @@ class SinkTcpIq(Sink):
         if not listen: # connecting can take a while (timeout)
             self.log.info("TCP IQ: connecting to %s ...", where)
         try:
-            self.dev: pysdrlib.Device = pysdrlib.open("tcpiq", host=host, port=port, listen=listen, sample_format=fmt)
+            self.dev = cast("TcpIq", pysdrlib.open("tcpiq", host=host, port=port, listen=listen, sample_format=fmt))
         except Exception as e:
             self.log.error("TCP IQ: %s %s failed: %s", "listening on" if listen else "connecting to", where, e)
             raise

@@ -1,6 +1,9 @@
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from ..measure import trigger, windows
+from ..measure.flatness import Flatness
 from .base import About, plot
 from .frame import BLUE, GREEN, RED, Axis, Band, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot, to_psd
@@ -10,9 +13,14 @@ from .settings import Setting, parse_time, time_text
 from .source import SWEPT
 from .traces import NoiseMixin, RefMixin, TraceMixin
 
+if TYPE_CHECKING: # mixed into a FreqPlot
+    _GateHost = FreqPlot
+else:
+    _GateHost = object
+
 FREE_RUN, GATED, MASK = "free run", "gated", "mask"
 
-class GateMixin:
+class GateMixin(_GateHost):
     """A gated spectrum: only the frames inside the gate count, so a bursty signal's spectrum is not diluted by the
     time it is off (and the off time's noise is not averaged in). The gate opens on the samples' power (dBFS, smoothed
     over nfft / 16) reaching a level: `gate_delay` after it rises, for `gate_length` (blank: until it falls). The frames
@@ -69,7 +77,7 @@ class GateMixin:
         if not limit_points(self.mask): # type: ignore
             return [("Mask", "set the mask: freq:level points")]
         total, hit, worst, f = self._mask
-        if not hit:
+        if not hit or f is None: # (a hit always has its frequency)
             return [("Mask", f"waiting: none of {total} frames breaks it" if total else "waiting for samples")]
         return [("Mask", f"{hit} of {total} frames break it, by {worst:.2f} dB at {fmt_hz(f)}")]
 
@@ -97,7 +105,9 @@ class GateMixin:
             return np.empty((0, n))
         win = windows.window(self.window, n) # type: ignore
         spectra = np.fft.fftshift(np.fft.fft(x[starts[:, None] + np.arange(n)] * win, axis=1), axes=1)
-        return to_psd(spectra, fs, self.window, self.unit, *self.calibration()) + self.factor(self.bin_freqs(n)) # type: ignore
+        psd = to_psd(spectra, fs, self.window, self.unit, *self.calibration()) + self.factor(self.bin_freqs(n)) # type: ignore
+        gain = src.flat_gain(fs, n) if self.flat_corr else None # type: ignore
+        return psd if gain is None else psd - gain
 
     def gate_readout(self) -> list[tuple[str, str]]:
         if self._gate is None:
@@ -152,7 +162,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         ),
         cost=1.0,
     )
-    ACTIONS = RefMixin.ACTIONS + NoiseMixin.ACTIONS
+    ACTIONS = RefMixin.ACTIONS + NoiseMixin.ACTIONS + ("store flat", "clear flat")
     SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + NoiseMixin.SETTINGS + GateMixin.SETTINGS
 
     def reset(self):
@@ -161,6 +171,32 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         self.last_shown = None
         self._gate = None
         self._mask = (0, 0, None, None)
+
+    def act(self, action):
+        if action == "store flat": # the receiver's response, from the marker trace of a quiet (best terminated) input
+            if self.last is None:
+                raise ValueError("nothing to store yet: step or play first")
+            src = self.source
+            base = src.flatness if self.flat_corr and src.flat_here() else None # type: ignore # the trace went through it
+            trace = self.last - self.factor(self.bin_freqs(len(self.last))) # the tables are not the receiver's response
+            src.store_flatness(Flatness.measure(src.fs, trace, base))
+            self.reset_traces() # the holds and averages were of the old levels
+        elif action == "clear flat":
+            self.source.store_flatness(None)
+            self.reset_traces()
+        else:
+            super().act(action)
+
+    def flat_readout(self) -> list[tuple[str, str]]:
+        """What the flatness correction does: how deep the roll-off it takes out, or why it does nothing"""
+        flat = self.source.flatness
+        if not self.flat_corr or flat is None: # type: ignore
+            return []
+        if not flat.matches(self.source.fs):
+            return [("Flatness", f"stored at {fmt_hz(flat.fs)}, not applied at this rate")]
+        if not self.source.flat_here():
+            return [("Flatness", "stored through another radio, channel, filter or file: not applied")]
+        return [("Flatness", f"{flat.edge_db():.1f} dB at the edges")]
 
     def spectrum_rows(self) -> np.ndarray:
         """The block's unsmoothed psd rows: every swept frame, or gated the frames inside the gate"""
@@ -188,14 +224,15 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         # markers and measurements read the marker trace unsmoothed (the vbw only shapes what is drawn)
         self.last = self.trace_data(mk)
         self.last_shown = self.trace_shown(mk)
-        level = self.last if self.last is not None else raw[-1] # the auto ref level, with the marker trace blank
-        btm, top = self.y_range(level) # the unsmoothed peaks must fit
+        level = self.last if self.last is not None else raw[-1] # the marker trace, or the block's with it blank
+        traces = self.trace_list()
+        btm, top = self.y_range(np.concatenate([level] + [t.y for t in traces])) # every shown trace must fit: a max hold too
         fmin, fmax = self.source.freq_range()
         n = len(level)
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
-            traces=self.shrink(self.trace_list()),
-        )], title=self.TITLE + (self.gate_title() if self.gated else ""), readout=self.rbw_readout(n) + self.avg_readout() + self.weight_readout() + self.noise_readout())
+            traces=self.shrink(traces),
+        )], title=self.TITLE + (self.gate_title() if self.gated else ""), readout=self.rbw_readout(n) + self.avg_readout() + self.weight_readout() + self.noise_readout() + self.flat_readout())
         if self.last_shown is not None:
             self.ref_frame(frame, self.last_shown)
         self.apply_markers(frame)

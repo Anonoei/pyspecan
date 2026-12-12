@@ -81,6 +81,10 @@ class Sink:
         self._samples = samples
         self._samples_b = second
 
+    def next(self, count: int) -> bool:
+        """Read the next block of `count` samples, False when there is none"""
+        raise NotImplementedError()
+
     def show(self, ind=0):
         raise NotImplementedError()
 
@@ -91,6 +95,15 @@ class Sink:
         """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]. offset: tune this far above each and
         shift the samples back, so the radio's DC spike is `offset` Hz off the middle of the spectrum, not on it"""
         raise NotImplementedError(f"{type(self).__name__} is not a radio")
+
+    def tune_range(self) -> tuple[float, float] | None:
+        """The lowest and highest frequency a radio tunes, None when not known or not a radio"""
+        return None
+
+    def front_end(self) -> tuple:
+        """What shapes the band the samples arrive through (a radio, its channel and filter; a file): a response measured
+        through one (the flatness correction) is not taken out of another"""
+        return ()
 
     def status(self) -> dict | None:
         """What the views show about the source of live samples (None: a file)"""
@@ -127,6 +140,10 @@ class Sink:
 
     def take_retuned(self) -> bool:
         """Did the source change its tuning by itself"""
+        return False
+
+    def take_changed(self) -> bool:
+        """Did the source change a setting the views show by itself, not its tuning (a radio's antenna port)"""
         return False
 
     def ready(self) -> bool:

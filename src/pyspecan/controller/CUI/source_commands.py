@@ -1,13 +1,18 @@
 """The commands about the stream and the radio: status, device, record, play, seek, tuning, FFT size"""
+from typing import TYPE_CHECKING
 
-from pysdrlib import units
+from pysdrlib import controls, units
 
 from ...model.base import ModelConfig, check_nfft
-from ...model.sink import radio_options
 from ...plots.parse import fmt_hz
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class SourceCommands:
+
+class SourceCommands(Host):
     """Commands of the CUI controller that run the stream (they read its `model`, `sink` and `view`)"""
     def cmd_status(self, args):
         st = self.get_state()
@@ -47,10 +52,10 @@ class SourceCommands:
 
     def cmd_antenna(self, args):
         """antenna [port]: list the receive antennas of the radio, or select one"""
-        self._need_radio_ports()
+        sink = self._need_radio_ports()
         if args:
             self.setting("antenna", " ".join(args))
-        for a in self.sink.antennas():
+        for a in sink.antennas():
             print(f"  {'*' if a['selected'] else ' '} {a['label']}{'  (spectrum mirrored, corrected)' if a['inverted'] else ''}")
 
     def cmd_savebuffer(self, args):
@@ -65,22 +70,22 @@ class SourceCommands:
 
     def cmd_radio(self, args):
         """radio [key [value]]: the radio's controls and their values, or set one (see `radio_options`)"""
-        self._need_radio()
+        sink = self._need_radio()
         if args:
             self._need(args, 2, "radio <key> <value>")
             self.set_radio(args[0], " ".join(args[1:]))
             print(f"  {self.message}")
-        for o in self.sink.status()["options"]:
-            value = radio_options.show(o["value"])
+        for o in sink.status()["options"]:
+            value = controls.show(o["value"])
             unit = f" {o['unit']}" if o.get("unit") else ""
             choices = f"  ({', '.join(o['choices'])})" if o.get("choices") else ""
             print(f"  {o['key']:<14} {o['label']:<18} {value}{unit}{choices}")
 
     def _need_radio_ports(self):
-        if self.sink.status() is None:
-            raise ValueError("the sink is a file, there is no radio")
-        if not self.sink.antennas():
+        sink = self._need_radio()
+        if not sink.antennas():
             raise ValueError("this radio has no selectable antennas")
+        return sink
 
     def cmd_record(self, args):
         """record [path|stop]: record the radio's samples while playing, or stop recording"""

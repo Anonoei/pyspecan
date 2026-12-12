@@ -142,7 +142,9 @@ class Decode(Plot):
             self.close()
             self._key = key
             self._dec = Decoder(self.active_profile(), fs, offset=offset, cf=cf, baud=baud, bw=bw, fill=self.fill, kinds=kinds)
-        return self._dec
+        dec = self._dec
+        assert dec is not None # made for the key
+        return dec
 
     def render(self):
         if not self.active_profile():

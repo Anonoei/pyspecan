@@ -56,7 +56,7 @@ Full picture: the `pyspecan` and `pyspecan.plots` docstrings.
 | Path | What |
 |---|---|
 | `src/pyspecan/<pkg>/__init__.py` | **the package's documentation** (its docstring), rendered in the API reference |
-| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py`, `tcpiq.py`; `radios.py` lists and picks radios, `options.py` is the options that name a radio, `radio_options.py` the receive controls built from `Device.caps`) |
+| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py`, `tcpiq.py`; `radios.py` lists and picks radios, `radio_options.py` the receive controls: `pysdrlib.controls` and the channel ones) |
 | `src/pyspecan/plots/` | every plot (`psd`, `spg`, `pst`, `fft`, `iq`, `scope`, `measure`, `analog`, `timefreq`, `sweep`, `emi`, `zerospan`, `pulse`, `noise`, `stability`), `markers/` (one module per kind family), `settings`, `layout`, `export` |
 | `src/pyspecan/plots/dsp/` | plots on rpps: `analyzer` (shared search and lock), `common` (`DSPPlot`, the background `Job`), `signals`, `analog`, `demod`, `quality`, `channel`, `identify`, `structure/`, `decode` |
 | `src/pyspecan/measure/` | numpy-only measurement math |
@@ -80,6 +80,7 @@ GUI library; only `plots/dsp/` imports rpps, inside the calls (`plots.settings.H
 | The DSP plots' shared search and lock | `pyspecan.plots.dsp`, `plots.dsp.analyzer` |
 | Command line options, and who gets which | `pyspecan.arguments` |
 | Running it as a service (systemd, who can connect) | `docs/guide/server.md` |
+| Running it in Docker | `docker/` (the release image, one built from the checkout, compose files) and `docs/guide/docker.md` |
 | How to use it for a task | `docs/guide/*.md` |
 | Setup, testing, CI, releases | `docs/contributing.md` |
 | Everything at once | `docs/llms-full.txt` (after `python tools/gen_docs.py`) |
@@ -97,6 +98,6 @@ GUI library; only `plots/dsp/` imports rpps, inside the calls (`plots.settings.H
 - **Docs live with what they describe:** concepts in the package / module docstring, usage in a guide that embeds an
   example script. Python blocks in README.md and `docs/` run in `tests/test_docs.py` (mark untestable ones
   `# docs: skip`).
-- **User-facing changes go in `CHANGELOG.md`** (the site's Changelog page) under Unreleased; renames and removals under
-  **Breaking**.
+- **User-facing changes go in `CHANGELOG.md`** (the site's Changelog page) under Unreleased: a line or two under
+  Breaking, Added, Changed or Fixed and its area, no heading per feature (`docs/contributing.md`, Changelog).
 - Branch from `dev`; `main` is released.

@@ -18,7 +18,7 @@ def _weights(freqs: np.ndarray, lo: float, hi: float, widths=None) -> np.ndarray
     b = np.minimum(freqs + w / 2, hi)
     return np.clip(b - a, 0.0, None) / w
 
-def band_power(density_lin: np.ndarray, freqs: np.ndarray, lo: float, hi: float, widths=None) -> float:
+def band_power(density_lin: np.ndarray, freqs: np.ndarray, lo: float, hi: float, widths=None) -> float | np.ndarray:
     """Power in [lo, hi] Hz: the density integrated over the band (partial edge bins weighted).
     `density_lin` may be (k, n), then k powers are returned. `widths`: each bin's width, when they differ"""
     density_lin = np.asarray(density_lin, dtype=float)
@@ -41,7 +41,7 @@ def filtered_power(density_lin, freqs, center: float, bw: float, alpha: float | 
     """Power in the channel at `center` of width `bw`: the band's own (a rectangle) or, with a roll-off `alpha`, through the
     root raised cosine filter of a standard measured that way (WCDMA's ACLR, NR's)"""
     if alpha is None:
-        return band_power(density_lin, freqs, center - bw / 2, center + bw / 2, widths)
+        return float(band_power(density_lin, freqs, center - bw / 2, center + bw / 2, widths)) # one channel: a float
     freqs = np.asarray(freqs, dtype=float)
     return float(np.sum(np.asarray(density_lin, dtype=float) * raised_cosine(freqs, center, bw, alpha) * _widths(freqs, widths)))
 

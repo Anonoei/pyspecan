@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ...model.model import Model
+from ...model.sink.file import SinkFile
 from ...plots import PLOTS, colormap
 from ...plots.drag import TOOLS
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
@@ -60,7 +61,10 @@ class Controller(_Controller):
         async def websocket_endpoint(websocket: WebSocket):
             client_id = await self.ws.connect(websocket)
             try:
-                await self.ws.send(client_id, self.state_message(full=True))
+                # the state takes the lock, and asks the radio: never on the event loop, where a radio that does not answer
+                # would stop the page and every other client with it
+                state = await asyncio.get_running_loop().run_in_executor(self._worker, self.state_message, True)
+                await self.ws.send(client_id, state)
                 while client_id in self.ws.clients: # a failed send drops the client
                     msg = json.loads(await websocket.receive_text())
                     if msg.get("type") == "ack":
@@ -79,6 +83,7 @@ class Controller(_Controller):
 
     # --- core hooks --- #
     CONSOLE_STATUS = True
+    HERE = "the pyspecan server" # the radios attached where pyspecan runs, as a browser elsewhere sees them
 
     def can_stream(self) -> bool:
         return self.ws.watching()
@@ -135,7 +140,8 @@ class Controller(_Controller):
     def list_dir(self, path: str | None) -> dict:
         """List a directory for the file picker, defaults to the current file's directory"""
         with self.lock:
-            cur = self.sink.get_path() if self.sink.SEEKABLE else None
+            sink = self.sink
+            cur = sink.get_path() if isinstance(sink, SinkFile) else None
         if not path:
             path = str(pathlib.Path(cur).parent) if cur else (str(self.root) if self.root else ".")
         d = pathlib.Path(path).expanduser().resolve()

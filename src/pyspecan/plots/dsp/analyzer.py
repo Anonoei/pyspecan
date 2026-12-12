@@ -18,14 +18,21 @@ rpps is imported here only when a DSP plot first runs, so pyspecan starts as fas
 """
 import time
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import NDArray
 from pysdrlib import units
 
 from ..parse import hz, parse_baud
 from ..settings import ANALYSIS_SETTINGS, by_key
 
-MODULATIONS = by_key(ANALYSIS_SETTINGS, "dsp_mod").options
+if TYPE_CHECKING: # rpps is imported when a DSP plot first runs
+    from rpps.analysis import Signal
+
+_MOD = by_key(ANALYSIS_SETTINGS, "dsp_mod")
+assert _MOD is not None
+MODULATIONS = _MOD.options
 AUTO = MODULATIONS[1:]  # what "auto" tries
 DETECT_SAMPLES = 4096   # baseband samples the full search looks at (its time grows with them)
 HISTORY = 8192          # baseband samples kept for the plots
@@ -52,7 +59,7 @@ class Selection:
     freq: float
     width: float
     auto: bool
-    signal: object = field(repr=False, default=None) # rpps Signal, for its channel
+    signal: "Signal" = field(repr=False) # rpps Signal, for its channel
 
     @property
     def key(self) -> tuple:
@@ -70,8 +77,8 @@ class Lock:
     cfo: float      # Hz
     Fs: float
     centres: np.ndarray
-    syms: np.ndarray
-    points: np.ndarray
+    syms: NDArray[np.complexfloating]
+    points: NDArray[np.complexfloating]
     esn0: float
     evm: float
     rpps: object = field(repr=False, default=None)
@@ -88,7 +95,7 @@ class Shown:
     """A signal as shown: its number (S1, S2...: its survey id + 1, its own however others come and go), the rpps
     Signal, and how many blocks ago it was last found (0: this one)"""
     number: int
-    signal: object
+    signal: "Signal"
     missed: int = 0
 
 def analyzer(source) -> "Analyzer":
@@ -209,17 +216,20 @@ class Analyzer:
         if key == self._bb_key and src.seq == self._bb_seq:
             return self._bb, self._bb_Fs
         go_on = key == self._bb_key and self._bb_seq is not None and src.seq == self._bb_seq + 1
+        settle = 0 # samples the filters take to start up
         if not go_on:
             ch = sel.signal.channel()
             self._bb_front, self._bb_Fs, self._bb_stream = ch.front, ch.Fs, None
             self._bb = np.zeros(0, np.complex64)
+            settle = ch.settle
+        front = self._bb_front
+        assert front is not None # set when the channel started
         samps = np.asarray(src.samples, dtype=np.complex64)
         kw = {"stream": self._bb_stream} if go_on and self._bb_stream is not None else {}
-        out = Data(samps, Fs=src.fs, **kw) + self._bb_front
+        out = Data(samps, Fs=src.fs, **kw) + front
         self._bb_stream = out.stream
         x = np.asarray(out.data, dtype=np.complex64)
-        if not go_on:
-            x = x[ch.settle:] # the filters starting up
+        x = x[settle:]
         self._bb_block = x
         self._bb = np.concatenate((self._bb, x))[-HISTORY:]
         self._bb_key, self._bb_seq = key, src.seq
@@ -248,6 +258,7 @@ class Analyzer:
         if key in self._nolocks:
             raise NoLock(self._nolocks[key])
         prev = self._found.get(key)
+        lk = None
         try:
             if prev is not None and not prev.stale:
                 now = time.monotonic()
@@ -268,6 +279,7 @@ class Analyzer:
             self._found.pop(key, None)
             self._nolocks[key] = str(e)
             raise NoLock(str(e)) from None
+        assert lk is not None # found, or kept from the last block
         self._found.pop(key, None)
         self._found[key] = lk # last in the dict: the most recently used
         while len(self._found) > KEEP_LOCKS:

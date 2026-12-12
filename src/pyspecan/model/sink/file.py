@@ -13,7 +13,7 @@ FORMATS = [f.name for f in _Formats if f.is_complex]
 DEFAULT_FORMAT = "cf32" # two float32 a sample (a GNU Radio .cfile): what a file whose name says nothing is taken to be
 
 def format_name(fmt: str) -> str:
-    """A format's name in `FORMATS`, from it or one of pysdrlib's other spellings ("ci16" for "ci16t")"""
+    """A format's name in `FORMATS` (pysdrlib's names: ci16, cu8, cf32...). ValueError for another"""
     try:
         name = _Formats[fmt].name
     except KeyError:
@@ -58,6 +58,10 @@ class SinkFile(Sink):
 
     def get_path(self):
         return self.dev.get_path()
+
+    def front_end(self) -> tuple:
+        return (str(self.get_path()),)
+
     def set_path(self, path):
         if path is None or path == "":
             return

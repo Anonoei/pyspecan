@@ -12,10 +12,12 @@ driven by the view calling `tick()` (console).
 """
 import pathlib
 import threading
+from typing import TYPE_CHECKING
 
 from .. import logger
 from ..model.model import Model
 from ..model.sink import radio_options
+from ..model.sink.live import SinkLive
 from ..plots import PlotSet, Source, available, layout, layout_from_kwargs
 from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
@@ -24,6 +26,11 @@ from .commands import CommandMixin
 from .keeper import Keeper
 from .playback import PlaybackMixin
 from .state import StateMixin
+
+if TYPE_CHECKING:
+    from .audio import Listener
+    from .console import ConsoleLine
+    from .trigrec import TriggerRecorder
 
 
 class ControllerConfig:
@@ -61,7 +68,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
     FEATURES: set[str] = {LINE, SCATTER, IMAGE}
 
     CONSOLE_STATUS = False # a line on the terminal while playing (console.py): views that do not draw the terminal themselves
-    console = None         # the line, while it is shown
+    console: "ConsoleLine | None" = None # the line, while it is shown
 
     _plot_info: tuple | None = None # (plot types, their plot_info), built when asked for
     _radio: dict | None = None      # the radio's state as get_state last asked the sink
@@ -78,8 +85,8 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
         self.lock = threading.RLock() # guards model + plots
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
-        self.listener = None # the audio Listener while listening (see listen)
-        self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
+        self.listener: Listener | None = None # the audio Listener while listening (see listen)
+        self.trigrec: TriggerRecorder | None = None # the TriggerRecorder while recording on trigger (see trigger_record)
         keep = float(kwargs.get("keep") or 0.0)
         self.keeper = Keeper(keep) if keep > 0 else None # the last seconds shown, for `save_buffer`
         self.record_note = "" # what a recording says it is (SigMF's description), for the next one
@@ -215,10 +222,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             fs = m.get_fs()
             model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
                      "sweep": m.get_sweep_samples() / fs * 1000.0}
-            if self.sink.RADIO:
+            sink = self.sink
+            if isinstance(sink, SinkLive):
                 # the radio's controls, but not the total gain (the stages say it) and not bias-T (power out of the connector is never a surprise)
-                model["radio"] = {o["key"]: o["value"] for o in self.sink.status()["options"]
-                                  if o["value"] is not None and o["key"] not in ("gain", "bias_t")}
+                model["radio"] = {o["key"]: o["value"] for o in sink.status()["options"]
+                                  if o["value"] is not None and o["key"] not in ("gain", "set:bias_t")}
             held = [instrument.capture_plot(self.plots.get(pid)) for pid in self.plots.order()]
             return instrument.dumps(layout.to_dict(self.plots.to_spec()), model, held)
 

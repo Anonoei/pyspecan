@@ -56,7 +56,7 @@ class Controller(SourceCommands, PlotCommands, _Controller):
             (("radios",), "radios", "list the radios that can be used, and how to pick one", self.cmd_radios),
             (("device", "dev"), "device <target>", "use a radio: a driver, or tcp://host:5555/<id>", self.cmd_device),
             (("antenna", "ant"), "antenna [port]", "list the radio's receive antennas, or select one", self.cmd_antenna),
-            (("radio",), "radio [key [value]]", "the radio's controls (gain, gain:<stage>, gain_mode, bandwidth, ppm, clock, bias_t, dc, set:<name>): list them, or set one, e.g. radio gain auto",
+            (("radio",), "radio [key [value]]", "the radio's controls (gain, gain:<stage>, gain_mode, bandwidth, ppm, clock, lo_offset, dc, spectrum_inversion, set:<name>): list them, or set one, e.g. radio gain auto",
              self.cmd_radio),
             (("claim",), "claim", "take control of a hosted radio that is free", lambda a: self._radio_cmd("claim")),
             (("release",), "release", "give up control of a hosted radio, and keep watching", lambda a: self._radio_cmd("release")),

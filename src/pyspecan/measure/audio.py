@@ -5,6 +5,7 @@ FM discriminator's last sample and the resampler's position all carry over. It i
 measuring: levels are normalised by a slow gain control, and the filters are short.
 """
 import numpy as np
+from numpy.typing import NDArray
 
 MODES = ("AM", "FM", "NFM", "USB", "LSB")
 DEFAULT_BW = {"AM": 10e3, "FM": 180e3, "NFM": 12.5e3, "USB": 2.8e3, "LSB": 2.8e3}
@@ -82,7 +83,7 @@ class Demodulator:
         self.carry = a[-1:]
         return self._level(out).astype(np.float32)
 
-    def _demod(self, z: np.ndarray) -> np.ndarray:
+    def _demod(self, z: NDArray[np.complexfloating]) -> np.ndarray:
         if self.mode == "AM":
             env = np.abs(z)
             self.dc = float(np.mean(env)) if self.dc == 0.0 else 0.995 * self.dc + 0.005 * float(np.mean(env))

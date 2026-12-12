@@ -1,6 +1,8 @@
 """The tabs of a PlotSet: each a name and a split tree of plot ids, one shown at a time"""
 import itertools
+import threading
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from . import tree
 from .layout import tab_name
@@ -15,6 +17,14 @@ class Tab:
 
 class TabsMixin:
     """The tab operations of a PlotSet (they read its `tabs`, `active`, `plots` and `lock`)"""
+    # the PlotSet's, declared for type checkers (an annotation alone sets nothing)
+    _tabs: list[Tab]
+    active: int
+    lock: threading.RLock
+
+    if TYPE_CHECKING:
+        def remove(self, pid: str) -> None: ...
+
     def _tab(self, i) -> Tab:
         if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(self._tabs):
             raise ValueError(f"unknown tab {i!r}, there are {len(self._tabs)}")

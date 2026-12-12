@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+# pyspecan's web view in a container, built from this checkout (docs/guide/docker.md)
+#
+#   cd docker && docker compose -f compose.yaml -f compose.source.yaml up -d --build      the analyzer on a radio
+#   docker build -f docker/Dockerfile.source -t pyspecan:source .      only the image (from the repository's root)
+#
+# The released wheel instead: Dockerfile
+
+# ---- the wheel
+FROM python:3.13-slim-trixie AS build
+WORKDIR /src
+COPY . .
+RUN pip wheel --no-cache-dir --no-deps -w /wheels .
+
+# ---- pyspecan
+FROM python:3.13-slim-trixie
+# (a home any --user can write: caches, and the images a USRP or bladeRF downloads)
+RUN useradd --uid 1000 --create-home pyspecan \
+    && install -d -o pyspecan -g pyspecan /data /home/pyspecan/.cache \
+    && chmod 1777 /home/pyspecan /home/pyspecan/.cache
+ENV HOME=/home/pyspecan PYTHONUNBUFFERED=1
+WORKDIR /data
+RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --only-binary=rpps,pysdrlib "$(echo /wheels/*.whl)[web,dsp]" "pysdrlib[remote]"
+# (rpps has its kernels)
+RUN python -c "import pyspecan, rpps._native"
+USER pyspecan
+EXPOSE 8000
+ENTRYPOINT ["python", "-m", "pyspecan"]
+# (--root: the page's file picker stays in /data)
+CMD ["-v", "web", "--host", "0.0.0.0", "--root", "/data"]

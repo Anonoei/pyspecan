@@ -113,12 +113,14 @@ def draw_axis(ax: Axis, image_data, width: int, height: int, use_color=True) -> 
     xlog = ax.xlog
     if xlog:
         ax = _log_x(ax)
-    is_image = ax.image is not None
-    show_y = not is_image or ax.ymin is not None
+    image = ax.image
+    is_image = image is not None
+    span = image.span if image is not None and ax.ymin is None else None # a scrolling image's rows as time back from the newest
+    show_y = not is_image or ax.ymin is not None or bool(span)
     arrays_y = [np.asarray(t.y, dtype=np.float64) for t in ax.traces]
     arrays_x = [_trace_x(t, ax) for t in ax.traces]
     xr = _extent(ax.xmin, ax.xmax, arrays_x)
-    yr = _extent(ax.ymin, ax.ymax, arrays_y) if show_y else (0.0, 1.0)
+    yr = (-span, 0.0) if span else _extent(ax.ymin, ax.ymax, arrays_y) if show_y else (0.0, 1.0)
 
     # y labels, evenly spaced rows
     plot_rows = max(height - 1, 1)
@@ -126,8 +128,8 @@ def draw_axis(ax: Axis, image_data, width: int, height: int, use_color=True) -> 
     labels: dict[int, str] = {}
     for i in range(ticks):
         row = round(i * (plot_rows - 1) / (ticks - 1))
-        fy = (fmt_log10 if ax.yfmt == "log10" else fmt_hz if ax.yfmt == "freq" else (lambda v: fmt_hz(10.0 ** v))
-              if ax.yfmt == "logfreq" else fmt_num)
+        fy = ((lambda v: fmt_time(-v, span)) if span else fmt_log10 if ax.yfmt == "log10" else fmt_hz if ax.yfmt == "freq"
+              else (lambda v: fmt_hz(10.0 ** v)) if ax.yfmt == "logfreq" else fmt_num)
         labels[row] = fy(yr[1] - i / (ticks - 1) * (yr[1] - yr[0]))
     lw = min(max((len(s) for s in labels.values()), default=0) + 1, 10)
     cols = max(width - lw - 1, 4)
@@ -135,8 +137,8 @@ def draw_axis(ax: Axis, image_data, width: int, height: int, use_color=True) -> 
         cols = min(cols, plot_rows * 2)
 
     # plot area
-    if is_image:
-        cells = draw_image(image_data if image_data is not None else ax.image.data, ax.image.cmap, cols, plot_rows, use_color)
+    if image is not None:
+        cells = draw_image(image_data if image_data is not None else image.data, image.cmap, cols, plot_rows, use_color)
         draw_image_marks(cells, ax, xr, yr, use_color)
         body = join(cells, use_color)
     else:
@@ -145,6 +147,9 @@ def draw_axis(ax: Axis, image_data, width: int, height: int, use_color=True) -> 
             _draw_trace(cv, t, x, xr, yr, use_color)
         _draw_marks(cv, ax, xr, yr)
         body = cv.lines(use_color)
+    if ax.levels is not None and body: # the levels the colors span, on the bottom row
+        text = f"{fmt_num(ax.levels.lo)} to {fmt_num(ax.levels.hi)}"
+        body[-1] = (DIM + text + RESET if use_color else text) + _skip_visible(body[-1], len(text))
     if ax.offscale:
         marker = "^ above range" if ax.offscale == "above" else "v below range"
         row = 0 if ax.offscale == "above" else len(body) - 1
@@ -159,8 +164,9 @@ def draw_axis(ax: Axis, image_data, width: int, height: int, use_color=True) -> 
     if ax.xfmt == "freq":
         fmt = fmt_hz
     elif ax.xfmt == "time":
-        def fmt(v):
+        def fmt_span(v):
             return fmt_time(v, xr[1] - xr[0])
+        fmt = fmt_span
     else:
         fmt = fmt_num
     if xlog: # the ticks are log10 of the values

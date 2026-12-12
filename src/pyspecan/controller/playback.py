@@ -3,14 +3,21 @@ import datetime as dt
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from pysdrlib import units
 
+from ..model.sink.file import SinkFile
 from ..utils.time import strfmt_td
 from .console import ConsoleLine
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class PlaybackMixin:
+
+class PlaybackMixin(Host):
     """Playback of a Controller: `step` (one block, any direction), `tick` (the next while playing), the stream thread"""
     def step(self, forward=True) -> bool:
         """Read one block and run the plots on it, returns False if no data was available"""
@@ -19,12 +26,19 @@ class PlaybackMixin:
         count = self.model.get_block_size()
         if not forward:
             self.source.reset() # the carried samples are no longer adjacent
-        valid = sink.next(count) if forward else sink.prev(count)
+        if forward:
+            valid = sink.next(count)
+        elif isinstance(sink, SinkFile):
+            valid = sink.prev(count)
+        else:
+            raise ValueError("sink does not support going back")
         if not valid:
             return False
         if sink.take_retuned(): # a radio controlled elsewhere was retuned: what was carried is from the old tuning
             self.source.reset()
             self.plots.reset()
+            self.state_changed()
+        elif sink.take_changed(): # the radio switched its antenna port or gain by itself: the views show the new one
             self.state_changed()
         self.source.tick(sink.contiguous)
         self.deliver(self.render(), self.get_status())
@@ -40,17 +54,22 @@ class PlaybackMixin:
 
     def _feed_keeper(self):
         """Give the buffer this block. A rate too high for the time kept stops it holding (said once), until the rate is lower"""
+        keeper = self.keeper
+        if keeper is None:
+            return
         try:
-            changed = self.keeper.feed(self.source.samples, self.source.fs, self.source.cf, bool(self.sink.contiguous))
+            changed = keeper.feed(self.source.samples, self.source.fs, self.source.cf, bool(self.sink.contiguous))
         except Exception as e:
             self.report_error("keeping samples failed", e)
             return
-        if changed and self.keeper.refused:
-            self.report_error("keeping samples stopped", ValueError(self.keeper.refused))
+        if changed and keeper.refused:
+            self.report_error("keeping samples stopped", ValueError(keeper.refused))
 
     def _feed_trigrec(self):
         """Give the trigger recorder this block, and whether anything triggered on it. A failure turns it off, says so"""
         rec = self.trigrec
+        if rec is None:
+            return
         try:
             fired = bool(self.source.external) or any(getattr(self.plots.get(pid), "fired", False) for pid in self.plots.visible())
             said = rec.feed(self.source.samples, self.source.fs, self.source.cf, fired)
@@ -67,10 +86,13 @@ class PlaybackMixin:
 
     def _feed_listener(self):
         """Give the listener this block. A failure (the frequency left the span, the sound device went) stops it, says so"""
+        listener = self.listener
+        if listener is None:
+            return
         try:
-            self.listener.feed(self.source.samples, self.source.fs, self.source.cf)
+            listener.feed(self.source.samples, self.source.fs, self.source.cf)
         except Exception as e:
-            listener, self.listener = self.listener, None
+            self.listener = None
             try:
                 listener.close()
             except Exception:
@@ -184,7 +206,7 @@ class PlaybackMixin:
                 parts.append(f"lost {units.format(live['dropped'], '')}, skipped {units.format(live['skipped'], '')}")
             if live["recording"]:
                 parts.append(f"recording {live['recording']['seconds']:.0f} s")
-        elif sink.SEEKABLE:
+        elif isinstance(sink, SinkFile):
             parts.append(f"{strfmt_td(dt.timedelta(seconds=sink.cur_time()))} / {strfmt_td(dt.timedelta(seconds=sink.tot_time()))}")
         return parts
 

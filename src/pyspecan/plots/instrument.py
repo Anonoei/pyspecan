@@ -89,4 +89,5 @@ def check(held: list) -> None:
                 raise ValueError("a saved trace says another number of points than it holds")
         ref = item.get("ref")
         if ref is not None:
-            decode(ref["freqs"]), decode(ref["y"])
+            for part in (ref["freqs"], ref["y"]): # each decodes, or raises
+                decode(part)

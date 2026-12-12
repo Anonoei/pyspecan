@@ -4,11 +4,15 @@ A plot turns the shared `Source` into a `Frame`. It never touches a toolkit.
 Subclasses declare `SETTINGS`, implement `render()` and register with `@plot("Name")`.
 """
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ..utils.registry import Registry
 from .format import cost_text
 from .frame import LINE, Frame
 from .settings import GLOBAL_SETTINGS, Setting, by_key
+
+if TYPE_CHECKING:
+    from .links import Link
 
 
 def default_globals(**kwargs) -> dict:
@@ -76,7 +80,7 @@ class Plot:
         `globals` is the dict of global values shared with the other plots (built from `kwargs` when not given)"""
         self.source = source
         self.enabled = True # False -> paused
-        self.link = None    # plotset.Link while linked
+        self.link: Link | None = None # plotset.Link while linked
         self.globals = globals if globals is not None else default_globals(**kwargs)
         self._scope = {s.key: s.scope for s in self.SETTINGS}
         self._cfg = {}
@@ -171,7 +175,7 @@ class Plot:
     def changed(self, key):
         """A setting changed, called before the reset it may trigger"""
 
-    def act(self, action: str):
+    def act(self, action: str) -> None:
         """Do one of ACTIONS (on the latest data), raises ValueError for anything else"""
         raise ValueError(f"{self.NAME} has no action {action!r}, it has: {', '.join(self.ACTIONS) or 'none'}")
 

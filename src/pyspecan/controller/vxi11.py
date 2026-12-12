@@ -164,10 +164,10 @@ class Vxi11Server:
 
     def _listen(self, host: str, port: int, serve):
         class Handler(socketserver.BaseRequestHandler):
-            def handle(handler):
-                handler.request.settimeout(None)
+            def handle(self):
+                self.request.settimeout(None)
                 try:
-                    serve(handler.request)
+                    serve(self.request)
                 except (Closed, OSError, ValueError, struct.error):
                     pass
         class Server(socketserver.ThreadingTCPServer):

@@ -80,6 +80,11 @@ def docstring(path):
     return ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
 
 
+def named(name):
+    """Front matter titling a package's page: with none, the site capitalizes the file's name ("Cui", "Pyspecan")"""
+    return f"---\ntitle: {name}\n---\n\n"
+
+
 def api_pages(docs=DOCS):
     tops = {p.name: p for p in packages()}
     missing = set(tops) - set(ORDER)
@@ -92,10 +97,10 @@ def api_pages(docs=DOCS):
     rows = ["| Package | What it is |", "|---|---|",
             f"| [pyspecan](pyspecan.md) | {first_line(docstring(SRC / '__init__.py'))} |"]
     root = ["::: pyspecan\n    options:\n      members: false"] + [f"::: {modname(m)}" for m in root_modules()]
-    (out / "pyspecan.md").write_text("\n\n".join(root) + "\n", encoding="utf-8")
+    (out / "pyspecan.md").write_text(named("pyspecan") + "\n\n".join(root) + "\n", encoding="utf-8")
     for name in ORDER:
         pkg = tops[name]
-        (out / f"{name}.md").write_text("\n\n".join(block(pkg)) + "\n", encoding="utf-8")
+        (out / f"{name}.md").write_text(named(name) + "\n\n".join(block(pkg)) + "\n", encoding="utf-8")
         rows.append(f"| [pyspecan.{name}]({name}.md) | {first_line(docstring(pkg / '__init__.py'))} |")
     (out / "index.md").write_text("# API reference\n\nEvery public package, rendered from its docstrings. The data path "
                                   "and the package map are [pyspecan](pyspecan.md); how plots work is "

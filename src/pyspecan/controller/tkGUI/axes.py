@@ -1,11 +1,13 @@
 """Drawing a Frame's axes with matplotlib: traces, markers, bands, images, surfaces and their ticks"""
 import tkinter as tk
+from typing import TYPE_CHECKING
 
 import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.collections import LineCollection, PatchCollection
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import FuncFormatter, ScalarFormatter
+from matplotlib.ticker import FixedLocator, FuncFormatter, ScalarFormatter
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 from ...backend.mpl.color import cmap
@@ -24,6 +26,21 @@ def hz_tick(v: float) -> str:
 
 
 MARK_TOP_PX = 22 # a point marker's triangle stays this far below the top, so its label shows
+DIVS = 10 # divisions across and up, as an analyzer's screen (and the web view)
+DIV_LINE = (1.0, 1.0, 1.0, 0.22) # the division lines, over the data
+
+
+def label_step(px: float, room: float) -> int:
+    """Label every this many divisions: the first of 1, 2, 5, 10 leaving `room` px between labels"""
+    return next((k for k in (1, 2, 5) if k * px >= room), DIVS)
+
+
+def div_grid(mpl_ax, xlines: bool) -> LineCollection:
+    """The division lines in axes fractions (they never move), drawn over the traces"""
+    segs = [[(0.0, i / DIVS), (1.0, i / DIVS)] for i in range(1, DIVS)]
+    if xlines:
+        segs += [[(i / DIVS, 0.0), (i / DIVS, 1.0)] for i in range(1, DIVS)]
+    return LineCollection(segs, colors=[DIV_LINE], linewidths=0.8, transform=mpl_ax.transAxes, zorder=2.5)
 
 def mark_y(ax, v: float) -> float:
     """The level a point marker's triangle is drawn at: on the plot even when its level is off the range"""
@@ -35,21 +52,46 @@ def mark_y(ax, v: float) -> float:
     return v
 
 
-class AxesMixin:
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
+
+
+class AxesMixin(Host):
     """Methods of PlotPane (they read its `mpl`, `plot` and `ctrl`)"""
     def _build(self, frame: Frame, sig):
         if self.canvas_widget is not None:
             self.canvas_widget.destroy()
         # no pyplot: it would also make a canvas for its default backend (a hidden gtk window, say)
         fig = Figure(figsize=(5, 5), layout="constrained")
-        FigureCanvasTkAgg(fig, master=self.fr_canv) # becomes fig.canvas
+        tk_canvas = FigureCanvasTkAgg(fig, master=self.fr_canv) # becomes fig.canvas
         self.plotter = BlitPlot(fig) # type: ignore
         n = len(frame.axes)
+        scales = any(ax.levels is not None for ax in frame.axes)
+        gs = fig.add_gridspec(n, 2, width_ratios=(1, 0.2)) if scales else None # a level scale beside an image
         for i, ax in enumerate(frame.axes):
-            mpl_ax = fig.add_subplot(n, 1, i + 1, projection="3d") if ax.projection == "3d" else fig.add_subplot(n, 1, i + 1)
+            where = (gs[i, 0] if ax.levels is not None else gs[i, :]) if gs is not None else (n, 1, i + 1)
+            where = where if isinstance(where, tuple) else (where,)
+            mpl_ax = fig.add_subplot(*where, projection="3d") if ax.projection == "3d" else fig.add_subplot(*where)
             self.plotter.add_ax(i, mpl_ax)
+            if ax.levels is not None:
+                sax = fig.add_subplot(gs[i, 1]) # type: ignore[index]
+                sax.set_xlim(0, 1)
+                sax.set_xticks([])
+                sax.yaxis.tick_right()
+                sax.set_autoscale_on(False)
+                self.plotter.add_ax(("scale", i), sax)
             mpl_ax.set_autoscale_on(False)
-            mpl_ax.grid(True, alpha=0.2)
+            if ax.projection == "3d":
+                mpl_ax.grid(True, alpha=0.2)
+            else: # the division lines are an artist of their own, drawn over the data; a log x keeps matplotlib's decades
+                mpl_ax.grid(False)
+                if ax.xlog:
+                    mpl_ax.grid(True, axis="x", alpha=0.2)
+                grid = div_grid(mpl_ax, xlines=not ax.xlog)
+                mpl_ax.add_collection(grid)
+                self.plotter.ax(i).add_artist("grid", grid)
             if ax.projection == "3d" and ax.aspect:
                 mpl_ax.set_box_aspect(ax.aspect) # type: ignore
             elif ax.square:
@@ -58,11 +100,12 @@ class AxesMixin:
                 mpl_ax.locator_params(axis="x", nbins=5)
                 mpl_ax.locator_params(axis="y", nbins=8)
         self.plotter.canvas.draw()
-        self.canvas_widget = self.plotter.canvas.get_tk_widget() # type: ignore
-        self.canvas_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        for name, fn in (("button_press_event", self._on_press), ("motion_notify_event", self._on_motion),
-                         ("button_release_event", self._on_release), ("figure_leave_event", self._on_leave)):
-            fig.canvas.mpl_connect(name, fn)
+        self.canvas_widget = widget = tk_canvas.get_tk_widget()
+        widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        fig.canvas.mpl_connect("button_press_event", self._on_press)
+        fig.canvas.mpl_connect("motion_notify_event", self._on_motion)
+        fig.canvas.mpl_connect("button_release_event", self._on_release)
+        fig.canvas.mpl_connect("figure_leave_event", self._on_leave)
         self.drag = self.hover = None
         self.sig = sig
         self.lim = {}
@@ -78,13 +121,13 @@ class AxesMixin:
         if ticks is not None:
             ticks(lo, hi)
 
-    def _auto(self, i, name, lo, hi, setter):
+    def _auto(self, i, name, lo, hi, setter, ticks=None):
         """Limits for an axis the plot leaves to autorange: grow to fit, never shrink"""
         cur = self.lim.setdefault(i, {}).get(name)
         if cur is not None and cur[0] <= lo and cur[1] >= hi and (hi - lo) > 0.25 * (cur[1] - cur[0]):
             return
         pad = (hi - lo) * 0.05 or 0.5
-        self._set_lim(i, name, lo - pad, hi + pad, setter)
+        self._set_lim(i, name, lo - pad, hi + pad, setter, ticks)
 
     def _draw_axis(self, i: int, ax: Axis):
         mpl = self.plotter.ax(i) # type: ignore
@@ -104,10 +147,10 @@ class AxesMixin:
             if xs:
                 self._auto(i, "x", min(float(x.min()) for x in xs), max(float(x.max()) for x in xs), mpl.set_xlim)
         if ax.ymin is not None and ax.ymax is not None:
-            self._set_lim(i, "y", ax.ymin, ax.ymax, mpl.set_ylim)
+            self._set_lim(i, "y", ax.ymin, ax.ymax, mpl.set_ylim, self._y_ticks(ax, mpl))
         elif ax.image is None and traces:
             ys = [np.asarray(t.y) for t in traces]
-            self._auto(i, "y", min(float(y.min()) for y in ys), max(float(y.max()) for y in ys), mpl.set_ylim)
+            self._auto(i, "y", min(float(y.min()) for y in ys), max(float(y.max()) for y in ys), mpl.set_ylim, self._y_ticks(ax, mpl))
         if ax.projection == "3d" and ax.zmin is not None:
             self._set_lim(i, "z", ax.zmin, ax.zmax, mpl.ax.set_zlim) # type: ignore
         if ax.ylabel:
@@ -139,9 +182,13 @@ class AxesMixin:
         if ax.image is not None:
             names.add("img")
             self._draw_image(i, ax, mpl, xmin, xmax)
+        if ax.levels is not None and ax.image is not None:
+            self._draw_levels(i, ax)
         if ax.surface is not None and self._draw_surface(ax, mpl):
             names.add("surf")
         names |= self._draw_marks(ax, mpl)
+        if mpl.art("grid") is not None:
+            names.add("grid")
         for name in self.drawn.get(i, set()) - names: # e.g. a hold trace that was switched off
             art = mpl.art(name)
             if art is not None:
@@ -220,6 +267,56 @@ class AxesMixin:
             names.update((name, f"mkt{n}"))
         return names
 
+    def scale_range(self, lv) -> tuple[float, float]:
+        """The levels a level scale shows: its range out to whole 5 or 10 dB, so it holds still as the data moves"""
+        lo, hi = lv.range()
+        if lv.shown is not None:
+            return lo, hi
+        q = 10.0 if hi - lo > 40 else 5.0
+        return float(np.floor(lo / q) * q), float(np.ceil(hi / q) * q)
+
+    def _draw_levels(self, i: int, ax: Axis):
+        """An image's level scale (frame.Levels): the histogram of its levels in the colors they get, the color map
+        lo..hi, a handle at each end to drag (InteractionMixin)"""
+        lv, image = ax.levels, ax.image
+        if lv is None or image is None: # drawn only for an image with a level scale
+            return
+        sm = self.plotter.ax(("scale", i)) # type: ignore
+        cm = cmap[image.cmap]
+        rlo, rhi = self.scale_range(lv)
+        if self.lim.setdefault(("scale", i), {}).get("y") != (rlo, rhi):
+            self.lim[("scale", i)]["y"] = (rlo, rhi)
+            sm.ax.set_ylim(rlo, rhi)
+            self.plotter.canvas.draw() # type: ignore # its ticks are in the background
+        span = (lv.hi - lv.lo) or 1.0
+        rows = np.linspace(rhi, rlo, 256)[:, None] # the color each level gets, clipped past lo / hi
+        art = sm.imshow(np.clip((rows - lv.lo) / span, 0, 1), name="cbar", cmap=cm, vmin=0, vmax=1, aspect="auto",
+                        extent=(0.72, 1.0, rlo, rhi), interpolation="nearest", zorder=1)
+        art.set_data(np.clip((rows - lv.lo) / span, 0, 1))
+        art.set_extent((0.72, 1.0, rlo, rhi))
+        counts = np.asarray(lv.counts, dtype=float)
+        if len(counts):
+            length = np.log1p(counts) / np.log1p(counts.max()) * 0.68 # bars from the color bar leftward, log scaled
+            mids = lv.start + (np.arange(len(counts)) + 0.5) * lv.step
+            colors = cm(np.clip((mids - lv.lo) / span, 0, 1))
+            hist = sm.art("hist")
+            if hist is None:
+                hist = PatchCollection([], linewidth=0, zorder=1)
+                sm.ax.add_collection(hist)
+                sm.add_artist("hist", hist)
+            hist.set_paths([Rectangle((0.7 - w, y - lv.step / 2), w, lv.step) for y, w in zip(mids, length)])
+            hist.set_facecolor(colors) # pyright: ignore[reportArgumentType] -- an (n, 4) RGBA array, which matplotlib's stubs leave out
+        for which in ("lo", "hi"):
+            v = getattr(lv, which)
+            line = sm.plot([0.0, 1.0], [v, v], name=f"h{which}", color="white", linewidth=1.5, zorder=3)
+            line.set_data([0.0, 1.0], [v, v])
+            txt = sm.art(f"t{which}")
+            if txt is None:
+                txt = sm.ax.text(0.02, v, "", color="white", fontsize=8, va="bottom" if which == "hi" else "top", zorder=3)
+                sm.add_artist(f"t{which}", txt)
+            txt.set_position((0.02, v))
+            txt.set_text(f"{v:.1f}")
+
     def _draw_surface(self, ax: Axis, mpl) -> bool:
         """A Surface as a matplotlib surface colored by height, made again each frame (it can not be updated).
         False when there is nothing to draw yet (a single row)"""
@@ -268,16 +365,32 @@ class AxesMixin:
             return lambda lo, hi: mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt_hz(v)))
         if ax.xfmt == "freq":
             return lambda lo, hi: self._freq_ticks(mpl, lo, hi)
+        divs = lambda lo, hi: self._div_ticks(mpl.ax.xaxis, lo, hi, mpl.ax.get_window_extent().width, 72) # noqa: E731
         if ax.xfmt == "time": # one unit for every tick, picked from the span
-            return lambda lo, hi: mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt_time(v, hi - lo)))
-        return None
+            return lambda lo, hi: (divs(lo, hi), mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt_time(v, hi - lo))))
+        if ax.xlog or (ax.image is not None and ax.xmin is None): # decades where matplotlib puts them; an image's columns
+            return None
+        return divs
 
     def _freq_ticks(self, mpl, lo, hi):
-        """As many ticks as fit the axis' width (up to 5), labeled short: 62.5k, -1.2M"""
-        width = mpl.ax.get_window_extent().width
-        n = int(np.clip(width // 85 + 1, 2, 5))
-        ticks = np.linspace(lo, hi, n)
-        mpl.ax.set_xticks(ticks, [hz_tick(f) for f in ticks])
+        """A tick at every division, labeled (short: 62.5k, -1.2M) where there is room"""
+        self._div_ticks(mpl.ax.xaxis, lo, hi, mpl.ax.get_window_extent().width, 72)
+        mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: hz_tick(v)))
+
+    def _y_ticks(self, ax: Axis, mpl):
+        """What to do with the y ticks when the y range changes: a tick at every division, labeled where there is
+        room (a scrolling image's rows keep matplotlib's)"""
+        if ax.image is not None and ax.ymin is None:
+            return None
+        return lambda lo, hi: self._div_ticks(mpl.ax.yaxis, lo, hi, mpl.ax.get_window_extent().height, 20)
+
+    @staticmethod
+    def _div_ticks(axis, lo, hi, px, room):
+        """Minor ticks at the divisions, major (labeled) ones at every step that leaves `room` px between labels"""
+        ticks = np.linspace(lo, hi, DIVS + 1)
+        step = label_step(px / DIVS, room)
+        axis.set_major_locator(FixedLocator(ticks[::step]))
+        axis.set_minor_locator(FixedLocator(ticks))
 
     def _draw_image(self, i: int, ax: Axis, mpl, xmin, xmax):
         im: Image = ax.image # type: ignore
@@ -291,9 +404,12 @@ class AxesMixin:
                 data, name="img", cmap=cmap[im.cmap], vmin=0, vmax=255, aspect="auto", extent=extent,
                 interpolation="nearest", resample=False, rasterized=True,
             )
-            if ax.ymin is not None: # a level axis gets a color bar, in relative hits
+            if ax.levels is None and (ax.ymin is not None or ax.zmin is not None): # a color bar: relative hits (a level axis), or levels zmin..zmax
                 bar = self.plotter.fig.colorbar(art, ax=mpl.ax, pad=0.005, fraction=0.05) # type: ignore
-                bar.formatter = FuncFormatter(lambda v, _: f"{v/255:.1f}")
+                lim = self.lim.setdefault(i, {})
+                lim["z"] = (ax.zmin, ax.zmax)
+                bar.formatter = FuncFormatter(lambda v, _: f"{v/255:.1f}" if lim["z"][0] is None else
+                                              f"{lim['z'][0] + v / 255 * (lim['z'][1] - lim['z'][0]):.4g}")
                 bar.update_ticks()
                 self.plotter.canvas.draw() # type: ignore
         else:
@@ -303,5 +419,20 @@ class AxesMixin:
                 self.lim.setdefault(i, {})["extent"] = extent
             if art.get_cmap().name != cmap[im.cmap].name:
                 art.set_cmap(cmap[im.cmap])
+            lim = self.lim.setdefault(i, {})
+            if "z" in lim and lim["z"] != (ax.zmin, ax.zmax): # new levels: the color bar's labels (in the background)
+                lim["z"] = (ax.zmin, ax.zmax)
+                self.plotter.canvas.draw() # type: ignore
         self.lim.setdefault(i, {})["extent"] = extent
         self._set_lim(i, "y", btm, top, mpl.set_ylim)
+        if im.scroll and ax.ymin is None: # rows as time back from the newest (0 at the top)
+            lim = self.lim[i]
+            if lim.get("span", "unset") != (im.span, rows):
+                lim["span"] = (im.span, rows)
+                if im.span:
+                    self._div_ticks(mpl.ax.yaxis, 0, rows, mpl.ax.get_window_extent().height, 20)
+                    mpl.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt_time(v / rows * im.span, im.span)))
+                    mpl.ax.yaxis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
+                else:
+                    mpl.ax.yaxis.set_major_formatter(ScalarFormatter())
+                self.plotter.canvas.draw() # type: ignore # the ticks are in the background

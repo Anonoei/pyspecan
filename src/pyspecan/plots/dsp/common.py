@@ -5,6 +5,7 @@ import threading
 import time
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..base import Plot
 from ..frame import (
@@ -55,7 +56,7 @@ class DSPPlot(Plot):
         """The frame of the selection's lock"""
         raise NotImplementedError
 
-    def render(self):
+    def render(self) -> Frame | None:
         sel, lk, why = self.analyse()
         if lk is None:
             return self.empty(self.empty_axes(), sel, why)
@@ -107,7 +108,7 @@ def welch(x: np.ndarray, nfft: int) -> np.ndarray:
 PATH_UP = 32 # matched filter points a symbol for the paths between symbols
 
 
-def eye_points(lk: Lock, cols: int = 128) -> tuple[np.ndarray, np.ndarray]:
+def eye_points(lk: Lock, cols: int = 128) -> tuple[np.ndarray, NDArray[np.complexfloating]]:
     """(position in [0, 2) symbols, matched filter output) of the selection's waveform, interpolated finer than `cols`
     columns across two symbols (sample spacing would leave stripes). The symbol instants are at 1 (and 0 / 2): the eye
     opens in the middle"""
@@ -136,21 +137,23 @@ def cross_spectra(x: np.ndarray, r: np.ndarray, nfft: int) -> tuple[np.ndarray, 
 
 class ResponseMixin:
     """The link's frequency response H = Sxr / Srr, the received over the ideal waveform, averaged over blocks"""
+    sxr: np.ndarray | None = None # the averaged spectra, None until a lock
+    srr: np.ndarray | None = None
+
     def changed_lock(self):
         self.sxr = self.srr = None
 
-    def accumulate(self, lk: Lock) -> tuple[np.ndarray, np.ndarray]:
-        """(f around the signal's center, mask of the bins inside the signal) after this block; sxr / srr updated"""
+    def accumulate(self, lk: Lock) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(f around the signal's center, mask of the bins inside the signal, sxr, srr) after this block; sxr / srr updated"""
         nfft = int(2 ** np.ceil(np.log2(max(16, self.resolution * lk.sps)))) # type: ignore
         sxr, srr = cross_spectra(*pair(lk), nfft)
-        if self.sxr is None or len(self.sxr) != nfft:
-            self.sxr, self.srr = sxr, srr
-        else:
-            self.sxr = self.sxr * self.decay + sxr # type: ignore
-            self.srr = self.srr * self.decay + srr # type: ignore
+        if self.sxr is not None and self.srr is not None and len(self.sxr) == nfft:
+            sxr = self.sxr * self.decay + sxr # type: ignore
+            srr = self.srr * self.decay + srr # type: ignore
+        self.sxr, self.srr = sxr, srr
         f = (np.arange(nfft) - nfft // 2) * (lk.Fs / nfft)
         edge = (1 + lk.beta) * lk.baud / 2
-        return f, (np.abs(f) <= edge) & (self.srr > 1e-3 * self.srr.max())
+        return f, (np.abs(f) <= edge) & (srr > 1e-3 * srr.max()), sxr, srr
 
 
 class Job:

@@ -44,6 +44,7 @@ Branch from `dev`, merge back into it; `main` is released.
 | `src/pyspecan/` | the package; each package's `__init__.py` docstring is its documentation |
 | `src/pyspecan/view/WEB/static/`, `templates/` | the web page: `app.js` draws frames on canvases |
 | `src/build.spec` | the pyinstaller spec of the standalone executable |
+| `docker/` | the release image, one built from the checkout, compose files ([Docker](guide/docker.md)) |
 | `examples/` | one self-checking script per recommended usage; the guides embed them |
 | `tests/` | the suite: `test_plots.py`, `test_measure.py`, `test_dsp.py`, `test_layout.py`, the views (`test_tk.py`, `test_web_*.py`, `test_controller.py`), `test_examples.py`, `test_docs.py` |
 | `tools/` | `builder.py` (setup, tests, docs, release), `gen_docs.py` (API pages, llms files), `benchmark.py` (cost of each plot), `screenshots.py` (`media/`), `demo.py` (their synthetic capture) |
@@ -79,21 +80,69 @@ ruff check src tests tools examples       # the rules are in pyproject.toml
 Run the suite both ways when touching plots. Without playwright and a chromium the browser tests skip, so check they
 ran.
 
+## Changelog
+
+A change a user can see gets an entry in CHANGELOG.md under the "(Unreleased)" heading, in the change that makes it. It
+is written for someone upgrading, not for whoever wrote the code.
+
+A release has these sections, in this order, leaving out those with nothing in them:
+
+```markdown
+## 0.10.0 (Unreleased)
+
+### Highlights
+
+- The few things someone deciding whether to upgrade should know, a line each.
+
+### Breaking
+
+#### Radios
+- Bias-T is `set:bias_t` (`--option set:bias_t=on`), not `bias_t`.
+
+### Added
+
+#### Spectra and spectrograms
+- Sweep and EMI Scan say when a step clipped.
+
+### Changed
+
+#### Recording
+- Record on trigger marks the trigger in the recording.
+
+### Fixed
+
+#### Display
+- VBW smoothing bent the ends of a trace down.
+```
+
+- **One or two lines an entry.** Say what changed for the user. Measurements, causes and internals go in the commit
+  message and the docstrings.
+- **No new heading for a piece of work.** Put the entry under Breaking, Added, Changed or Fixed, in the `####` area that
+  fits (add an area where none does). A section named after a branch or a feature scatters the breaking changes.
+- **Merge into the entry that is there** when a change continues one already listed.
+- **Breaking** takes every rename, removal and changed default or output, with what to use instead. No `Breaking:`
+  or `Fixed:` prefixes: the section says it.
+- **Fixed** is for what was wrong in a release. A fix to something still unreleased changes its entry under Added.
+- **Say what is not validated** against a real signal or radio.
+
 ## CI and releases
 
 | Workflow | When | Does |
 |---|---|---|
-| `tests.yml` | push to `main` / `dev`, pull requests | the suite on Python 3.12-3.14, Ubuntu and Windows; without rpps; ruff; sdist → wheel in a clean venv (with the web assets); the docs build |
+| `tests.yml` | push to `main` / `dev`, pull requests | the suite on Python 3.12-3.14, Ubuntu and Windows; without rpps; ruff; sdist → wheel in a clean venv (with the web assets); `docker/Dockerfile.source`; the docs build |
 | `deploy-docs.yml` | push to `main` | `python tools/builder.py -d` (Zensical) to GitHub Pages |
-| `python-publish.yml` | a GitHub release | builds, checks the tag against the version, publishes to PyPI |
+| `python-publish.yml` | a GitHub release | builds, checks the tag against the version, publishes to PyPI, then builds `docker/Dockerfile` from it |
 | `deploy-executable.yml` | a GitHub release | the pyinstaller executable for Linux and Windows, attached to the release |
 
-To release: move CHANGELOG.md's "Unreleased" under the new version (every rename or removal under **Breaking**, with
-what replaces it); `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
+To release: check CHANGELOG.md's section against [Changelog](#changelog) and give its "(Unreleased)" heading its
+date; `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
 `src/pyspecan/__init__.py`, commits, does not tag); merge to `main`; publish a GitHub release tagged exactly `v<version>`.
 
 pysdrlib and rpps release first: CI and `pip install pyspecan[dsp]` take them from PyPI, so the lower bounds in
 `pyproject.toml` (`pysdrlib>=`, `rpps>=`) must name released versions that have everything pyspecan calls.
+
+A release also changes the versions `docker/Dockerfile` installs (pyspecan, and the rpps and pysdrlib it works with), by
+hand: `tests/test_docker.py` fails once the CHANGELOG dates a release the file doesn't install.
 
 The standalone executable builds locally with `pip install ".[tk]" pyinstaller`, then
 `pyinstaller --distpath dist --workpath build src/build.spec` and `./dist/pyspecan`.

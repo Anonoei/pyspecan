@@ -38,7 +38,7 @@ class SinkLive(Sink):
         v = self.ctrl.view
         radio = self.ctrl.sink.status() or {}
         control = radio.get("control", "local")
-        label = {"local": "Radio on this machine", "controlling": "Controlling", "watching": "Watching (controlled elsewhere)"}[control]
+        label = {"none": "Choose a radio", "local": "Radio on this machine", "controlling": "Controlling", "watching": "Watching (controlled elsewhere)"}[control]
         extra = f" - {radio['lag']*1000:.0f} ms behind" if radio.get("lag", 0) > 0.1 else ""
         v.sink.cl_lbl_status.config(text=f"{label}: {radio.get('device', '')}{extra}")
         if radio.get("inverted"):
@@ -49,7 +49,7 @@ class SinkLive(Sink):
         v.sink.set_antennas(list(self.antennas), next((a["label"] for a in ants if a["selected"]), None))
         v.sink.cl_cb_ant.config(state="disabled" if control == "watching" else "readonly")
         v.sink.cl_btn_claim.config(text="Release" if control == "controlling" else "Claim",
-                                   state="normal" if control != "local" else "disabled")
+                                   state="normal" if control in ("controlling", "watching") else "disabled")
         tunable = "disabled" if control == "watching" else "normal" # it can only be looked at, not told what to do
         for w in (v.cl_ent_fs, v.cl_ent_cf, v.sink.cl_ent_rx, *v.sink.cl_stage_ents.values()):
             w.config(state=tunable)

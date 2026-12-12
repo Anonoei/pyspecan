@@ -372,17 +372,18 @@ def test_hover_shows_frequency_and_level_under_the_cursor(page):
     pid = _psd_id(page)
     page.wait_for_function("(id) => runtime[id].geom && runtime[id].geom[0]", arg=pid)
     def readout_pixels():
-        # the label box is in the top right of the plot area, its text is drawn in #eee
+        # the label box is in the top right of the plot area (where other readouts may already be drawn)
         return page.evaluate("""(id) => { const rt = runtime[id], g = rt.geom[0], c = rt.canvas, dpr = c.width / parseFloat(c.style.width);
-            const d = c.getContext('2d').getImageData(Math.round((g.x0 + g.w - 190) * dpr), Math.round(g.y0 * dpr), Math.round(190 * dpr), Math.round(60 * dpr)).data;
-            let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] >= 0xe0 && d[i+1] >= 0xe0 && d[i+2] >= 0xe0) n++; return n; }""", pid)
+            return Array.from(c.getContext('2d').getImageData(Math.round((g.x0 + g.w - 190) * dpr), Math.round(g.y0 * dpr), Math.round(190 * dpr), Math.round(60 * dpr)).data); }""", pid)
+    def changed(a, b):
+        return sum(1 for i in range(0, len(a), 4) if a[i:i + 3] != b[i:i + 3])
     page.mouse.move(5, 5) # away from the plot
     page.wait_for_timeout(300)
     base = readout_pixels() # whatever else is drawn in that corner
     page.mouse.move(*_px(page, pid, 20_000, 0.5))
     page.wait_for_timeout(300)
     assert page.evaluate("(id) => runtime[id].hover === true", pid)
-    assert readout_pixels() > base + 100
+    assert changed(readout_pixels(), base) > 100
     page.mouse.move(5, 5)
     page.wait_for_function("(id) => !runtime[id].hover", arg=pid)
     page.wait_for_timeout(200)
@@ -724,3 +725,26 @@ def test_the_rbw_field_of_a_plot_has_unit_keys_too(page):
     rbw = page.locator("#inspector .control-group:has(label:text-is('RBW')) input")
     rbw.focus()
     assert page.locator(".unit-bar").is_visible() and "k" in page.locator(".unit-bar button").all_inner_texts()
+
+def test_spectrogram_level_scale_drags_the_color_range(page):
+    stop(page)
+    sid = page.evaluate("Object.keys(state.plots).find((k) => state.plots[k].name === 'Spectrogram')")
+    if sid is None:
+        page.evaluate("plotOp('add', {name: 'Spectrogram'})")
+        page.wait_for_function("Object.keys(state.plots).some((k) => state.plots[k].name === 'Spectrogram')")
+        sid = page.evaluate("Object.keys(state.plots).find((k) => state.plots[k].name === 'Spectrogram')")
+    page.click("#btn-next")
+    page.wait_for_function("(id) => runtime[id].geom && runtime[id].geom[0] && runtime[id].geom[0].scale", arg=sid)
+    def handle(which):
+        return page.evaluate("""([id, which]) => { const rt = runtime[id], s = rt.geom[0].scale, lv = rt.frame.axes[0].levels,
+            r = rt.canvas.getBoundingClientRect(), v = lv[which];
+            return [r.left + s.x + s.w / 2, r.top + s.y + (1 - (v - s.rlo) / (s.rhi - s.rlo)) * s.h, v]; }""", [sid, which])
+    assert page.evaluate("(id) => state.plots[id].settings.color_max", sid) == "auto"
+    hx, hy, hi = handle("hi")
+    _drag(page, (hx, hy), (hx, hy + 30)) # the top handle down: a lower color max
+    page.wait_for_function("([id, hi]) => parseFloat(state.plots[id].settings.color_max) < hi - 1", arg=[sid, hi]) # pressing sends where it is, the release where it went
+    got = float(page.evaluate("(id) => state.plots[id].settings.color_max", sid))
+    page.wait_for_function("([id, v]) => Math.abs(runtime[id].frame.axes[0].levels.hi - v) < 0.2", arg=[sid, got]) # the plot drew it
+    lx, ly, _ = handle("lo")
+    page.mouse.dblclick(lx, ly) # both back to auto
+    page.wait_for_function("(id) => state.plots[id].settings.color_max === 'auto' && state.plots[id].settings.color_min === 'auto'", arg=sid)

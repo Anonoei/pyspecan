@@ -323,7 +323,8 @@ def test_clicking_a_found_signal_selects_it(app):
              and any(b.edit and not b.owner for b in pane.keep["frame"].axes[0].bands))
     box = next(b for b in pane.keep["frame"].axes[0].bands if b.edit and not b.owner)
     centre = (box.lo + box.hi) / 2
-    level = (box.ylo + box.yhi) / 2
+    ax = pane.keep["frame"].axes[0] # the part of the box on screen (a noiseless capture's floor keeps the tone over the top)
+    level = (max(box.ylo, ax.ymin) + min(box.yhi, ax.ymax)) / 2
     _mouse(pane, "button_press_event", centre, level)
     _mouse(pane, "button_release_event", centre, level) # a click: nothing moved
     assert abs(float(app.plots.globals["dsp_freq"]) - centre) < 1.0
@@ -492,3 +493,25 @@ def test_a_tcp_iq_stream_shows_its_sender_and_the_rate_it_arrives_at():
         stop.set()
         ctrl.quit()
         srv.close()
+
+def _scale_mouse(pane, kind, level, dblclick=False):
+    """A matplotlib mouse event at `level` on the level scale beside the pane's first axis"""
+    from matplotlib.backend_bases import MouseEvent
+    ax = pane.plotter.ax(("scale", 0)).ax
+    x, py = ax.transData.transform((0.5, level))
+    ax.figure.canvas.callbacks.process(kind, MouseEvent(kind, ax.figure.canvas, x, py, button=1, dblclick=dblclick))
+
+def test_spectrogram_level_scale_drags_the_color_range(app):
+    add(app, "Spectrogram")
+    sid = ids(app)["Spectrogram"]
+    app.command("next"); app.command("next")
+    pane = app.panels.panes[sid]
+    wait_for(app, lambda: pane.keep.get("frame") is not None and not pane.dirty)
+    assert pane.plotter.has_ax(("scale", 0)) and pane.plotter.ax(("scale", 0)).art("hist") is not None
+    lv = pane.keep["frame"].axes[0].levels
+    _scale_mouse(pane, "button_press_event", lv.hi)
+    _scale_mouse(pane, "motion_notify_event", lv.hi - 15)
+    _scale_mouse(pane, "button_release_event", lv.hi - 15)
+    assert float(app.plots.get(sid).color_max) == pytest.approx(lv.hi - 15, abs=1.0)
+    _scale_mouse(pane, "button_press_event", lv.lo, dblclick=True) # both back to auto
+    assert app.plots.get(sid).color_max == "auto" and app.plots.get(sid).color_min == "auto"

@@ -48,6 +48,19 @@ Spectrogram, RT Spectrogram, 3D Spectrogram (a waterfall of lines), Surface Spec
 surface colored by level), Scalogram (a wavelet transform: frequency on a log axis against time, sharp in time at high
 frequencies, in frequency at low ones).
 
+The spectrograms' colors span **Color min** to **Color max** (Level group), and a level outside them is clipped to the
+darkest or brightest color. "auto" follows the ref level (max) and 10 divisions under it (min). The **fit levels**
+action sets both from the history: min at the noise floor, max at the strongest peak. A change of levels colors the
+history again, nothing is lost.
+
+Beside the image, the **level scale** shows what the history holds: a histogram of its levels, each bar in the color its
+level gets, the color map, and a handle at Color min and Color max. Drag a handle (a press on the scale moves the nearer
+one there) to set it, the image recolors as you go; a double click sets both back to auto.
+
+The y axis is time back from the newest row, 0 at the top. A row is the time between two refreshes (a block, or "Update
+every" of them), measured on the stream. **History** is a number of rows (`256`) or the time they are to span (`10s`,
+`500ms`): the rows follow the time a row takes, up to 4096, and the readout gives both.
+
 ## Time domain
 
 IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, and Autocorrelation.
@@ -206,6 +219,22 @@ the terminator and turn **Noise correction** on: channel power, ACPR, OBW and th
 bin by bin in linear power. The drawn traces stay as measured. The readout says how far over the noise the strongest bin
 is (under 3 dB the correction cannot be trusted), and a bin under the noise is held 20 dB below what was measured. The noise
 is dropped when the level unit changes, and it is not part of a saved state.
+
+## Flatness correction
+
+A radio's band is not flat: the filters ahead of its ADC and in its decimation roll off toward the edges of the sample
+rate, so a flat noise floor slopes down at both ends of the span. Terminate the input (or tune to a band with nothing in
+it), let trace 1 average, and press **store flat** on a PSD: it fits a smooth response to the trace (a wide running median
+ignores narrow carriers), 0 dB in the middle of the band. With **Flatness correction** on (Calibration settings, on by
+default, `--no-flat_corr` to start without it) the spectrum plots have it taken out: PSD, persistence, spectrograms,
+Sweep, the EMI Scan's sweep (not its final measurement), Dual Gain and Cross Spectrum.
+It belongs to the sample rate, radio, channel and filter (or file) it was measured through, and is not applied to another.
+A second store through the correction refines it; **clear flat** forgets it.
+
+It belongs to the sample rate it was measured at (another rate is another filter): at another rate it is not applied and
+the readout says so. Only the shape is taken out, not noise, so the noise floor at the very edges rises with the correction,
+which is held at 20 dB. The two-channel plots are not corrected (the second channel has filters of its own), and the
+response is not part of a saved state.
 
 ## Detectors and CISPR weighting
 

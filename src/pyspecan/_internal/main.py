@@ -9,12 +9,13 @@ from ..specan import SpecAn
 
 
 def _list_radios(kwargs):
-    from ..model.sink.options import request
+    from pysdrlib.options import request
+
     from ..model.sink.radios import list_devices, parse_servers, remote_target
-    target = remote_target(request(kwargs).target) # -d radiohost/ and --remote radiohost both name the server
+    target = remote_target(request(kwargs, kwargs.get("device")).target) # -d radiohost/ and --remote radiohost both name the server
     servers = kwargs.get("servers")
-    address = [target.server] if target is not None else []
-    print("\n".join(list_devices(address + parse_servers(servers))))
+    address = [target.server] if target is not None and target.server is not None else []
+    print("\n".join(list_devices(address + parse_servers(servers), not kwargs.get("no_local"))))
 
 def _main(ns: argparse.Namespace):
     kwargs = vars(ns)

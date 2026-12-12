@@ -109,11 +109,10 @@ class WaveformID(DSPPlot):
     def spectrum_axis(self, x: np.ndarray, Fs: float, f0: float) -> Axis:
         n = SPECTRUM_BINS if len(x) >= SPECTRUM_BINS else 1 << max(4, int(np.log2(max(len(x), 16))) - 1)
         p = welch(x, n)
-        if self.spec is None or len(self.spec) != n:
-            self.spec = p
-        else:
-            self.spec = self.decay * self.spec + (1 - self.decay) * p # type: ignore
-        db = 10 * np.log10(np.maximum(self.spec, 1e-30))
+        if self.spec is not None and len(self.spec) == n:
+            p = self.decay * self.spec + (1 - self.decay) * p # type: ignore
+        self.spec = p
+        db = 10 * np.log10(np.maximum(p, 1e-30))
         f = f0 + (np.arange(n) - n // 2) * (Fs / n)
         top = float(np.ceil(db.max() / 10) * 10 + 5)
         return Axis(xmin=f[0], xmax=f[-1], xfmt="freq", ymin=top - 80, ymax=top, ylabel="dB",

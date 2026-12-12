@@ -24,7 +24,7 @@
             <input type="range" id="sld-samp" min="0" max="1" value="0" title="where in the file: drag to jump">
             <span id="lbl-time" class="muted" title="where in the file / its length"></span>
         </span>
-        <button id="btn-overload" class="overload-badge" title="the input is too strong: click to find the highest gain that does not clip" hidden>⚠ Overload</button>
+        <button id="btn-overload" class="overload-badge" title="the input is too strong: click to set auto gain (the least with about the best SNR, below clipping)" hidden>⚠ Overload</button>
         <span id="lbl-message" class="warning"></span>
         <span class="right">
             <span class="add-menu">
@@ -55,7 +55,7 @@
                 <summary>Source</summary>
                 <div class="section-body">
                     <div class="radio-only" hidden>
-                        <div class="control-group"><label for="sel-radio">Radio</label><select id="sel-radio" title="the radios this machine and the server have"></select></div>
+                        <div class="control-group"><label for="sel-radio">Radio</label><select id="sel-radio" title="the radios attached to the pyspecan server, and those of the pysdrlib servers it knows"></select></div>
                         <div class="path muted" id="lbl-radio"></div>
                         <div class="control-group" id="grp-antenna" hidden><label for="sel-antenna">Antenna</label><select id="sel-antenna" title="the radio's receive antenna ports, and what is fitted on each"></select></div>
                         <div class="control-group"><button id="btn-claim">Claim</button><button id="btn-reconnect" title="connect to the radio again">Reconnect</button></div>
@@ -84,7 +84,7 @@
                         <span id="lbl-meter" class="muted"></span>
                     </div>
                     <div id="lbl-overload" class="overload" role="alert" hidden></div>
-                    <div class="control-group"><button id="btn-autogain" title="the highest gain that does not clip what is there now (pysdrlib's find_gain)">Auto gain</button></div>
+                    <div class="control-group"><button id="btn-autogain" title="the least gain with about the best SNR for what is there now, below clipping">Auto gain</button></div>
                     <div id="radio-options"></div>
                 </div>
             </details>

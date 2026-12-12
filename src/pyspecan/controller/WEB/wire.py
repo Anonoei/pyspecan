@@ -31,7 +31,7 @@ import zlib
 
 import numpy as np
 
-from ...plots.frame import Frame, Image, Surface, Trace
+from ...plots.frame import Frame, Image, Surface, Trace, levels_dict
 
 _TYPES = {"f8": "<f8", "f4": "<f4", "u1": "u1", "q2": "<i2", "d2": "<i2"}
 Q_STEP = 0.01    # q2's finest step
@@ -138,7 +138,9 @@ def _axis(ax) -> dict:
         im: Image = ax.image
         data = np.asarray(im.data, dtype=np.uint8)
         d["image"] = {"data": data, "rows_in": data.shape[0], "cols": data.shape[1], "cmap": im.cmap,
-                      "scroll": im.scroll, "rows": im.rows, "clear": im.clear}
+                      "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span}
+    if ax.levels is not None:
+        d["levels"] = levels_dict(ax.levels)
     return d
 
 def _frame(f: Frame) -> dict:

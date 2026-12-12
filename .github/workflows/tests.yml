@@ -157,6 +157,24 @@ jobs:
           cd /tmp
           /tmp/clean/bin/python -c "import pyspecan"
 
+  # The image built from the checkout (docker/Dockerfile.source). The release's image installs from PyPI, so
+  # python-publish.yml builds that one, once there is a release
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check the compose files
+        run: |
+          docker compose -f docker/compose.yaml config -q
+          docker compose -f docker/compose.yaml -f docker/compose.source.yaml config -q
+      - run: docker compose -f docker/compose.yaml -f docker/compose.source.yaml build
+      - name: The web view answers
+        run: |
+          docker run -d --name pyspecan -p 127.0.0.1:8000:8000 pyspecan:source
+          curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/api/status || { docker logs pyspecan; exit 1; }
+
   docs:
     # Same build as deploy-docs (strict), so a broken docstring cross-reference or snippet path fails the pull request
     name: Docs build

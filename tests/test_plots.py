@@ -848,7 +848,9 @@ def test_linked_auto_ref_level_resolves_once():
     link = plots.get(a).link
     assert link.auto is not None
     assert frames[a].axes[0].ymax == link.auto
-    assert plots.get(b).resolve_ref(np.array([1000.0])) == link.auto # does not re-resolve
+    held = link.auto
+    assert plots.get(b).resolve_ref(np.array([held - 50.0])) == held # does not re-resolve lower
+    assert plots.get(b).resolve_ref(np.array([held + 5.0])) == link.auto > held + 5.0 # a peak over the top raises it for both
     plots.set(b, "ref_level", "auto")
     assert link.auto is None
 
@@ -1397,7 +1399,7 @@ def test_reference_trace_and_trace_math():
     model = FakeModel(nfft=1024)
     src = Source(model)
     p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, points=0, math="live - ref")
-    assert p.ACTIONS == ("store ref", "clear ref", "store noise", "clear noise")
+    assert p.ACTIONS == ("store ref", "clear ref", "store noise", "clear noise", "store flat", "clear flat")
     with pytest.raises(ValueError, match="nothing to store"):
         p.act("store ref")
     feed(src, model, _two_tones(4096))
@@ -2262,3 +2264,259 @@ def test_frequency_stability_reads_drift_and_the_allan_deviation():
     short = PLOTS.get("Frequency Stability")(src, bw="0")
     with pytest.raises(ValueError):
         short.update()
+
+def test_auto_ref_level_leaves_headroom_and_follows_a_max_hold():
+    model, src, plots, (a,) = _linked("PSD")
+    psd = plots.get(a)
+    psd.set("scale_div", 10.0)
+    assert psd.resolve_ref(np.array([-90.0, -20.0])) == -10.0 # a division over the peak, on a whole division
+    assert psd.resolve_ref(np.array([-90.0, -15.0])) == -10.0 # holds still under the top
+    assert psd.resolve_ref(np.array([-90.0, -5.0])) == 0.0    # a max hold climbing over the top raises it (the floor kept on)
+    assert psd.resolve_ref(np.array([-90.0, -40.0])) == 0.0   # the peak falling back does not lower it
+
+def test_vbw_keeps_the_ends_level():
+    rng = np.random.default_rng(0)
+    floor = -90 + rng.standard_normal((4, 1024)) # a flat noise floor: smoothing must not bend its ends
+    for smooth in (3.0, 10.0, 40.0):
+        got = vbw_rows(floor, smooth)
+        assert abs(got[:, :8].mean() - got[:, 500:524].mean()) < 0.5
+        assert abs(got[:, -8:].mean() - got[:, 500:524].mean()) < 0.5
+    slope = np.linspace(-100, -60, 512) # and a slope keeps its slope up to the edge
+    np.testing.assert_allclose(vbw_rows(slope, 10.0)[[0, -1]], slope[[0, -1]], atol=1.0)
+
+def test_spectrogram_color_range_clips_and_recolors_the_history():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    for _ in range(3):
+        feed(src, model, tone(4096))
+        frame = plots.update()[a]
+    ax = frame.axes[0]
+    assert ax.zmax - ax.zmin == 100.0 and ax.image.data.shape[0] == 1 # auto: the ref level and 10 divisions, a new row a tick
+    plots.set(a, "color_min", "-60")
+    plots.set(a, "color_max", "-20")
+    feed(src, model, tone(4096))
+    frame = plots.update()[a]
+    ax = frame.axes[0]
+    assert (ax.zmin, ax.zmax) == (-60.0, -20.0)
+    assert ax.image.clear and ax.image.data.shape[0] == 4 # the whole history again, in the new colors: nothing lost
+    feed(src, model, tone(4096))
+    assert plots.update()[a].axes[0].image.data.shape[0] == 1 # then one row a tick again
+    plots.set(a, "color_max", "-70") # under the min: a division over it
+    assert plots.get(a).level_range(np.array([0.0])) == (-60.0, -50.0)
+
+def test_fit_levels_spans_the_floor_to_the_peak():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    spg = plots.get(a)
+    with pytest.raises(ValueError):
+        spg.act("fit levels")
+    feed(src, model, tone(4096))
+    plots.update()
+    spg.act("fit levels")
+    rows = spg.history_levels().astype(np.float32)
+    assert spg.color_max >= rows.max() and spg.color_min <= np.percentile(rows, 2) <= spg.color_min + 1
+
+def test_store_flat_takes_the_roll_off_out_of_every_spectrum():
+    model, src, plots, (a, b) = _linked("PSD", "Spectrogram")
+    n = 8192
+    rng = np.random.default_rng(0)
+    taps = np.array([0.15, 0.7, 0.15])                  # a low pass: the band's edges roll off, 8 dB at fs/2
+    def block():
+        x = (rng.standard_normal(n + 2) + 1j * rng.standard_normal(n + 2)) * 0.01
+        return np.convolve(x, taps, mode="valid").astype(np.complex64)
+    def edges(trace):
+        return float(np.mean(trace[:32]) - np.median(trace[len(trace) // 4: 3 * len(trace) // 4]))
+    plots.set(a, "t1_mode", "average")
+    for _ in range(10):
+        feed(src, model, block())
+        plots.update()
+    psd = plots.get(a)
+    assert edges(psd.last) < -3
+    psd.act("store flat")
+    assert src.flatness is not None and src.flatness.edge_db() > 3
+    for _ in range(10):
+        feed(src, model, block())
+        frames = plots.update()
+    assert abs(edges(psd.last)) < 1.5
+    assert abs(edges(plots.get(b).last)) < 3 # the spectrogram too: one correction for every spectrum
+    assert any(k == "Flatness" for k, _ in frames[a].readout)
+    plots.set(a, "flat_corr", False)
+    feed(src, model, block())
+    plots.update()
+    assert edges(plots.get(b).last) < -3
+    psd.act("clear flat")
+    assert src.flatness is None
+
+def test_spectrogram_rows_are_time_and_history_can_be_a_time():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    block = tone(4096) # 4096 samples a block at FakeModel's rate: the time of a row
+    dt = len(block) / src.fs
+    feed(src, model, block)
+    im = plots.update()[a].axes[0].image
+    assert im.rows == 256 and im.span == pytest.approx(256 * dt)
+    plots.set(a, "max_count", f"{100 * dt}s")
+    for _ in range(3):
+        feed(src, model, block)
+        frame = plots.update()[a]
+    im = frame.axes[0].image
+    assert im.rows == 100 and im.span == pytest.approx(100 * dt) # the rows that span the time asked
+    assert dict(frame.readout)["History"].startswith("100 rows")
+    for bad in ("0", "5000", "soon"):
+        with pytest.raises(ValueError):
+            plots.set(a, "max_count", bad)
+
+def test_spectrogram_level_scale_counts_its_history():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    plots.set(a, "max_count", "3")
+    for _ in range(5):
+        feed(src, model, tone(4096))
+        ax = plots.update()[a].axes[0]
+    lv, spg = ax.levels, plots.get(a)
+    assert sum(lv.counts) == 3 * 1024 # the three rows kept, every bin of them: the older ones left the count
+    assert lv.edit == ("color_min", "color_max") and (lv.lo, lv.hi) == (ax.zmin, ax.zmax)
+    rows = spg.history_levels().astype(np.float32)
+    assert lv.start <= rows.min() and lv.start + lv.step * len(lv.counts) >= rows.max()
+    lo, hi = lv.range()
+    assert lo < min(lv.lo, lv.start) and hi > lv.hi
+
+def test_auto_top_keeps_the_noise_floor_on_screen():
+    from pyspecan.plots.freq import auto_top, noise_floor
+    def top_of(y, div):
+        return auto_top(float(y.max()), noise_floor(y), div)
+    rng = np.random.default_rng(0)
+    def trace(peak, floor):
+        y = floor + 2 * rng.standard_normal(1024)
+        y[500:504] = peak
+        return y
+    for div in (10.0, 5.0, 2.0):
+        for peak, floor in ((-20, -100), (-60, -105), (-62, -100), (-40, -70)):
+            y = trace(peak, floor)
+            top = auto_top(float(y.max()), noise_floor(y), div)
+            assert top - 10 * div <= np.percentile(y, 5) - 0.5 * div + 1e-9 # the floor always shows
+            if y.max() + 0.5 * div - np.percentile(y, 5) <= 9.5 * div: # they fit: the peak too
+                assert top > y.max()
+    assert top_of(trace(-20, -100), 10.0) == -10.0 # room for both: a division over the peak, on a division
+    assert top_of(trace(-20, -100), 5.0) < -20        # no room: the floor stays, the peak goes over the top
+
+def test_auto_ref_follows_the_floor_down_and_rises_no_further_than_it_allows():
+    model, src, plots, (a,) = _linked("PSD")
+    psd = plots.get(a)
+    psd.set("scale_div", 5.0)
+    rng = np.random.default_rng(2)
+    floor = lambda lvl, peak=None: np.concatenate([lvl + rng.standard_normal(1000), [] if peak is None else [peak]])
+    top = psd.resolve_ref(floor(-90, -60))
+    assert top - 50 < -92
+    assert psd.resolve_ref(floor(-90, -60)) == top # holds
+    low = psd.resolve_ref(floor(-120, -60))        # the floor fell under the bottom: fit again
+    assert low - 50 < -122
+    assert psd.resolve_ref(floor(-120, -10)) - 50 < -122 # a peak far over: the floor still shows
+
+def test_auto_ref_fits_again_when_the_scale_changes():
+    model, src, plots, (a,) = _linked("PSD")
+    rng = np.random.default_rng(1)
+    def block():
+        x = (rng.standard_normal(8192) + 1j * rng.standard_normal(8192)) * 1e-3
+        return (x + 0.0015 * np.exp(2j * np.pi * 0.1 * np.arange(8192))).astype(np.complex64) # ~40 dB over the floor
+    feed(src, model, block())
+    plots.update()
+    plots.set(a, "scale_div", 5.0)
+    feed(src, model, block())
+    ax = plots.update()[a].axes[0]
+    drawn = np.concatenate([np.asarray(t.y) for t in ax.traces])
+    assert drawn.max() - np.percentile(drawn, 5) < 45 # they fit 10 divisions of 5 dB
+    assert ax.ymax > drawn.max() and ax.ymin < np.percentile(drawn, 5) # peak and floor both on screen at 5 dB/div
+
+def test_persistence_auto_keeps_the_noise_floor_on_screen():
+    model, src, plots, (a,) = _linked("Persistence")
+    plots.set(a, "scale_div", 5.0)
+    rng = np.random.default_rng(3)
+    for _ in range(3):
+        x = (rng.standard_normal(8192) + 1j * rng.standard_normal(8192)) * 1e-3
+        feed(src, model, (x + 0.5 * np.exp(2j * np.pi * 0.1 * np.arange(8192))).astype(np.complex64)) # 80 dB over the floor
+        ax = plots.update()[a].axes[0]
+    from pyspecan.plots.source import RT
+    rows = plots.get(a).smooth(plots.get(a).psd_rows(RT, smooth=False))
+    assert rows.max() - np.percentile(rows, 5) > 50          # they can not both fit 10 divisions of 5 dB
+    assert ax.ymin < np.percentile(rows, 5)                   # the floor is on screen, the tone over the top
+
+# --- 0.9.0 regressions --- #
+def _noise(n=4096, level=0.01, seed=0):
+    rng = np.random.default_rng(seed)
+    return ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) * level).astype(np.complex64)
+
+def test_a_redraw_adds_no_spectrogram_row():
+    for name in ("Spectrogram", "3D Spectrogram", "Surface Spectrogram"):
+        model = FakeModel(nfft=64)
+        src = Source(model)
+        plot = PLOTS.get(name)(src)
+        for _ in range(5):
+            feed(src, model, tone(256))
+            plot.update()
+        for lo in range(10): # stopped, dragging Color min
+            plot.set("color_min", f"{-100 - lo}")
+            frame = plot.update()
+        assert len(plot.history_levels()) == 5, name
+        if name == "Spectrogram":
+            assert frame.axes[0].image.clear and len(frame.axes[0].image.data) == 5 # the whole history, not appended again
+
+def test_a_gap_between_renders_does_not_cut_a_spectrogram_history_in_time():
+    model = FakeModel(fs=1000.0, nfft=64)
+    model.sink = type("S", (), {"block_index": 0, "block_time": None, "front_end": lambda self: (),
+                                "level_calibration": lambda self: None})()
+    src = Source(model)
+    plot = PLOTS.get("Spectrogram")(src, max_count="10s")
+    def block(render=True):
+        model.sink.block_index += 100 # 0.1 s a block
+        feed(src, model, tone(100))
+        if render:
+            plot.update()
+    for _ in range(80):
+        block()
+    for _ in range(300): # another tab shown for 30 s
+        block(render=False)
+    for _ in range(5):
+        block()
+    assert len(plot.history_levels()) == 85 and plot.history_rows() == 100
+
+def test_linked_psd_and_spectrogram_agree_on_the_auto_ref_level_when_their_floors_differ():
+    model, src, plots, (a, b) = _linked("PSD", "RT Spectrogram")
+    plots.link(a, b)
+    plots.set(a, "scale_div", 5.0)
+    seen = []
+    for i in range(10):
+        feed(src, model, (np.exp(2j * np.pi * 100 * np.arange(4096) / 1000) + _noise(level=1e-3, seed=i)).astype(np.complex64))
+        frames = plots.update()
+        seen.append((frames[a].axes[0].ymax, frames[b].axes[0].zmax))
+    assert len(set(seen[2:])) == 1 and seen[-1][0] == seen[-1][1], seen
+
+def test_store_flat_leaves_the_transducer_table_in_the_levels(tmp_path):
+    table = tmp_path / "t.csv"
+    table.write_text("-500,0\n500,20\n")
+    model = FakeModel(nfft=1024)
+    src = Source(model)
+    from pyspecan.plots.base import default_globals
+    psd = PLOTS.get("PSD")(src, unit="dBm", globals={**default_globals(), "transducer": str(table)})
+    feed(src, model, _noise(65536))
+    psd.update()
+    slope = lambda: float(np.mean(psd.last[-64:]) - np.mean(psd.last[:64]))
+    before = slope()
+    psd.act("store flat")
+    feed(src, model, _noise(65536))
+    psd.update()
+    assert before > 15 and slope() == pytest.approx(before, abs=3)
+
+def test_a_flatness_is_not_applied_to_another_front_end():
+    model = FakeModel(nfft=1024)
+    front = ["radio a"]
+    model.sink = type("S", (), {"block_index": None, "block_time": None, "front_end": lambda self: (front[0],),
+                                "level_calibration": lambda self: None})()
+    src = Source(model)
+    psd = PLOTS.get("PSD")(src)
+    feed(src, model, _noise(8192))
+    psd.update()
+    psd.act("store flat")
+    assert src.flat_gain(src.fs, 1024) is not None
+    front[0] = "radio b"
+    assert src.flat_gain(src.fs, 1024) is None
+    feed(src, model, _noise(8192))
+    assert "not applied" in _readout(psd.update())["Flatness"]
+    front[0] = "radio a"
+    assert src.flat_gain(src.fs, 1024) is not None

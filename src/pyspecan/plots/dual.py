@@ -32,7 +32,7 @@ class PairPlot(FreqPlot):
         """(k, nfft) psd of this block's frames of a channel; the second on the first's scale (its gain difference added)"""
         cal, ext = self.calibration()
         n = self.plot_nfft()
-        psd = self.with_factor(self.source.psd(SWEPT, self.window, self.unit, cal, ext, nfft=n, second=second))
+        psd = self.with_factor(self.source.psd(SWEPT, self.window, self.unit, cal, ext, nfft=n, second=second, flat=self.flat_corr)) # type: ignore
         if second and self.source.gain_offset_b is not None:
             psd = psd + self.source.gain_offset_b
         return psd
@@ -148,14 +148,15 @@ class CrossSpectrum(PairPlot):
             b = self.source.spectra(SWEPT, self.window, n, second=True)
             if len(a) and len(b) and len(a) == len(b):
                 self.cross.add(a, b)
-        if self.cross.sxy is None:
+        sxx = self.cross.sxx # set with sxy
+        if self.cross.sxy is None or sxx is None:
             return None
         fs = self.source.fs
         cal, ext = self.calibration()
         # |Sxy| has the units of a power spectrum: scale its square root as the amplitude of one
         win = windows.window(self.window, n)
-        power = self.with_factor(units.scale(np.sqrt(self.cross.power)[None], fs, win, self.unit, cal, ext)[0])
-        own = self.with_factor(units.scale(np.sqrt(self.cross.sxx)[None], fs, win, self.unit, cal, ext)[0])
+        power = self.with_factor(self.flatten(units.scale(np.sqrt(self.cross.power)[None], fs, win, self.unit, cal, ext)[0], fs))
+        own = self.with_factor(self.flatten(units.scale(np.sqrt(sxx)[None], fs, win, self.unit, cal, ext)[0], fs))
         self.last = power
         btm, top = self.y_range(np.maximum(power, own))
         fmin, fmax = self.source.freq_range()

@@ -7,12 +7,15 @@ new place means re-creating the panes; what a plot must keep across that lives i
 """
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
+from typing import Any, Literal
 
 from ... import logger
 from ...plots import tree
 from ...view.tkGUI.panels import Panel, PanelView
 from .inspector import Inspector
 from .plot import PlotPane
+
+Edge = Literal["left", "right", "above", "below"] # the side of a plot another is docked on
 
 BAR = 10 # [px] thickness of the drop indicator
 
@@ -112,7 +115,7 @@ class PanelController:
         self.panel.update_layout()
         self.place_sashes()
 
-    def _build(self, node, parent, path: list[int]) -> tk.Misc:
+    def _build(self, node, parent, path: list[int]) -> tk.Widget:
         if not tree.is_split(node):
             return self._add_pane(parent, node)
         pw = ttk.PanedWindow(parent, orient=tk.HORIZONTAL if node.dir == "h" else tk.VERTICAL)
@@ -122,7 +125,7 @@ class PanelController:
         self.splits.append((pw, list(path), node))
         return pw
 
-    def _add_pane(self, parent, pid: str) -> tk.Misc:
+    def _add_pane(self, parent, pid: str) -> tk.Widget:
         frame = ttk.Frame(parent)
         pane = Panel(self, frame)
         keep = self.keep.setdefault(pid, {})
@@ -253,7 +256,7 @@ class PanelController:
         self.select(pid)
         self.drag = {"pid": pid, "drop": None}
 
-    def drop_target(self, x: int, y: int):
+    def drop_target(self, x: int, y: int) -> tuple[Literal["tab"], int, None] | tuple[str, Edge, tk.Misc] | None:
         """(plot id, where, frame) for the pointer at root coordinates over another plot, ("tab", index, None) over a
         tab, None elsewhere"""
         if self.drag is None:
@@ -268,19 +271,19 @@ class PanelController:
             return None
         w, h = max(widget.winfo_width(), 1), max(widget.winfo_height(), 1)
         fx, fy = (x - widget.winfo_rootx()) / w, (y - widget.winfo_rooty()) / h
-        edges = {"left": fx, "right": 1 - fx, "above": fy, "below": 1 - fy}
-        return self.frames[widget], min(edges, key=edges.get), widget # the nearest edge
+        edges: dict[Edge, float] = {"left": fx, "right": 1 - fx, "above": fy, "below": 1 - fy}
+        return self.frames[widget], min(edges, key=edges.__getitem__), widget # the nearest edge
 
     def _drag_move(self, event):
         if self.drag is None:
             return
         self.ctrl.view.root.configure(cursor="fleur")
         target = self.drag["drop"] = self.drop_target(event.x_root, event.y_root)
-        if target is None or target[0] == "tab":
+        if target is None or target[2] is None: # nothing, or a tab: no bar
             self.overlay.place_forget()
             return
         _, where, frame = target # an opaque bar on the edge the plot will go to, tk widgets can't be see-through
-        bar = {
+        bar: dict[str, Any] = {
             "left": dict(relx=0, rely=0, relheight=1, width=BAR, anchor=tk.NW),
             "right": dict(relx=1, rely=0, relheight=1, width=BAR, anchor=tk.NE),
             "above": dict(relx=0, rely=0, relwidth=1, height=BAR, anchor=tk.NW),

@@ -70,7 +70,7 @@ class Scalogram(Plot):
                 hi = int(np.ceil((sd * c + 5 * sigma) / df))
                 k_ = np.arange(lo, hi + 1)
                 m = max(cols, 1 << int(np.ceil(np.log2(len(k_)))))
-                Y = np.zeros(m, complex)
+                Y = np.zeros(m, np.complex128)
                 Y[k_ % m] = X[k_ % n] * np.exp(-0.5 * ((k_ * df - sd * c) / sigma) ** 2) # m holds them: no index repeats
                 z = np.fft.ifft(Y)
                 w = (z.real ** 2 + z.imag ** 2) * (m / n) ** 2 # on m steps across the samples

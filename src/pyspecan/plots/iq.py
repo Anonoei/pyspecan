@@ -1,5 +1,6 @@
 """Time domain plots"""
 import numpy as np
+from numpy.typing import NDArray
 
 from ..utils import ComplexPMF
 from .base import About, Plot, plot
@@ -11,7 +12,7 @@ SETTING_COUNT = Setting("count", "Samples", "int", default=0, min=0, step=256, h
 
 class TimePlot(Plot):
     """Plots of the raw samples"""
-    def block(self) -> np.ndarray:
+    def block(self) -> NDArray[np.complex64]:
         """The most recent `count` samples of the block"""
         samps = self.source.samples
         n = self.count or self.source.nfft

@@ -58,11 +58,11 @@ class NetworkAnalyzer(ResponseMixin, DSPPlot):
         return [Axis(ylabel="Magnitude (dB)"), Axis(ylabel="Phase (deg)"), Axis(ylabel="Group delay")]
 
     def compute(self, sel, lk):
-        f, band = self.accumulate(lk)
+        f, band, sxr, srr = self.accumulate(lk)
         edge = (1 + lk.beta) * lk.baud / 2
         if band.sum() < 4:
             return self.empty([Axis(ylabel="Magnitude (dB)"), Axis(ylabel="Phase (deg)"), Axis(ylabel="Group delay")], sel, "too narrow")
-        H = self.sxr[band] / self.srr[band]
+        H = sxr[band] / srr[band]
         fb = f[band]
         mid = np.abs(fb) <= lk.baud / 4
         mag = 20 * np.log10(np.abs(H) + 1e-30)
@@ -113,7 +113,7 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
              "(rpps); the link's frequency response, tapered and inverse transformed",
         shows="The link's impulse response: the main path at 0, each echo by its delay and level",
         use=('Find multipath echoes and their delays', "Check a cable's or antenna's reflections"),
-        cost=12,
+        cost=6,
     )
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("resolution", "Points / symbol rate", "int", default=32, min=4, max=256, group="Display",
@@ -133,11 +133,11 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
 
     def compute(self, sel, lk):
         win, width, floor = self.TAPERS[self.taper] # type: ignore
-        f, band = self.accumulate(lk)
+        f, band, sxr, srr = self.accumulate(lk)
         nfft = len(f)
         idx = np.flatnonzero(band)
         H = np.zeros(nfft, complex)
-        H[idx] = self.sxr[idx] / self.srr[idx] * win(len(idx) + 2)[1:-1] # type: ignore
+        H[idx] = sxr[idx] / srr[idx] * win(len(idx) + 2)[1:-1]
         h = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(H)))
         main = int(np.argmax(np.abs(h)))
         h = np.roll(h, nfft // 2 - main) # the main path at 0
@@ -244,7 +244,8 @@ class CyclicSpectrum(DSPPlot):
                 self.prof = self.prof * self.decay + out["prof"] * (1 - self.decay) # type: ignore
                 self.coh = np.maximum(self.coh * self.decay, out["grid"]) # type: ignore
         readout = [*self.sel_readout(sel), *self.job.readout()]
-        if self.last is None:
+        prof, coh = self.prof, self.coh # set with last
+        if self.last is None or prof is None or coh is None:
             return Frame([Axis(xfmt="freq", ylabel="|SCF|")], title=self.TITLE, readout=readout)
         a, feat = self.last["a"], self.last["feat"]
         marks = []
@@ -261,10 +262,10 @@ class CyclicSpectrum(DSPPlot):
                 from rpps.analysis.spectrum.cyclic import ORDER_NAMES
                 readout.append(("Carrier", f"x^{feat.order} line, {ORDER_NAMES.get(feat.order, '')}, CFO {fmt_hz(feat.cfo)}"))
             readout.append(("Envelope", f"{feat.envelope:.2f} (1 constant, 2 Gaussian)"))
-        img = np.rint(self.coh / max(float(self.coh.max()), 1e-12) * 255).astype(np.uint8)[::-1] # type: ignore
+        img = np.rint(coh / max(float(coh.max()), 1e-12) * 255).astype(np.uint8)[::-1]
         return Frame([
             Axis(xmin=float(-Fs), xmax=float(Fs), xfmt="freq", ymin=0.0, ymax=1.05, xlabel="Cycle frequency", ylabel="|SCF| (rel)",
-                 traces=[Trace(self.prof, a, color=YELLOW, name="profile")], markers=marks),
+                 traces=[Trace(prof, a, color=YELLOW, name="profile")], markers=marks),
             Axis(xmin=float(-Fs), xmax=float(Fs), xfmt="freq", ymin=float(-Fs / 2), ymax=float(Fs / 2), yfmt="freq",
                  xlabel="Cycle frequency", ylabel="Frequency", image=Image(img, cmap=self.cmap)),
         ], title=self.TITLE, readout=readout)

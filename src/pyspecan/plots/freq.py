@@ -17,6 +17,30 @@ def to_psd(spectra: np.ndarray, fs: float, window: str = "blackman", unit: str =
     """(k, nfft) complex spectra of x * `window` -> dB in `unit`, corrected for the window's power"""
     return units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain_db)
 
+FLOOR_SAMPLE = 16384 # the most levels the noise floor's percentile is taken over (a persistence block holds 100k)
+
+
+def noise_floor(levels: np.ndarray) -> float:
+    """The noise floor of `levels` (finite): their 5th percentile, over an even subsample of a large set"""
+    v = levels.ravel()
+    if v.size > FLOOR_SAMPLE:
+        v = v[:: v.size // FLOOR_SAMPLE]
+    return float(np.percentile(v, 5))
+
+
+def auto_top(peak: float, floor: float, div: float, divs: int = 10) -> float:
+    """The top of a `divs` division level axis of `div` each that shows levels of this `peak` and noise `floor`
+    (`noise_floor`): a division over the peak, on a whole division, when that keeps the floor half a division off the bottom; else as high
+    as keeps it there (on a division when that still clears the peak by half of one). The floor is always on screen:
+    a peak too far over it to fit the divisions goes over the top (a larger scale shows both)"""
+    want = float(np.ceil((peak + div) / div) * div)
+    most = floor - 0.5 * div + divs * div # the highest top that keeps the floor on screen
+    if want <= most:
+        return want
+    on_div = float(np.floor(most / div) * div)
+    return on_div if on_div >= peak + 0.5 * div or most < peak + 0.5 * div else most
+
+
 class FreqPlot(Plot):
     """Plots with a frequency axis and a ref level / scale per division
 
@@ -45,7 +69,7 @@ class FreqPlot(Plot):
     def __init__(self, source, **kwargs):
         from .markers import MarkerSet  # markers import this module
         self.own_markers = MarkerSet()
-        self.last = None
+        self.last: np.ndarray | None = None # the latest full resolution trace
         self.marker_values: dict = {}
         super().__init__(source, **kwargs)
 
@@ -60,7 +84,7 @@ class FreqPlot(Plot):
         self.last = None
 
     def changed(self, key):
-        if key == "ref_level":
+        if key in ("ref_level", "scale_div"): # an auto level fits the divisions: other divisions, fit again
             self._auto = None
             if self.link is not None:
                 self.link.auto = None
@@ -84,7 +108,7 @@ class FreqPlot(Plot):
         the other plots this tick and read-only"""
         cal, ext = self.calibration()
         n = self.plot_nfft()
-        psd = self.source.psd(mode, self.window, self.unit, cal, ext, nfft=n, last=last)
+        psd = self.source.psd(mode, self.window, self.unit, cal, ext, nfft=n, last=last, flat=self.flat_corr) # type: ignore
         if self.has_factor():
             psd = psd + np.asarray(self.factor(self.bin_freqs(n))).astype(psd.dtype) # a copy: the rows are shared and read-only
         return self.smooth(psd) if smooth else psd
@@ -143,6 +167,12 @@ class FreqPlot(Plot):
             lin = lin / self.bin_rbw(y_db.shape[-1])
         return lin
 
+    def flatten(self, db: np.ndarray, fs: float) -> np.ndarray:
+        """`db` (bins on the last axis) at `fs` with the receiver's response taken out, as `psd_rows` does, for spectra a
+        plot transformed itself"""
+        gain = self.source.flat_gain(fs, db.shape[-1]) if self.flat_corr else None # type: ignore
+        return db if gain is None else db - gain.astype(db.dtype)
+
     def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:
         return [("RBW", fmt_hz(self.bin_rbw(n)))] + self.cal_readout()
 
@@ -185,6 +215,8 @@ class FreqPlot(Plot):
         """What the markers measure: the latest trace and what they may know of this plot"""
         from .markers import Context  # markers import this module
         trace = self.last
+        if trace is None:
+            raise ValueError("no trace yet: step or play first")
         return Context(trace, self.bin_freqs(len(trace)), self.source.fs, self.source.cf, self.unit, self.bin_rbw, self.density_lin,
                        shown=getattr(self, "last_shown", None), source=self.source, globals=self.globals)
 
@@ -217,24 +249,41 @@ class FreqPlot(Plot):
         frame.table = table
 
     def resolve_ref(self, values) -> float:
-        """The numeric ref level, "auto" is resolved from the first data seen"""
+        """The numeric ref level. "auto" is resolved from the first data seen (`auto_top`: the peak a division under
+        the top, the noise floor always on screen); it then holds still, rising when a peak goes over the top (a max
+        hold climbing) as far as the floor allows, and fitting again when the floor goes under the bottom. A change of
+        ref level or scale fits it again"""
         if self.ref_level != "auto":
             return self.ref_level
-        link, key = self.link, self.level_key()
-        if link is not None and link.auto is not None and link.auto_key == key:
-            return link.auto
-        if self._auto is not None and self._auto_key == key:
-            return self._auto
-        # the first of a link's members to render sets the level the others use, when their levels compare
-        vmax = float(np.nanmax(values)) if np.isfinite(values).any() else 0.0
-        auto = int(vmax * 0.9) if vmax < 0 else int(vmax * 1.1)
-        if link is not None and link.auto is None:
+        values = np.asarray(values)
+        finite = values[np.isfinite(values)]
+        key = self.level_key()
+        link = self.link if self.link is not None and (self.link.auto is None or self.link.auto_key == key) else None # shared
+        held = (link.auto if link is not None else self._auto if self._auto_key == key else None)
+        div = float(self.scale_div) # type: ignore
+        if not finite.size:
+            if held is not None:
+                return held
+            peak, floor = 0.0, 0.0
+        else:
+            peak, floor = float(finite.max()), noise_floor(finite)
+            if link is not None:
+                peak, floor = link.extremes(self, (key, self.unit), peak, floor)
+        if held is not None:
+            floor_off = floor < held - 10 * div # the floor went under the bottom: fit again, lower too
+            if not floor_off and not peak > held:
+                return held
+        # a link's members share one level, fitted to all of their peaks and floors when their levels compare
+        auto = auto_top(peak, floor, div) if finite.size else div
+        if held is not None and peak > held and not floor < held - 10 * div:
+            auto = max(auto, held) # a peak over the top raises it, as far as the floor allows: it never lowers it
+        if link is not None:
             link.auto, link.auto_key = auto, key
         else:
             self._auto, self._auto_key = auto, key
         return auto
 
-    def level_key(self):
+    def level_key(self) -> int | None:
         """What decides whether another plot's levels compare with this one's: a density does whatever the RBW, a
         power reads higher with a wider one, so plots linked with different RBWs each find their own auto ref level"""
         return None if units.is_density(self.unit) else self.plot_nfft()

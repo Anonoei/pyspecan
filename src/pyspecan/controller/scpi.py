@@ -22,7 +22,7 @@ The commands (`PLOT` below is the plot picked by the suffix):
     [SENSe:]WINDow:TYPE             PLOT's window                  UNIT:POWer               DBM | DBMV | DBUV | DBFS | ...
     DISPlay[:WINDow][:TRACe]:Y[:SCALe]:RLEVel | :PDIVision         PLOT's reference level and scale per division [unit, dB]
     PLOT:SETTING "key"[,value]      any plot setting (query with ?)
-    [SENSe:]RADio:OPTion "key"[,value]   one of the radio's controls (gain, gain:<stage>, gain_mode, bandwidth, ppm, clock, bias_t, dc, set:<name>); query with ?
+    [SENSe:]RADio:OPTion "key"[,value]   one of the radio's controls (gain, gain:<stage>, gain_mode, bandwidth, ppm, clock, lo_offset, dc, spectrum_inversion, set:<name>); query with ?
     TRACe[:DATA]? [TRACE1..4]       a trace's points in the plot's unit, comma separated, at full resolution
     CALCulate:MARKer:ADD "kind"     add a marker (peak, point, channel...), returns its id (M1)
     CALCulate:MARKer<m>:VALue? "level"   a number a marker measured; CALCulate:MARKer<m>:STATe OFF removes it
@@ -34,6 +34,8 @@ import re
 import socketserver
 import threading
 from collections import deque
+from collections.abc import Callable
+from typing import cast
 
 import numpy as np
 
@@ -144,7 +146,7 @@ class Scpi:
     def __init__(self, controller):
         self.c = controller
         self.errors: deque = deque(maxlen=20)
-        self.table: list[tuple[list[Node], object]] = []
+        self.table: list[tuple[list[Node], Callable]] = []
         for spec, fn in self.commands().items():
             self.table.append((parse_spec(spec), fn))
 
@@ -182,7 +184,7 @@ class Scpi:
         if not head:
             raise ScpiError(-102, "Syntax error")
         if head.startswith("*"):
-            words = [(head.upper(), None)]
+            words: list[tuple[str, int | None]] = [(head.upper(), None)]
         else:
             words = _words(head)
         args = split_args(rest)
@@ -413,8 +415,13 @@ class Scpi:
         }
 
 class _Handler(socketserver.StreamRequestHandler):
+    @property
+    def scpi_server(self) -> "ScpiServer":
+        """`server`, as the ScpiServer it is (socketserver types it as a BaseServer)"""
+        return cast("ScpiServer", self.server)
+
     def handle(self):
-        scpi = Scpi(self.server.controller) # an error queue of its own for each connection
+        scpi = Scpi(self.scpi_server.controller) # an error queue of its own for each connection
         self.request.settimeout(None)
         while True:
             raw = self.rfile.readline(MAX_LINE + 1)

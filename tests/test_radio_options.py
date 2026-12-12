@@ -52,7 +52,7 @@ def test_every_option_can_be_set_and_reads_back():
 def test_what_the_radio_refuses_is_said():
     sink = radio().sink
     try:
-        with pytest.raises(ValueError, match="unknown radio option"):
+        with pytest.raises(ValueError, match="no control"):
             sink.set_option("nope", 1)
         with pytest.raises(ValueError, match="no setting"):
             sink.set_option("set:nope", 1)
@@ -93,7 +93,7 @@ def test_the_controller_sets_options_and_says_what_it_did():
         c.set_radio("gain", "auto")
         c.setting("radio:dc", "off")
         assert c.message == "dc off"
-        with pytest.raises(ValueError, match="unknown radio option"):
+        with pytest.raises(ValueError, match="no control"):
             c.setting("radio:nope", 1)
     finally:
         c.quit()
@@ -116,7 +116,7 @@ def test_a_state_brings_the_controls_back_but_not_bias_t():
         c.setting(f"radio:{stage}", 10)
         saved = c.save_state()
         saved_options = json.loads(saved)["model"]["radio"]
-        assert saved_options["ppm"] == 4.0 and stage in saved_options and "gain" not in saved_options and "bias_t" not in saved_options
+        assert saved_options["ppm"] == 4.0 and stage in saved_options and "gain" not in saved_options and "set:bias_t" not in saved_options
         c.setting("radio:ppm", 0)
         c.load_state(saved)
         assert options(c.sink)["ppm"]["value"] == 4.0
@@ -130,7 +130,7 @@ def test_the_console_lists_and_sets_the_controls(capsys):
         out = capsys.readouterr().out
         assert "ppm 2" in out and "Reference error" in out and "DC correction" in out
         assert not ctrl.execute("radio nope 1")
-        assert "unknown radio option" in capsys.readouterr().out
+        assert "no control" in capsys.readouterr().out
         assert not ctrl.execute("radio ppm")
     finally:
         ctrl.quit()
@@ -329,5 +329,18 @@ def test_switching_channel_while_streaming_reads_the_other_one():
         for _ in range(3):
             assert sink.next(4096) or True
         assert sink.peak < strong / 5
+    finally:
+        sink.close()
+
+def test_an_lo_offset_is_kept_through_retunes():
+    sink = radio(Fs="1M", cf="100M", lo_offset="1.5M").sink
+    try:
+        assert options(sink)["lo_offset"]["value"] == 1.5e6 and sink.dev.get_rx_freq() == 100e6
+        sink.set_cf(100.01e6) # a step the DDC could pan to, which would undo the offset
+        assert sink.dev.get_rx_lo_offset() == 1.5e6 and sink.dev.get_rx_freq() == pytest.approx(100.01e6)
+        sink.set_option("lo_offset", "-750k")
+        assert options(sink)["lo_offset"]["value"] == -750e3 and sink.get_cf() == pytest.approx(100.01e6)
+        sink.set_option("lo_offset", "")
+        assert options(sink)["lo_offset"]["value"] == 0.0
     finally:
         sink.close()

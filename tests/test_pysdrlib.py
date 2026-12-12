@@ -1,5 +1,6 @@
 """What pyspecan takes from pysdrlib 0.5: file formats and SigMF, a live radio's RxMeta (lost and skipped samples),
 recording, and sweeping. Live parts run against pysdrlib's simulated radio"""
+import dataclasses
 import time
 
 import numpy as np
@@ -30,7 +31,7 @@ def test_the_format_comes_from_the_extension(tmp_path):
     x = tones()
     (x * 100).astype(np.complex64).view(np.float32).astype(np.int16).tofile(tmp_path / "c.cs16") # int16 I, Q
     sink = GetModel(Sink.FILE)(path=str(tmp_path / "c.cs16"), Fs="1M", nfft=256).sink
-    assert sink.get_fmt().name == "ci16t" and sink.max_samp == len(x) and not sink.note
+    assert sink.get_fmt().name == "ci16" and sink.max_samp == len(x) and not sink.note
     x.tofile(tmp_path / "c.cfile")
     sink.set_path(tmp_path / "c.cfile") # each file its own format
     assert sink.get_fmt().name == "cf32" and sink.max_samp == len(x)
@@ -48,9 +49,9 @@ def test_a_format_given_holds_for_every_file(tmp_path):
     tones().tofile(tmp_path / "a.cs16") # its name says ci16, it is really cf32
     sink = GetModel(Sink.FILE)(path=str(tmp_path / "a.cs16"), fmt="cf32", Fs="1M", nfft=256).sink
     assert sink.get_fmt().name == "cf32"
-    sink.set_fmt("ci8t")
+    sink.set_fmt("ci8")
     sink.set_path(tmp_path / "a.cs16")
-    assert sink.get_fmt().name == "ci8t"
+    assert sink.get_fmt().name == "ci8"
 
 def _sigmf(tmp_path, rate=2e6, freq=433.92e6):
     with FileSink(tmp_path / "rec.sigmf", rate=rate, freq=freq) as out:
@@ -130,12 +131,31 @@ def test_a_radio_that_is_gone_says_so(radio):
     with pytest.raises(ConnectionError, match="gone"):
         radio.sink.next(256)
 
-def test_a_spectrum_mirrored_by_the_chain_is_turned_back(radio):
+def test_a_spectrum_mirrored_by_the_chain_is_turned_back_by_pysdrlib(radio):
     sink = radio.sink
-    x = np.exp(2j*np.pi*0.1*np.arange(1000)).astype(np.complex64)
-    sink.dev.read = lambda count, **kw: (x[:count].copy(), RxMeta(index=0, count=count, freq=100e6, rate=1e6))
-    sink.inverted, sink.dc_block = True, False
-    assert sink.next(1000) and np.allclose(sink.samples, x.conj())
+    assert sink.dev.spectrum_inversion # pysdrlib's read conjugates where the chain mirrors (none on the sim: nothing done)
+    assert not sink.inverted() and not sink.status()["inverted"]
+
+def test_auto_is_the_first_antenna_and_the_default(radio, monkeypatch):
+    sink = radio.sink
+    ports = [{"port": "TX/RX", "antenna": "", "selected": False, "inverted": False, "label": "TX/RX"},
+             {"port": "RX2", "antenna": "", "selected": True, "inverted": False, "label": "RX2"}]
+    monkeypatch.setattr(live_mod, "radio_antennas", lambda dev, channel=0: [dict(a) for a in ports])
+    picked = []
+    monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
+    first, *rest = sink.antennas()
+    assert first["port"] == "auto" and first["selected"] and first["label"] == "auto (RX2)" and not any(a["selected"] for a in rest)
+    sink.set_antenna("TX/RX")
+    assert picked == ["TX/RX"] and not sink.antennas()[0]["selected"] and sink.antennas()[2]["selected"] # a port picked stays picked
+    sink.set_option("antenna", "auto") # the control goes through the sink, which knows it is auto again
+    assert picked[-1] == "auto" and sink.antennas()[0]["selected"]
+
+def test_the_views_follow_an_antenna_port_switched_on_a_retune(radio):
+    sink = radio.sink
+    switched = pysdrlib.base.stream.Event(offset=0, kind="antenna", value="RX2")
+    scripted(sink, [RxMeta(index=0, count=256, freq=100e6, rate=1e6), RxMeta(index=256, count=256, freq=100e6, rate=1e6, events=(switched,))])
+    assert sink.next(256) and not sink.take_changed()
+    assert sink.next(256) and sink.take_changed() and not sink.take_changed()
 
 # --- recording --- #
 def test_recording_keeps_every_sample_and_the_tuning(radio, tmp_path):
@@ -176,7 +196,7 @@ def test_a_path_with_a_format_records_that_format(radio, tmp_path):
         sink.next(256)
     n = sink.recorder.count
     sink.stop_record()
-    assert path.endswith("x.cs16") and pysdrlib.File(path).max_samp == n and pysdrlib.File(path).fmt.name == "ci16t"
+    assert path.endswith("x.cs16") and pysdrlib.File(path).max_samp == n and pysdrlib.File(path).fmt.name == "ci16"
 
 def test_a_failing_recording_stops_and_says_why_without_stopping_the_display(radio, tmp_path):
     sink = radio.sink
@@ -291,8 +311,11 @@ def test_the_sweep_plan_tiles_the_span_on_one_grid():
     centers, keep = plan(88e6, 108e6, 1e6, 1024)
     df = 1e6 / 1024
     assert keep % 2 == 0 and keep <= 0.8 * 1024
-    assert np.allclose(np.diff(centers), keep * df) # each step starts where the last one's kept bins end
+    assert np.allclose(np.diff(centers)[:-1], keep * df) # each step starts where the last one's kept bins end
     assert centers[0] - keep * df / 2 == 88e6 and centers[-1] + keep * df / 2 >= 108e6
+    assert 108e6 - df < centers[-1] <= 108e6 # the last step is not tuned beyond the span: it overlaps the one before
+    centers, _ = plan(100e6, 100.1e6, 1e6, 1024) # narrower than half a step
+    assert len(centers) == 1 and 100e6 < centers[0] <= 100.1e6
     with pytest.raises(ValueError):
         plan(108e6, 88e6, 1e6, 1024)
 
@@ -457,3 +480,118 @@ def test_an_unwatched_local_radio_stops_streaming_and_starts_again(tone_radio):
     c.watch_idle()
     assert not c.idled and tone_radio.sink.dev.state["rx"] and not c.message
     assert c.tick() # blocks again
+
+# --- the radio's limits (the sim tunes 1 Hz to 10 GHz) --- #
+def test_a_frequency_the_radio_cannot_tune_is_refused_and_nothing_moves(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    with pytest.raises(pysdrlib.err.InvalidValue):
+        c.setting("cf", "20G")
+    assert c.sink.get_cf() == 100e6
+    with pytest.raises(ValueError, match="--cf"):
+        GetModel(Sink.LIVE)(device="sim", cf="20G", nfft=1024)
+
+def test_a_radio_chosen_later_that_cannot_reach_the_frequency_keeps_its_own(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    c.sink.adopt(cf=20e9) # as if the radio before this one went there
+    c.setting("device", "sim")
+    assert c.sink.get_cf() < 10e9 and "keeps its own center frequency" in c.message
+
+def test_a_sweep_stops_where_the_radio_does(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    c.setting("cf", "9999M")
+    pid = c.add_plot("Sweep")
+    c.step()
+    plot = c.plots.get(pid)
+    assert plot.span() == (9999e6 - 2.5e6, 10e9) # blank ends
+    freqs = plot.bin_freqs(len(plot.last))
+    assert freqs[-1] <= 10e9 and np.allclose(np.diff(freqs), 1e6 / 1024) # the overlapping last step joins on the grid
+
+def test_a_gain_the_radio_changed_by_itself_is_followed(radio):
+    import dataclasses
+    from types import SimpleNamespace
+    sink = radio.sink
+    real = sink.dev.read
+    def read(*a, **kw):
+        x, meta = real(*a, **kw)
+        return x, dataclasses.replace(meta, events=(SimpleNamespace(kind="gain"),))
+    sink.status() # the controls are cached
+    sink.dev.set_rx_gain(0.25)
+    sink.dev.read = read
+    assert sink.next(1024)
+    assert sink.take_changed() and not sink.take_changed()
+    assert sink.get_rx() == pytest.approx(0.25, abs=0.05)
+    assert float(next(o for o in sink.status()["options"] if o["key"] == "gain")["value"]) == pytest.approx(0.25, abs=0.05)
+
+def test_a_retune_asks_the_radio_for_its_gain_again(radio):
+    sink = radio.sink
+    sink.status()
+    sink.dev.set_rx_gain(0.25)
+    radio.set_cf("150M")
+    assert sink.get_rx() == pytest.approx(0.25, abs=0.05) and sink._opts is None
+
+def test_a_sweep_says_which_steps_clipped(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    pid = c.add_plot("Sweep")
+    c.set_plot(pid, "start", "98M")
+    c.set_plot(pid, "stop", "104M")
+    c.step()
+    assert "Clipping" not in dict(c.latest[pid].readout)
+    tone_radio.sink.dev.tones = [{"freq": 101.2e6, "level": 3}] # over full scale: the steps that hear it clip
+    c.step()
+    assert "lower the gain" in dict(c.latest[pid].readout)["Clipping"]
+    for offset in (0.0, 250e3): # also with the samples shifted back
+        tone_radio.sink.sweep([101.1e6], 4096, offset) # not on the carrier: DC correction would remove it
+        assert tone_radio.sink.swept_clipped
+        tone_radio.sink.sweep([99e6], 4096, offset)
+        assert not tone_radio.sink.swept_clipped
+
+# --- 0.9.0 regressions --- #
+def test_a_rate_change_keeps_the_center_panned_to(monkeypatch):
+    sim = pytest.importorskip("pysdrlib.sim.sim")
+    from pysdrlib.base.caps import Range
+    caps = sim.Sim.caps.fget
+    # a radio that makes low rates with its DDC, which is what a pan moves
+    monkeypatch.setattr(sim.Sim, "caps", property(lambda self: dataclasses.replace(caps(self), rates=[Range(2e6, 20e6)])))
+    sink = GetModel(Sink.LIVE)(device="sim", Fs="250k", cf="100M", nfft=256).sink
+    try:
+        sink.set_cf(100.6e6)
+        assert sink.dev.get_rx_offset() == pytest.approx(600e3) # panned, not retuned
+        sink.set_fs(1e6) # the DDC reaches less far at this rate
+        assert sink.get_cf() == pytest.approx(100.6e6) and sink.dev.get_rx_freq() == pytest.approx(100.6e6)
+    finally:
+        sink.close()
+
+def test_a_pan_lets_auto_pick_the_antenna_again(radio, monkeypatch):
+    sink, picked = radio.sink, []
+    offset = [0.0]
+    monkeypatch.setattr(sink.dev, "get_rx_offset_range", lambda channel=0: (-1e6, 1e6))
+    monkeypatch.setattr(sink.dev, "get_rx_offset", lambda channel=0: offset[0])
+    monkeypatch.setattr(sink.dev, "set_rx_offset", lambda hz, channel=0, flush=False: offset.__setitem__(0, hz))
+    monkeypatch.setattr(sink.dev, "rx_antennas", lambda channel=0: ["A", "B"])
+    monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
+    sink.set_cf(100.2e6)
+    assert picked == ["auto"]
+    sink.antenna_auto = False # a port chosen stays
+    sink.set_cf(100.3e6)
+    assert picked == ["auto"]
+
+def test_another_radio_starts_on_antenna_auto(radio):
+    radio.sink.antenna_auto = False
+    radio.sink.set_device("sim")
+    assert radio.sink.antenna_auto
+
+def test_a_watched_radio_somebody_else_took_is_still_closed(radio, monkeypatch):
+    sink, closed = radio.sink, []
+    class Taken:
+        is_controller = False
+        state = {"rx": False}
+        def claim(self):
+            raise pysdrlib.err.Busy("somebody has it")
+        def close(self):
+            closed.append(True)
+    sink.dev.close()
+    monkeypatch.setattr(sink, "dev", Taken())
+    monkeypatch.setattr(sink, "remote", True)
+    monkeypatch.setattr(sink, "hosted", False)
+    sink.close()
+    assert closed == [True]

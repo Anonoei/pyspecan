@@ -152,6 +152,12 @@ class Inspector:
             self.ctrl.when_idle(self.ctrl.panels.rebuild_settings)
         box.bind("<<ComboboxSelected>>", pick)
 
+    def _on_pane(self, fn):
+        """fn(the plot's pane), while it has one (it is shown)"""
+        pane = self.pane
+        if pane is not None:
+            fn(pane)
+
     def _marker_controls(self, parent, plot):
         pane = self.pane
         ttk.Label(parent, text="Add marker").grid(row=0, column=0, sticky=tk.W)
@@ -160,7 +166,7 @@ class Inspector:
         box.grid(row=0, column=1, sticky=tk.E)
         pid = self.pid
         def add(_e):
-            self.pane._marker_op(lambda: self.ctrl.add_marker(pid, var.get()))
+            self._on_pane(lambda p: p._marker_op(lambda: self.ctrl.add_marker(pid, var.get())))
             var.set("")
         box.bind("<<ComboboxSelected>>", add)
         keep = self.ctrl.panels.keep.setdefault(pid, {})
@@ -176,18 +182,19 @@ class Inspector:
             row=2, column=0, columnspan=2, sticky=tk.W, pady=(4, 0))
         btns = ttk.Frame(parent)
         btns.grid(row=3, column=0, columnspan=2, sticky=tk.W)
-        ttk.Button(btns, text="Edit", command=lambda: self.pane._edit_marker()).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Delete", command=lambda: self.pane._marker_op(
-            lambda: self.ctrl.del_marker(pid, self.pane._selected()))).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Edit", command=lambda: self._on_pane(lambda p: p._edit_marker())).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Delete", command=lambda: self._on_pane(lambda p: p._marker_op(
+            lambda: self.ctrl.del_marker(pid, p._selected())))).pack(side=tk.LEFT)
         peaks = ttk.Frame(parent) # the selected marker's actions (a peak marker's next peak)
         peaks.grid(row=4, column=0, columnspan=2, sticky=tk.W)
         for action, label in (("prev", "▲"), ("next", "▼"), ("left", "◀"), ("right", "▶"), ("to center", "→C"), ("to ref", "→R")):
             ttk.Button(peaks, text=label, width=3 if len(label) == 1 else 4,
-                       command=lambda a=action: self.pane._marker_op(
-                           lambda: self.ctrl.marker_action(pid, self.pane._selected(), a))).pack(side=tk.LEFT)
+                       command=lambda a=action: self._on_pane(lambda p: p._marker_op(
+                           lambda: self.ctrl.marker_action(pid, p._selected(), a)))).pack(side=tk.LEFT)
         if pane is None: # not shown (another tab): nothing to select rows in
             for w in (*btns.winfo_children(), *peaks.winfo_children()):
-                w.state(["disabled"])
+                if isinstance(w, ttk.Button):
+                    w.state(["disabled"])
 
     def _actions(self, parent, plot):
         row = ttk.Frame(parent)

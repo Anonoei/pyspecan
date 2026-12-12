@@ -58,6 +58,7 @@ import argparse
 import logging
 import os
 from importlib import metadata
+from typing import Any
 
 # isort: off
 # registration order is the order views list them in (sorting would also let analog's import of scope go first)
@@ -107,7 +108,7 @@ def args_plots(parser: argparse.ArgumentParser):
     from ..utils import args
     group = args.get_group(parser, "Plots", "plots and their settings, see `pyspecan.plots.layout`")
     for s in GLOBAL_SETTINGS:
-        kw = {"dest": s.key, "default": argparse.SUPPRESS, "help": s.help or s.label}
+        kw: dict[str, Any] = {"dest": s.key, "default": argparse.SUPPRESS, "help": s.help or s.label}
         if s.kind == "check":
             kw["action"] = argparse.BooleanOptionalAction
         elif s.kind == "select":

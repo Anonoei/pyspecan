@@ -1,15 +1,22 @@
 """What a controller tells its view: the state (everything shown), the status (what changes while streaming) and what
 plot types there are"""
 import datetime as dt
+from typing import TYPE_CHECKING
 
 from pysdrlib import units
 
-from ..model.sink.file import FORMATS
+from ..model.sink.file import FORMATS, SinkFile
+from ..model.sink.live import SinkLive
 from ..plots import CATEGORIES, PLOTS
 from ..utils.time import strfmt_td
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class StateMixin:
+
+class StateMixin(Host):
     """The state of a Controller as the views read it"""
     @property
     def sink(self):
@@ -26,10 +33,11 @@ class StateMixin:
         stream = self.sink.stream_status()
         if stream is not None:
             status["stream"] = stream
-        if self.sink.SEEKABLE:
+        sink = self.sink
+        if isinstance(sink, SinkFile):
             status.update({
-                "cur_samp": self.sink.cur_samp,
-                "time_cur": strfmt_td(dt.timedelta(seconds=self.sink.cur_time())),
+                "cur_samp": sink.cur_samp,
+                "time_cur": strfmt_td(dt.timedelta(seconds=sink.cur_time())),
             })
         return status
 
@@ -71,11 +79,11 @@ class StateMixin:
                 "categories": list(CATEGORIES),
                 **self.plots.describe(),
             }
-            if sink.RADIO:
+            if isinstance(sink, SinkLive):
                 if radio or self._radio is None:
                     self._radio = sink.status()
                 state["radio"] = self._radio
-            if sink.SEEKABLE:
+            if isinstance(sink, SinkFile):
                 state.update({
                     "path": str(sink.get_path() or ""),
                     "fmt": sink.get_fmt().name,

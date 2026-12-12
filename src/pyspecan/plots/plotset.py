@@ -179,8 +179,9 @@ class PlotSet(TabsMixin, LinksMixin):
                 raise ValueError(f"unknown plot setting {key!r}")
             plot.store(s)[key] = s.parse(value)
             for other in self.sharing(pid, s):
-                if other.setting(key) is not None:
-                    other.apply(other.setting(key))
+                theirs = other.setting(key)
+                if theirs is not None:
+                    other.apply(theirs)
 
     def sharing(self, pid: str, s) -> list[Plot]:
         """The plots that see the value of setting `s` of plot `pid`"""

@@ -2,12 +2,18 @@
 import pathlib
 import shutil
 import textwrap
+from typing import TYPE_CHECKING
 
 from ...plots import PLOTS, layout, tree
 from ...view.CUI.draw import draw_frame
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class PlotCommands:
+
+class PlotCommands(Host):
     """Commands of the CUI controller that change the plots"""
     def cmd_plots(self, args):
         print("  global  " + "  ".join(f"{k}={v}" for k, v in self.plots.globals.items()))
@@ -232,7 +238,7 @@ class PlotCommands:
         print(f"  {self.listen(args[0], freq, bw, args[3] if len(args) > 3 else None)}")
 
     def cmd_trigrec(self, args):
-        from ..plots.settings import parse_time
+        from ...plots.settings import parse_time
         self._need(args, 1, "trigrec <directory>|off [before] [after]")
         pre = parse_time(args[1]) if len(args) > 1 else 0.0
         post = parse_time(args[2]) if len(args) > 2 else 1.0

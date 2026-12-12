@@ -76,7 +76,8 @@ def test_spectrogram_adds_one_row_per_refresh(capture):
     c.plots.get(swept).set("vbw", 0)
     ticks = 0
     while c.step():
-        assert c.ticks[-1][0][swept].axes[0].image.data.shape[0] == 1
+        im = c.ticks[-1][0][swept].axes[0].image
+        assert im.data.shape[0] == 1 or (im.clear and im.data.shape[0] == ticks + 1) # or the history recolored (new levels)
         ticks += 1
     assert ticks > 0
     assert c.message == "" and c.step() is False   # then the end of the file
@@ -367,12 +368,24 @@ def test_plot_actions_through_the_controller_and_console(capture):
     kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
     c = Both(GetModel(Sink.FILE)(**kw), **kw)
     pid = c.plots.visible()[0]
-    assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref", "store noise", "clear noise"]
+    assert c.get_state()["plots"][pid]["actions"] == ["store ref", "clear ref", "store noise", "clear noise", "store flat", "clear flat"]
     c.command("next")
     c.cmd_act([pid, "store", "ref"]) # the console's "act p1 store ref"
     assert c.plots.get(pid).ref is not None
     with pytest.raises(ValueError, match="no action"):
         c.plot_action(pid, "sideways")
+
+def test_trigger_recording_through_the_console(capture, tmp_path, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder):
+        cmd_trigrec = Console.cmd_trigrec
+        _need = Console._need
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    c.cmd_trigrec([str(tmp_path / "events"), "100ms", "1s"]) # the console's "trigrec <dir> <before> <after>"
+    assert c.trigrec is not None and c.trigrec.pre == 0.1
+    c.cmd_trigrec(["off"])
+    assert c.trigrec is None and "off" in capsys.readouterr().out
 
 
 def test_state_groups_the_plot_types(capture):
@@ -661,6 +674,8 @@ def test_record_on_trigger_writes_the_samples_around_each_event(capture, tmp_pat
     assert len(data) == 1 and len(meta) == 1
     samples = data[0].stat().st_size // 8 # cf32
     assert 1000 <= samples <= 2500 # the held blocks, the trigger's block and the ones after it
+    notes = json.loads(meta[0].read_text())["annotations"]
+    assert [n["core:sample_start"] for n in notes if n.get("core:label") == "trigger"] == [1000] # where the block that fired starts
     assert "off" in c.trigger_record("off") and c.trigrec is None
     with pytest.raises(ValueError):
         c.trigger_record(str(out), pre=-1)
@@ -671,7 +686,7 @@ def test_record_on_trigger_that_fails_is_reported_and_stops(capture, tmp_path, c
     c.trigger_record(str(tmp_path), pre=1e7) # more samples than it will hold at this rate
     c.step()
     assert c.trigrec is None and c.message.startswith("ERROR")
-    assert "trigger recording stopped" in capsys.readouterr().err or "million samples" in c.message
+    assert "trigger recording stopped" in capsys.readouterr().err or "samples to hold" in c.message
 
 
 def test_console_runs_a_script_and_stops_at_the_first_failure(capture, tmp_path, capsys):

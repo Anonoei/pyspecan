@@ -518,3 +518,23 @@ def test_channel_power_on_bins_of_different_width():
     assert channel.band_power(dens, f, -5, 2000, w) == pytest.approx(2000.0)
     assert channel.band_power(dens, f, 995, 1050, w) == pytest.approx(50.0) # the 5 Hz gap between the grids holds nothing
     assert channel.obw(dens, f, -5, 2000, 50.0, w)[2] == pytest.approx(2000.0)
+
+def test_flatness_fits_a_roll_off_and_ignores_carriers():
+    from pyspecan.measure.flatness import MAX_DB, Flatness, fit
+    n = 1024
+    x = (np.arange(n) - n // 2) / (n / 2)              # -1 .. 1 across the band
+    roll = -12.0 * np.abs(x) ** 8                      # a filter rolling off 12 dB at the edges
+    rng = np.random.default_rng(0)
+    trace = -90 + roll + rng.standard_normal(n)
+    trace[300:304] += 50                               # a carrier: not part of the response
+    got = fit(trace)
+    assert abs(np.median(got[n // 4: 3 * n // 4])) < 0.2
+    assert abs(got[310] - roll[310]) < 1.0            # the carrier is ignored
+    assert abs(got[8] - roll[8]) < 2.5 and abs(got[-8] - roll[-8]) < 2.5
+    assert fit(trace - 100 * (np.abs(x) > 0.99)).min() >= -MAX_DB   # held at MAX_DB
+    flat = Flatness.measure(1e6, trace)
+    assert flat.at(2e6, 512) is None                   # another rate: another filter
+    assert len(flat.at(1e6, 4096)) == 4096             # any FFT size
+    again = Flatness.measure(1e6, trace - flat.at(1e6, n), base=flat) # a store through the correction refines it
+    np.testing.assert_allclose(again.gain_db, flat.gain_db, atol=1.0)
+    assert abs(again.gain_db[0] - roll[0]) < abs(flat.gain_db[0] - roll[0]) # closer to the true edge

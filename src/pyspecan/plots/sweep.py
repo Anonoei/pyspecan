@@ -17,13 +17,16 @@ from .traces import TraceMixin
 KEEP = 0.8 # of each step's span is used: the edges roll off in the radio's filters
 
 def plan(start: float, stop: float, fs: float, nfft: int) -> tuple[np.ndarray, int]:
-    """(the frequencies to tune to, bins kept around each) so the kept bins tile start..stop on one grid of fs / nfft"""
+    """(the frequencies to tune to, bins kept around each) so the kept bins cover start..stop on one grid of fs / nfft. None
+    of the frequencies is beyond stop (a radio refuses what it can't tune): the last step's bins then overlap the one before"""
     if not stop > start:
         raise ValueError(f"the sweep stops ({fmt_hz(stop)}) where it starts ({fmt_hz(start)}) or below")
     keep = max(2, int(nfft * KEEP) // 2 * 2) # even: a step's bins sit symmetric about its center
-    step = keep * fs / nfft
+    df = fs / nfft
+    step = keep * df
     steps = max(1, math.ceil((stop - start) / step))
-    return start + step / 2 + step * np.arange(steps), keep
+    last = start + df * math.floor((stop - start) / df) # the highest on the grid within the span
+    return np.minimum(start + step / 2 + step * np.arange(steps), last), keep
 
 @dataclass(frozen=True)
 class Segment:
@@ -133,7 +136,8 @@ class Sweep(TraceMixin, FreqPlot):
         if segs:
             return segs
         cf, fs = self.source.cf, self.source.fs
-        return [Segment(hz(self.start, cf - 2.5 * fs), hz(self.stop, cf + 2.5 * fs))]
+        lo, hi = self.source.tune_range() or (-math.inf, math.inf) # blank ends stop where the radio does
+        return [Segment(hz(self.start, max(cf - 2.5 * fs, lo)), hz(self.stop, min(cf + 2.5 * fs, hi)))]
 
     def span(self) -> tuple[float, float]:
         segs = self.ranges()
@@ -218,13 +222,17 @@ class Sweep(TraceMixin, FreqPlot):
         frames = seg.frames or int(self.frames) # type: ignore
         lo = nfft // 2 - keep // 2
         freqs, levels = [], []
-        for f, x in self.source.sweep(centers, nfft * frames):
+        swept = self.source.sweep(centers, nfft * frames)
+        self._clipped += self.source.swept_clipped()
+        for f, x in swept:
             spectra = np.fft.fftshift(np.fft.fft(x.reshape(frames, nfft) * windows.window(self.window, nfft), axis=1), axes=1)
-            db = to_psd(spectra, fs, self.window, self.unit, *self.calibration())[:, lo:lo + keep] # corrected for the whole window
+            db = self.flatten(to_psd(spectra, fs, self.window, self.unit, *self.calibration()), fs)[:, lo:lo + keep] # corrected for the whole window
             levels.append(10 * np.log10(np.mean(10 ** (db / 10), axis=0))) # the frames averaged in power
             freqs.append(f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft))
         freqs, levels = np.concatenate(freqs), np.concatenate(levels)
         df, rbw = fs / nfft, units.rbw(fs, nfft, windows.window(self.window, nfft))
+        new = np.r_[True, freqs[1:] > np.maximum.accumulate(freqs)[:-1] + df / 2] # where steps overlap, the first one's bins
+        freqs, levels = freqs[new], levels[new]
         if seg.band is not None: # the window's bins through the CISPR filter
             bw6 = cispr.band_for(0, seg.band).bw6
             levels = cispr.apply(levels, df, bw6, rbw, units.is_density(self.unit))
@@ -236,12 +244,22 @@ class Sweep(TraceMixin, FreqPlot):
         """One sweep: (frequencies, level in the plot's unit), and what each bin's width and RBW are kept as"""
         if not self.source.can_sweep():
             raise ValueError("needs a live radio (-s live)")
+        self._clipped = []
         parts = [self.measure_segment(seg) for seg in self.ranges()]
         freqs = np.concatenate([p[0] for p in parts])
         levels = np.concatenate([p[1] for p in parts]) + self.factor(freqs)
         self._widths = np.concatenate([np.full(len(p[0]), p[2]) for p in parts])
         self._rbws = np.concatenate([np.full(len(p[0]), p[3]) for p in parts])
         return freqs, levels
+
+    def clip_readout(self) -> list[tuple[str, str]]:
+        """The step of the last sweep that clipped the most, [] when none did: its levels (and what looks like signals) can be
+        the receiver's own distortion"""
+        if not self._clipped:
+            return []
+        f, share = max(self._clipped, key=lambda c: c[1])
+        more = f", {len(self._clipped) - 1} more" if len(self._clipped) > 1 else ""
+        return [("Clipping", f"{share * 100:.2g}% at {fmt_hz(f)}{more}: lower the gain")]
 
     def render(self):
         start, stop = self.span()
@@ -263,6 +281,6 @@ class Sweep(TraceMixin, FreqPlot):
         frame = Frame([Axis(
             xmin=start, xmax=stop, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
             traces=self.shrink(self.trace_list()),
-        )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.avg_readout() + self.weight_readout())
+        )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.clip_readout() + self.avg_readout() + self.weight_readout())
         self.apply_markers(frame)
         return frame
