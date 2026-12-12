@@ -56,7 +56,7 @@ Full picture: the `pyspecan` and `pyspecan.plots` docstrings.
 | Path | What |
 |---|---|
 | `src/pyspecan/<pkg>/__init__.py` | **the package's documentation** (its docstring), rendered in the API reference |
-| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py`, `tcpiq.py`; `radios.py` lists and picks radios, `radio_options.py` the receive controls: `pysdrlib.controls` and the channel ones) |
+| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py` with `live_group.py` (a second radio, radio events, browsing), `tcpiq.py`; `radios.py` lists and picks radios, `radio_options.py` the receive controls: `pysdrlib.controls` and the channel ones) |
 | `src/pyspecan/plots/` | every plot (`psd`, `spg`, `pst`, `fft`, `iq`, `scope`, `measure`, `analog`, `timefreq`, `sweep`, `emi`, `zerospan`, `pulse`, `noise`, `stability`, `counter`, `powermeter`, `lockin`, `logic`, `network`, `loopback`, `tfmaps`, `peaktrack`, `cepstrum`, `iqquality`, `chanoccupancy`, `floortrend`, `modmap`, `spurs`), `markers/` (one module per kind family), `settings`, `layout`, `export` |
 | `src/pyspecan/plots/dsp/` | plots on rpps: `analyzer` (shared search and lock), `common` (`DSPPlot`, the background `Job`), `signals`, `analog`, `demod`, `quality`, `channel`, `identify`, `structure/`, `decode` |
 | `src/pyspecan/measure/` | numpy-only measurement math |

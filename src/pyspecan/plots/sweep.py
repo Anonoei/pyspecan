@@ -1,6 +1,7 @@
 """Sweep: a span wider than the radio's sample rate, by stepping its tuning across it (pysdrlib's Device.sweep)"""
 import math
 import re
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -9,10 +10,11 @@ from pysdrlib import units as hzunits
 from ..measure import cispr, units, windows
 from ..utils import fft
 from .base import About, plot
-from .frame import LINE, Axis, Frame
+from .frame import IMAGE, LINE, Axis, Frame
 from .freq import FreqPlot, to_psd
 from .parse import fmt_hz, freq_text, hz
-from .settings import Setting
+from .settings import SETTING_CMAP, Setting
+from .spg import LevelRange, _Spectrogram, history_value
 from .traces import TraceMixin
 
 KEEP = 0.8 # of each step's span is used: the edges roll off in the radio's filters
@@ -86,46 +88,29 @@ def segments_text(value) -> str:
     parse_segments(text)
     return text
 
-@plot("Sweep")
-class Sweep(TraceMixin, FreqPlot):
-    """A span wider than the sample rate, swept: the radio is tuned across start..stop in steps of 80% of its sample
-    rate, the middle of each step's spectrum kept, and the steps joined into one trace. Needs a live radio this program
-    controls; the radio goes back to its center frequency after each sweep"""
-    TITLE = "Sweep"
-    CATEGORY = "Spectrum"
-    FEATURES = frozenset({LINE})
+# what a sweep is told: where from and to, how long at each step, and in what ranges
+SWEEP_SETTINGS = (
+    Setting("start", "Start", "text", default="", coerce=freq_text, hint="center - 2.5 x span", group="Sweep",
+            reset=True, help="where the sweep starts, e.g. 88M (blank: 2.5 sample rates below the center frequency)"),
+    Setting("stop", "Stop", "text", default="", coerce=freq_text, hint="center + 2.5 x span", group="Sweep",
+            reset=True, help="where the sweep stops, e.g. 108M (blank: 2.5 sample rates above the center frequency)"),
+    Setting("frames", "Frames / step", "int", default=4, min=1, max=1024, group="Sweep",
+            help="FFTs averaged at each step: more is smoother, and slower"),
+    Setting("segments", "Segments", "text", default="", coerce=segments_text, group="Sweep", reset=True,
+            hint="start-stop[:rbw[:frames]];...",
+            help="ranges with a resolution bandwidth and frames of their own, like 150k-30M:9k;30M-1G:cispr;1G-3G:1M (cispr: the "
+                 "CISPR band's 6 dB filter). Blank: one sweep from Start to Stop. The gaps between segments are not measured"),
+)
+
+class SweepBase(FreqPlot):
+    """What measuring a sweep takes, for the plots that show one: the ranges (`Start` / `Stop`, or `Segments`), a frequency axis
+    that is the sweep's, the resolution bandwidth of each range, and `measure` (the radio retuned across them, the steps
+    joined). A plot adds how the levels are shown"""
     LINK_DOMAIN = "sweep" # its frequencies are not the tuned span's
     NEEDS_RADIO = True
-    ABOUT = About(
-        data="The radio retuned across start..stop (pysdrlib's sweep: each step after its retune settled, one with lost "
-             "samples captured again); at each step FFT size frames averaged to power per Hz, the middle 80% kept",
-        shows="Level against frequency across the whole sweep, as the PSD's traces (clear/write, average, max / min hold), "
-              "with markers",
-        use=(
-            "Survey a band wider than the radio's sample rate",
-            "Find where signals are before tuning to one",
-            "Max hold across a band to catch what comes and goes",
-        ),
-        # measured with pysdrlib's sim radio (no retune settling) at the defaults, 7 steps: a real radio's settling adds to
-        # it. Raise "Update every" to keep the rest of a layout live
-        cost=700.0,
-    )
-    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + (
-        Setting("start", "Start", "text", default="", coerce=freq_text, hint="center - 2.5 x span", group="Sweep",
-                reset=True, help="where the sweep starts, e.g. 88M (blank: 2.5 sample rates below the center frequency)"),
-        Setting("stop", "Stop", "text", default="", coerce=freq_text, hint="center + 2.5 x span", group="Sweep",
-                reset=True, help="where the sweep stops, e.g. 108M (blank: 2.5 sample rates above the center frequency)"),
-        Setting("frames", "Frames / step", "int", default=4, min=1, max=1024, group="Sweep",
-                help="FFTs averaged at each step: more is smoother, and slower"),
-        Setting("segments", "Segments", "text", default="", coerce=segments_text, group="Sweep", reset=True,
-                hint="start-stop[:rbw[:frames]];...",
-                help="ranges with a resolution bandwidth and frames of their own, like 150k-30M:9k;30M-1G:cispr;1G-3G:1M (cispr: the "
-                     "CISPR band's 6 dB filter). Blank: one sweep from Start to Stop. The gaps between segments are not measured"),
-    )
 
     def reset(self):
         super().reset()
-        self.reset_traces()
         self._freqs = None
         self._widths = None # each bin's width, a segmented sweep's differ
         self._rbws = None   # and its resolution bandwidth
@@ -189,12 +174,6 @@ class Sweep(TraceMixin, FreqPlot):
         text = fmt_hz(rbws[0]) if len(set(rbws)) == 1 else " / ".join(fmt_hz(r) for r in rbws)
         return [("RBW", text)] + self.cal_readout()
 
-    def weight_readout(self):
-        try:
-            return super().weight_readout()
-        except ValueError as e:
-            return [("CISPR", str(e))]
-
     def density_lin(self, y_db):
         lin = units.db_to_lin(y_db)
         if not units.is_density(self.unit):
@@ -208,8 +187,8 @@ class Sweep(TraceMixin, FreqPlot):
             ctx.widths = self._widths
         return ctx
 
-    def row_dt(self) -> float:
-        """A row is a whole sweep: the time the radio listens across all its steps"""
+    def sweep_time(self) -> float:
+        """The time the radio listens across all the steps of a sweep"""
         total = 0.0
         for seg in self.ranges():
             n = self.seg_nfft(seg)
@@ -262,6 +241,46 @@ class Sweep(TraceMixin, FreqPlot):
         more = f", {len(self._clipped) - 1} more" if len(self._clipped) > 1 else ""
         return [("Clipping", f"{share * 100:.2g}% at {fmt_hz(f)}{more}: lower the gain")]
 
+@plot("Sweep")
+class Sweep(TraceMixin, SweepBase):
+    """A span wider than the sample rate, swept: the radio is tuned across start..stop in steps of 80% of its sample
+    rate, the middle of each step's spectrum kept, and the steps joined into one trace. Needs a live radio this program
+    controls; the radio goes back to its center frequency after each sweep"""
+    TITLE = "Sweep"
+    CATEGORY = "Spectrum"
+    FEATURES = frozenset({LINE})
+    LINK_DOMAIN = "sweep" # its frequencies are not the tuned span's
+    NEEDS_RADIO = True
+    ABOUT = About(
+        data="The radio retuned across start..stop (pysdrlib's sweep: each step after its retune settled, one with lost "
+             "samples captured again); at each step FFT size frames averaged to power per Hz, the middle 80% kept",
+        shows="Level against frequency across the whole sweep, as the PSD's traces (clear/write, average, max / min hold), "
+              "with markers",
+        use=(
+            "Survey a band wider than the radio's sample rate",
+            "Find where signals are before tuning to one",
+            "Max hold across a band to catch what comes and goes",
+        ),
+        # measured with pysdrlib's sim radio (no retune settling) at the defaults, 7 steps: a real radio's settling adds to
+        # it. Raise "Update every" to keep the rest of a layout live
+        cost=700.0,
+    )
+    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + SWEEP_SETTINGS
+
+    def reset(self):
+        super().reset()
+        self.reset_traces()
+
+    def weight_readout(self):
+        try:
+            return super().weight_readout()
+        except ValueError as e:
+            return [("CISPR", str(e))]
+
+    def row_dt(self) -> float:
+        """A row is a whole sweep: the time the radio listens across all its steps"""
+        return self.sweep_time()
+
     def render(self):
         start, stop = self.span()
         try:
@@ -285,3 +304,88 @@ class Sweep(TraceMixin, FreqPlot):
         )], title=self.TITLE, readout=self.rbw_readout() + [("Steps", str(steps))] + self.clip_readout() + self.avg_readout() + self.weight_readout())
         self.apply_markers(frame)
         return frame
+
+
+@plot("Sweep Spectrogram")
+class SweepSpectrogram(SweepBase, _Spectrogram):
+    """A waterfall of sweeps: each row is a whole sweep (the radio retuned across Start..Stop or the Segments, the steps joined),
+    newest on top, so a band wider than the radio's sample rate is seen over time. A sweep's bins are resampled to `Columns`
+    across the range (the strongest bin of each), and the gaps between segments are the floor. A row takes as long as the
+    sweep does, with the radio's retune settling: the time axis is the clock's. Needs a live radio this program controls"""
+    TITLE = "Sweep Spectrogram"
+    CATEGORY = "Time-frequency"
+    FEATURES = frozenset({IMAGE})
+    ABOUT = About(
+        data="The radio retuned across start..stop in steps (pysdrlib's sweep), each step's middle 80% joined into one row, as the "
+             "Sweep plot does; the rows kept as a history and resampled to the columns, the strongest bin of each",
+        shows="Frequency across the whole sweep, time downward (newest on top), level as color; markers as vertical lines",
+        use=(
+            "Watch a band wider than the radio's sample rate over time: what comes and goes across 170 to 800 MHz",
+            "Find where and when something transmits before tuning to it",
+            "Catch a slow hopper or a burst repeating every few sweeps",
+        ),
+        cost=700.0,
+    )
+    SETTINGS = FreqPlot.SETTINGS + LevelRange.SETTINGS + (
+        SETTING_CMAP,
+        Setting("max_count", "History", "text", default=128, coerce=history_value, group="Display", hint="rows or time",
+                help="what the spectrogram keeps: a number of sweeps (up to 4096), or the time they span, like 10m"),
+        Setting("cols", "Columns", "int", default=2048, min=64, max=16384, step=256, group="Display", advanced=True,
+                help="frequency cells across the sweep (the strongest bin of each is shown)"),
+    ) + SWEEP_SETTINGS
+
+    def reset(self):
+        super().reset()
+        self._swept = None  # (block, the row): the sweep of the block drawn, a redraw of it does not sweep again
+        self._wall: float | None = None
+        self._clipnote: list[tuple[str, str]] = []
+
+    def freq_span(self):
+        return self.span()
+
+    def row_time(self) -> float:
+        """Seconds between two sweeps on the clock, smoothed: the radio's retune settling is in it (one long gap, paused or
+        another tab shown, is not a row's time)"""
+        now = time.monotonic()
+        step = self.sweep_time() if self._wall is None else now - self._wall
+        self._wall = now
+        if self._dt and step > 4 * self._dt:
+            return self._dt
+        self._dt = step if self._dt is None else 0.8 * self._dt + 0.2 * step
+        return self._dt
+
+    def resample(self, freqs: np.ndarray, row: np.ndarray) -> np.ndarray:
+        """The sweep's bins on `cols` evenly spaced cells over its range, the strongest bin of each cell, the floor where a
+        cell holds none (the gap between segments); a sweep with fewer bins than cells keeps its own"""
+        lo, hi = self.span()
+        cols = int(self.cols) # type: ignore
+        if not self.segmented() and len(freqs) <= cols:
+            return row.astype(np.float32)
+        idx = np.clip(((freqs - lo) / (hi - lo) * cols).astype(np.int64), 0, cols - 1)
+        first = np.r_[0, np.flatnonzero(np.diff(idx)) + 1] # the bins ascend: the cells' first bins
+        out = np.full(cols, float(np.percentile(row, 1)), dtype=np.float32)
+        out[idx[first]] = np.maximum.reduceat(row, first)
+        return out
+
+    def raw_rows(self):
+        block = (self.source.epoch, self.source.seq)
+        if self._swept is not None and self._swept[0] == block:
+            return self._swept[1]
+        freqs, row = self.measure()
+        self._freqs = freqs
+        self._clipnote = self.clip_readout()
+        rows = self.resample(freqs, row)[None, :]
+        self._swept = (block, rows)
+        return rows
+
+    def extra_readout(self):
+        steps = sum(len(plan(seg.start, seg.stop, self.source.fs, self.seg_nfft(seg))[0]) for seg in self.ranges())
+        return self.rbw_readout() + [("Steps", str(steps))] + self._clipnote
+
+    def render(self):
+        start, stop = self.span()
+        try:
+            return super().render()
+        except Exception as e: # no radio, not ours to tune, a bad span: say so on the plot
+            self._why = f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e)
+            return Frame([Axis(xmin=start, xmax=max(stop, start + 1), xfmt="freq")], title=self.TITLE, readout=[("Sweep", self._why)])

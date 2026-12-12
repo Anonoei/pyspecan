@@ -62,7 +62,7 @@ from typing import Any
 
 # isort: off
 # registration order is the order views list them in (sorting would also let analog's import of scope go first)
-from . import psd, spg, pst, fft, iq, scope, measure, analog, timefreq, sweep, emi, zerospan, pulse, noise, stability, dual, counter, powermeter, lockin, logic, network, tfmaps, peaktrack, cepstrum, iqquality, chanoccupancy, floortrend, modmap, spurs, kurtosis, delay, loopback, markers
+from . import psd, spg, pst, fft, iq, scope, measure, analog, timefreq, sweep, emi, zerospan, pulse, noise, stability, dual, counter, powermeter, lockin, logic, network, tfmaps, peaktrack, cepstrum, iqquality, chanoccupancy, floortrend, modmap, spurs, kurtosis, delay, bearing, loopback, markers
 # isort: on
 from . import layout
 from .base import CATEGORIES, PLOTS, About, Plot, available, plot

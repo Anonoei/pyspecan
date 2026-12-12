@@ -405,6 +405,7 @@ function applyRadio(r) {
     $("btn-claim").disabled = r.control === "local" || r.control === "none";
     for (const id of ["in-fs", "in-cf", "btn-autogain"]) $(id).disabled = r.control === "watching"; // it can be looked at, not told what to do
     if (r.inverted) $("lbl-radio").textContent += " - spectrum mirrored, corrected";
+    if (r.hardware_text) $("lbl-radio").textContent += ` (${r.hardware_text})`;
     const ants = r.antennas || [];
     $("grp-antenna").hidden = !ants.length;
     const asel = $("sel-antenna");
@@ -507,6 +508,7 @@ function applyRadioLive(r) {
         if (!first) loadRadios();
     }
     if (r.unlocked) parts.push(`⚠ not locked: ${r.unlocked}`);
+    if (r.rate_warning) parts.push(`⚠ ${r.rate_warning}`);
     if (r.dropped) parts.push(`${r.dropped.toLocaleString()} samples lost by the radio`);
     if (r.recording) parts.push(`Recording ${r.recording.seconds.toFixed(1)} s to ${r.recording.path}`);
     else if (r.record_error) parts.push(r.record_error);

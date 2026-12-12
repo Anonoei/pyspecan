@@ -13,9 +13,10 @@ RUN useradd --uid 1000 --create-home pyspecan \
     && chmod 1777 /home/pyspecan /home/pyspecan/.cache
 ENV HOME=/home/pyspecan PYTHONUNBUFFERED=1
 WORKDIR /data
-# The release installed, and the rpps and pysdrlib it works with: rpps 0.10.1 names sample formats as pysdrlib did before
-# 0.9 ("ci16t"), though it does not refuse a newer one (--only-binary: no wheel is an error, not a build without the kernels)
-RUN pip install --no-cache-dir --only-binary=rpps,pysdrlib "pyspecan[web]==0.8.1" "rpps==0.10.1" "pysdrlib[remote]<0.9" \
+# The release installed, with the rpps (the dsp extra) and the pysdrlib it works with (the release workflow passes the
+# tag's version; the default is the current one's). --only-binary: no wheel is an error, not a build without the kernels
+ARG PYSPECAN_VERSION=0.9.0
+RUN pip install --no-cache-dir --only-binary=rpps,pysdrlib "pyspecan[web,dsp]==$PYSPECAN_VERSION" "pysdrlib[remote]>=0.10.0" \
     && python -c "import pyspecan, rpps._native"
 USER pyspecan
 EXPOSE 8000

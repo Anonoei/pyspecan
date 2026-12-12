@@ -6,7 +6,8 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def test_the_release_image_installs_the_newest_release():
-    released = re.search(r"^## (\d+\.\d+\.\d+) \(\d{4}-\d\d-\d\d\)", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)[1]
-    pinned = re.findall(r'"pyspecan\[web\]==([^"]+)"', (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8"))
-    assert pinned == [released], f"docker/Dockerfile installs {pinned}: change it to the newest release, {released}"
+def test_the_release_image_installs_this_version():
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
+    text = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^ARG PYSPECAN_VERSION=(\S+)$", text, re.M) == [version], f"docker/Dockerfile's PYSPECAN_VERSION: change it to {version}"
+    assert '"pyspecan[web,dsp]==$PYSPECAN_VERSION"' in text

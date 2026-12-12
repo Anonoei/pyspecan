@@ -631,8 +631,13 @@ class _TxDev:
         self.state = {"rx": True, "tx": False}
         self.calls = []
         self.is_controller = True
+        self.quality = "quiet"
     def close(self):
         pass
+    def get_tx_quality(self):
+        return self.quality
+    def set_tx_quality(self, quality):
+        self.calls.append(("set_tx_quality", quality)); self.quality = quality
     def get_tx_sample_rate(self, ch=0):
         return 1e6
     def get_time(self):
@@ -669,6 +674,50 @@ def test_stimulate_transmits_once_and_restarts_the_receive_stream(radio, timed):
     else:
         assert all(c[1] is None for c in starts)
     assert sink._next_index is None
+
+def test_a_clean_stimulus_asks_the_radio_to_calibrate_its_transmitter_first(radio):
+    sink = radio.sink
+    sink.dev, sink.allow_tx = _TxDev(True), True
+    sink.stimulate(np.ones(100, np.complex64))
+    assert ("set_tx_quality", "clean") not in sink.dev.calls and sink.dev.quality == "quiet"
+    sink.dev.calls.clear()
+    sink.stimulate(np.ones(100, np.complex64), clean=True)
+    calls = sink.dev.calls
+    assert sink.dev.quality == "clean" and calls.index(("set_tx_quality", "clean")) < [c[0] if isinstance(c, tuple) else c for c in calls].index("start_tx")
+    sink.stimulate(np.ones(100, np.complex64))
+    assert sink.dev.quality == "quiet"
+
+def test_a_rate_the_radio_cannot_keep_up_with_is_warned_of(radio, caplog):
+    sink = radio.sink
+    assert sink.max_rate() == sink.dev.caps.max_rate(1) and not sink.rate_warning()
+    sink.dev.caps.reliable_rate = 500e3 # (what an RTL-SDR declares: it loses samples above)
+    assert sink.max_rate() == 500e3 and "expect lost samples" in sink.rate_warning()
+    assert sink.live_status()["rate_warning"] == sink.rate_warning()
+    with caplog.at_level("WARNING"):
+        sink.set_fs(400e3)
+        assert not sink.rate_warning() and not caplog.records
+        sink.set_fs(1e6)
+    assert "expect lost samples" in caplog.text
+
+def test_the_radios_own_account_of_itself_is_in_its_status(radio):
+    status = radio.sink.status()
+    assert status["hardware"]["rx_freq"] == 100e6 and "reference locked" in status["hardware_text"]
+    assert status["max_rate"] == radio.sink.dev.caps.max_rate(1)
+
+def test_an_internal_clock_is_not_called_unlocked():
+    from pyspecan.model.sink.live import hardware_text
+    assert hardware_text({"clock_source": "internal", "ref_locked": False, "lo_locked": True, "temperature": 38.2}) == "clock internal · LO locked · 38 °C"
+    assert "reference NOT LOCKED" in hardware_text({"clock_source": "external", "ref_locked": False})
+
+def test_tracking_headroom_is_kept_across_gain_modes(radio):
+    sink = radio.sink
+    assert any(o["key"] == "headroom_db" for o in sink.options())
+    sink.set_option("headroom_db", "3")
+    assert sink._headroom == 3.0
+    sink.set_option("gain_mode", "track")
+    assert sink.dev.get_rx_gain_mode(0) == "track" and sink.dev._trackers[0].headroom_db == 3.0
+    sink.set_option("headroom_db", "")
+    assert sink._headroom is None and sink.dev._trackers[0].headroom_db is None
 
 def test_the_network_plot_through_a_simulated_radio_on_the_air():
     """pysdrlib's air: the sim transmits into it and hears itself, so the whole path (stimulus, capture, alignment, transfer)
@@ -886,3 +935,46 @@ def test_the_console_says_when_the_servers_changed_until_radios_lists_them(radio
     from pyspecan.controller.CUI.source_commands import SourceCommands
     SourceCommands.cmd_radios(c, []) # the console's own command
     assert "servers changed" not in " ".join(c.console_parts())
+
+
+def test_the_sweep_spectrogram_stacks_sweeps_into_a_waterfall(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    assert "Sweep Spectrogram" in c.plot_types
+    pid = c.add_plot("Sweep Spectrogram")
+    c.set_plot(pid, "start", "98M")
+    c.set_plot(pid, "stop", "104M")
+    c.set_plot(pid, "cols", 600)
+    c.step()
+    c.step()
+    frame = c.latest[pid]
+    ax = frame.axes[0]
+    assert ax.xmin == 98e6 and ax.xmax == 104e6 and ax.image is not None and ax.image.scroll
+    assert ax.image.data.shape == (1, 600) and dict(frame.readout)["Steps"] == "8"
+    plot = c.plots.get(pid)
+    assert len(plot._rows) == 2 and plot._dt and plot._dt > 0 # a row a sweep, timed on the clock
+    peak = 98e6 + (np.argmax(np.asarray(plot._rows[-1], dtype=float)) + 0.5) * 6e6 / 600
+    assert abs(peak - 101.2e6) < 15e3 # the carrier outside the tuned span
+    assert tone_radio.sink.dev.get_rx_freq() == 100e6 # tuned back
+    frame.to_dict()
+    # a redraw of the same block sweeps no more and adds no row
+    c.latest.pop(pid, None)
+    plot.render()
+    assert len(plot._rows) == 2
+    c.set_plot(pid, "segments", "98M-99M:2k:2;101M-102M:8k:2")
+    c.step()
+    row = np.asarray(plot._rows[-1], dtype=float)
+    cols = len(row)
+    mid = row[int(cols * 0.40):int(cols * 0.60)] # 99.6 to 100.4 MHz: the gap between the segments
+    assert mid.max() == pytest.approx(mid.min()) and row.max() > mid.max() + 20 # the floor, under the carrier
+    plot.set("cols", 600)
+
+def test_the_sweep_spectrogram_says_why_it_cannot_sweep(tmp_path):
+    from conftest import FakeModel  # a source that is not a radio
+    from pyspecan.plots import PLOTS
+    from pyspecan.plots.source import Source
+    src = Source(FakeModel(fs=1e6, nfft=1024))
+    p = PLOTS.get("Sweep Spectrogram")(src, start="1M", stop="2M")
+    src.model.samples = np.zeros(4096, np.complex64)
+    src.tick()
+    f = p.update()
+    assert f is not None and "radio" in dict(f.readout)["Sweep"]

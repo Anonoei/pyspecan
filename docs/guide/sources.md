@@ -80,6 +80,7 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
     | `gain` | the total: `auto` (the least gain with about the best SNR), `auto-clip` (the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |
     | `gain:<STAGE>` | one gain stage, in dB, as the device names it (`LNA`, `VGA`, `IF`...) |
     | `gain_mode` | `manual`: the gain set; `agc`: the receiver sets its own; `track` and `track-clip`: `auto` and `auto-clip` kept up to date as the signal changes |
+    | `headroom_db` | for the `track` modes: how far under the highest gain that doesn't clip the gain stays, in dB (empty: pysdrlib's, 6 dB where the signal comes and goes; 0 is the highest) |
     | `bandwidth` | the analog filter, the narrowest the radio has that is at least this wide (empty: the radio's choice for the rate) |
     | `antenna` | the receive antenna port, or `auto` (the default: at each frequency the port whose antenna is best there, as the radio's chains say); a port chosen stays chosen. The views show it in their antenna picker, with "auto" first |
     | `ppm` | the error of the radio's reference clock, which pysdrlib corrects frequencies and rates by |
@@ -93,6 +94,10 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
   Only who controls a hosted radio can change it, except `dc` and `spectrum_inversion`, which are done here on what arrives. The controls are
   in a saved state (`savestate`), so a recall puts the gain stages, filter and reference error back.
 - A gain the radio changes by itself (gain mode `track`) is followed: the views and the levels show the new one.
+- A rate the radio can't keep up with (`caps.max_rate` for the channels streaming: an RTL-SDR over 2.56 MS/s, a B210 with two
+  channels over half its rate) is warned of in the web, tk and console status lines and the log: samples will be lost. The
+  console's `radio` command prints the highest rate to count on, with the radio's own account of itself (clock source, reference
+  and LO locks, temperature, when its transmitter was calibrated), which the web shows beside the radio's name.
 - Record: every sample the radio delivers goes to a SigMF recording (cf32, with its rate, frequency, the radio, how
   it received: its chain, gains, antenna port, and where samples were lost) while it plays, even when the display skips
   blocks to keep up. Web and tkGUI: "Record"; console: `record [path|stop]` (a path ending in a format's extension,

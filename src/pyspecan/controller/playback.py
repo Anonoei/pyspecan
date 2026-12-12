@@ -204,6 +204,8 @@ class PlaybackMixin(Host):
                 parts.append("OVERLOAD")
             if live.get("unlocked"):
                 parts.append("NOT LOCKED")
+            if live.get("rate_warning"):
+                parts.append("RATE TOO HIGH")
             if not hasattr(self, "servers_listed"):
                 self.servers_listed = live.get("servers") # what there was when it began is not news
             if live.get("servers") != self.servers_listed:

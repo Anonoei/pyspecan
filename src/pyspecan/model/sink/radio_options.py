@@ -11,6 +11,7 @@ pysdrlib's keys: `gain` (a fraction of the range, `30dB`, `auto` or `auto-clip`,
 `gain:<STAGE>` (dB), `gain_mode`, `bandwidth` (Hz, empty: the radio's choice for the rate), `antenna` (a port, or `auto`:
 the best at each frequency; the views show it in their antenna picker, not with these), `ppm` (the reference's error),
 `clock`, `set:<name>` for each of the device's own settings (bias-T is `set:bias_t`, where the radio has one),
+`headroom_db` (dB under the highest gain that doesn't clip the tracking gain modes stay, empty: pysdrlib's),
 `spectrum_inversion` (put a mirrored spectrum right, where the radio's chain mirrors it) and `dc` (DC offset removal,
 `Device.dc_correction`). This program's: `channel` (which receive channel is shown, for a radio with several), `pair`
 (another received together with it), `gain_b` (its gain) and `lo_offset` (Hz, empty or 0: none; for a radio with
@@ -20,6 +21,7 @@ from pysdrlib import controls as _controls
 from pysdrlib import units as _units
 from pysdrlib.controls import Control
 
+TRACKING = ("track", "track-clip") # the gain modes that search again as the signal changes (they take a headroom)
 SHOWN_ELSEWHERE = ("antenna",) # pysdrlib's controls the views show apart (the antenna picker)
 
 
@@ -44,6 +46,10 @@ def options(sink) -> list[Control]:
             found.append(Control("gain_b", "Second channel gain", "text", gain_b,
                                  doc="the second channel's gain, like Gain: auto, auto-clip, a fraction of the range (0-1) or decibels (30dB). Dual Gain wants it lower than the first"))
     found += [c for c in _controls.controls(dev, ch) if c.key not in SHOWN_ELSEWHERE]
+    if any(mode in TRACKING for mode in dev.rx_gain_modes(ch)):
+        found.append(Control("headroom_db", "Tracking headroom", "number", sink._headroom, unit="dB", min=0.0,
+                             doc="how far under the highest gain that doesn't clip the tracking gain modes stay (empty: pysdrlib's, "
+                                 "6 dB where the signal comes and goes; 0 is the highest)"))
     if _has_lo_offset(dev, ch):
         found.append(Control("lo_offset", "LO offset", "number", dev.get_rx_lo_offset(ch), unit="Hz",
                              doc="keep the radio's LO this far below the center (negative: above), so its leakage and DC spike are "
@@ -60,7 +66,7 @@ def _has_lo_offset(dev, channel: int) -> bool:
 
 
 # what a control depends on is set before it when a state is recalled: the channels, then a stage (which only takes in manual mode)
-APPLY_ORDER = {"channel": 0, "pair": 1, "gain_mode": 2}
+APPLY_ORDER = {"channel": 0, "pair": 1, "gain_mode": 2, "headroom_db": 3}
 
 
 def apply_order(key: str) -> int:
@@ -95,7 +101,15 @@ def apply(sink, key: str, value):
     if key == "lo_offset":
         hz = 0.0 if text in (None, "", "off") else _units.parse_hz(text) if isinstance(text, str) else float(text)
         return dev.set_rx_lo_offset(hz, channel=ch, flush=True)
+    if key == "headroom_db":
+        sink._headroom = None if text in (None, "", "default") else float(_units.parse_db(text)) if isinstance(text, str) else float(text)
+        mode = dev.get_rx_gain_mode(ch)
+        if mode in TRACKING:
+            dev.set_rx_gain_mode(mode, channel=ch, headroom_db=sink._headroom)
+        return sink._headroom
     got = _controls.apply(dev, key, value, channel=ch)
+    if key == "gain_mode" and sink._headroom is not None and str(text) in TRACKING: # the control set the mode with pysdrlib's headroom
+        dev.set_rx_gain_mode(str(text), channel=ch, headroom_db=sink._headroom)
     if key == "gain" or key.startswith("gain:"):
         sink.gain_frac = dev.get_rx_gain(channel=ch)
     return got

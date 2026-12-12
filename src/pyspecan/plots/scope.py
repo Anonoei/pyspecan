@@ -12,7 +12,7 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
-from ..measure import scopemeas, trigger
+from ..measure import scopemeas, settling, trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .parse import fmt_hz, freq_text, hz
@@ -261,7 +261,7 @@ class FreqVsTime(Plot):
         data='The latest samples through an FM discriminator (the phase step between samples), optionally'
              ' smoothed',
         shows='Instantaneous frequency offset against time; mean, deviation and RMS',
-        use=('See FSK symbols and frequency hops', 'Measure chirps and how a synthesizer settles'),
+        use=('See FSK symbols and frequency hops', 'Measure chirps and how a synthesizer settles (settling time to a tolerance)'),
         cost=0.08,
     )
     SETTINGS = (
@@ -270,7 +270,47 @@ class FreqVsTime(Plot):
                 group="Display"),
         Setting("fspan", "Freq span", "text", default="", coerce=freq_text, hint="sample rate",
                 help="height of the frequency axis, centered on the tuned frequency", group="Display"),
+        Setting("settle_tol", "Settle within", "text", default="", coerce=freq_text, hint="off", group="Settling",
+                help="settling time: how long after the frequency leaves its starting value it takes to stay within this of "
+                     "its final one (the mean of the last tenth of the samples), like 1k; blank is off"),
+        Setting("settle_phase", "Settle phase (deg)", "number", default=0.0, min=0.0, max=360.0, step=0.5, group="Settling",
+                help="phase settling: how long it takes the phase to stay within this many degrees of a line through "
+                     "its last tenth (the final frequency); 0 is off"),
     )
+
+    def settle(self, samps, f: np.ndarray, fs: float) -> tuple[list, list[tuple[str, str]], list[float]]:
+        """Settling time of the frequency (and phase), where it is measured: (markers, readout, the levels to keep in view)"""
+        marks: list[Marker] = []
+        out: list[tuple[str, str]] = []
+        keep: list[float] = []
+        step = None
+        tol = hz(self.settle_tol, 0.0) # type: ignore
+        if tol > 0:
+            r = settling.frequency(f, fs, tol)
+            if r is None:
+                out.append(("Settling", f"no step bigger than {fmt_hz(tol)} to time"))
+            else:
+                step = r.start
+                marks += [Marker(0.0, r.final + tol, "", RED, kind="hline"), Marker(0.0, r.final - tol, "", RED, kind="hline"),
+                          Marker(r.start / fs, 0.0, "step", YELLOW, kind="vline")]
+                keep += [r.final + tol, r.final - tol, r.initial]
+                if r.time is None:
+                    out.append(("Settling", f"never within {fmt_hz(tol)} of {fmt_hz(r.final)}"))
+                else:
+                    marks.append(Marker(r.settled / fs, 0.0, "settled", GREEN, kind="vline")) # type: ignore
+                    out.append(("Settling", f"{fmt_time(r.time)} to within {fmt_hz(tol)} of {fmt_hz(r.final)}"))
+                if r.overshoot > 0:
+                    out.append(("Overshoot", fmt_hz(r.overshoot)))
+        deg = float(self.settle_phase) # type: ignore
+        if deg > 0:
+            got = settling.phase(samps, fs, deg, step)
+            if got is None:
+                out.append(("Phase settling", "too few samples"))
+            elif got[0] is None:
+                out.append(("Phase settling", f"never within {deg:g} deg (worst {got[1]:.1f} deg)"))
+            else:
+                out.append(("Phase settling", f"{fmt_time(got[0])} to within {deg:g} deg (worst {got[1]:.1f} deg)"))
+        return marks, out, keep
 
     def render(self):
         samps = self.source.samples[-self.count:]
@@ -283,10 +323,11 @@ class FreqVsTime(Plot):
         t = np.arange(len(f)) / fs
         x, y = envelope(t, f) # a long trace as a min / max envelope
         span = hz(self.fspan, fs) or fs
+        marks, settled, _ = self.settle(samps, f, fs)
         return Frame([Axis(
             xmin=0.0, xmax=len(samps) / fs, xfmt="time", ymin=-span / 2, ymax=span / 2, yfmt="freq",
-            xlabel="Time", ylabel="Offset", traces=[Trace(y, x, color=GREEN, name="freq")],
+            xlabel="Time", ylabel="Offset", traces=[Trace(y, x, color=GREEN, name="freq")], markers=marks,
         )], title=self.TITLE, readout=[
             ("Mean", fmt_hz(float(f.mean()))), ("Deviation", fmt_hz(float(f.max() - f.min()) / 2)),
             ("RMS", fmt_hz(float(f.std()))),
-        ])
+        ] + settled)

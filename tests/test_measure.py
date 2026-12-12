@@ -56,7 +56,7 @@ def test_noise_density(name):
     w = windows.window(name, N)
     db = m.scale(rows, FS, w, "dB/Hz")
     mean = m.lin_to_db(np.mean(m.db_to_lin(db)))
-    assert mean == pytest.approx(10*np.log10(var/FS), abs=0.15)
+    assert mean == pytest.approx(10*np.log10(var/FS), abs=0.14)
 
 def test_full_band_power_and_rbw():
     var = 0.25
@@ -286,7 +286,7 @@ def test_zero_span_reads_a_tone_at_its_level_and_rejects_what_is_outside_the_rbw
     assert len(on) == n - len(h) + 1 and np.allclose(on, -20.0, atol=0.01) # unity gain at the frequency
     assert zerospan.detect(tone, fs, 0.0, 10e3).max() < -80 # the filter keeps the tone 120 kHz away out
     half = zerospan.detect(tone, fs, 120e3 + 5e3, 10e3) # the -3 dB point of the filter
-    assert half.mean() == pytest.approx(-23.0, abs=0.15)
+    assert half.mean() == pytest.approx(-23.0, abs=0.14)
     noise = (np.random.default_rng(0).standard_normal(n) + 1j * np.random.default_rng(1).standard_normal(n)).astype(np.complex64) / np.sqrt(2)
     got = 10 * np.log10(np.mean(10 ** (zerospan.detect(noise, fs, 0.0, 10e3) / 10)))
     assert got == pytest.approx(10 * np.log10(zerospan.enbw(10e3) / fs), abs=0.4) # white noise: power per Hz times the noise bandwidth
@@ -326,8 +326,8 @@ def test_pulse_measure_finds_width_period_and_edges():
     p = ps[0]
     assert p.start == pytest.approx(520 / fs, abs=3e-6) # the 50% point of a 40 sample ramp
     assert p.width == pytest.approx(1040 / fs, rel=0.03)
-    assert p.rise == pytest.approx(0.8 * 40 / fs, rel=0.15)
-    assert p.fall == pytest.approx(0.8 * 40 / fs, rel=0.15)
+    assert p.rise == pytest.approx(0.8 * 40 / fs, rel=0.14)
+    assert p.fall == pytest.approx(0.8 * 40 / fs, rel=0.14)
     assert p.period == pytest.approx(4000 / fs, rel=1e-3) and p.duty == pytest.approx(0.26, abs=0.02)
     assert ps[-1].period is None
     assert p.droop == pytest.approx(0.0, abs=0.03)
@@ -607,7 +607,7 @@ def test_logic_digitizes_with_hysteresis_and_finds_the_bit_time():
     from pyspecan.measure import logic
     rng = np.random.default_rng(2)
     env = np.repeat([1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0] * 4, 40) + 0.08 * rng.standard_normal(1600)
-    base, top, lo, hi = logic.thresholds(env, 0.15)
+    base, top, lo, hi = logic.thresholds(env, 0.14)
     assert base == pytest.approx(0.0, abs=0.1) and top == pytest.approx(1.0, abs=0.1) and lo < 0.5 < hi
     d = logic.digitize(env, lo, hi)
     assert (d == (np.repeat([1, 0, 1, 1, 0, 0, 0, 1, 0, 1] * 4, 40) == 1)).all()          # noise on the edges did not chatter
@@ -832,9 +832,135 @@ def test_crossdelay_finds_a_fractional_delay_and_the_angle():
     for phat in (True, False):
         lags, r = crossdelay.correlation(a, b, phat, 8)
         lag, height, ratio = crossdelay.peak(lags, r, 32)
-        assert lag == pytest.approx(3.4, abs=0.15) and ratio > 10
+        assert lag == pytest.approx(3.4, abs=0.14) and ratio > 10
     lags, r = crossdelay.correlation(a, rng.standard_normal(n) + 1j * rng.standard_normal(n))
     assert crossdelay.peak(lags, r)[2] < 8 # nothing in common
     assert crossdelay.angle(1e-6, 600.0) == pytest.approx(30.0, abs=0.1) and crossdelay.angle(1e-5, 600.0) is None
     with pytest.raises(ValueError):
         crossdelay.correlation(a[:8], b[:8])
+
+
+# --- triggers, density, settling, multicarrier ACLR --- #
+def test_qualify_keeps_the_runs_that_last_and_carries_a_run_over_blocks():
+    hit = np.array([1, 0, 1, 1, 0, 1, 1, 1], dtype=bool)
+    keep, run = m.trigger.qualify(hit, 2)
+    assert keep.tolist() == [False, False, True, True, False, True, True, True] and run == 3
+    keep, run = m.trigger.qualify(np.array([1, 0, 0], dtype=bool), 3, carry=2) # the run began in the block before
+    assert keep.tolist() == [True, False, False] and run == 0
+    keep, run = m.trigger.qualify(np.array([1, 1], dtype=bool), 5, carry=1) # not there yet: held back, the run goes on
+    assert not keep.any() and run == 3
+    assert m.trigger.qualify(hit, 1)[0].tolist() == hit.tolist()
+
+def test_periodic_starts_carry_the_wait_over_blocks():
+    s, wait = m.trigger.periodic_starts(1000, 100, 300)
+    assert s.tolist() == [0, 300, 600, 900] and wait == 200
+    s, wait = m.trigger.periodic_starts(1000, 100, 300, 200)
+    assert s.tolist() == [200, 500, 800] and wait == 100
+    s, wait = m.trigger.periodic_starts(50, 100, 300) # a block too short for a frame
+    assert not len(s)
+    with pytest.raises(ValueError):
+        m.trigger.periodic_starts(100, 10, 0)
+
+def test_edge_hits_rising_falling_and_the_frame_before_the_block():
+    level = np.array([-70, -70, -30, -30, -70.0])
+    hit, last = m.trigger.edge_hits(level, -50.0, "rising")
+    assert hit.tolist() == [False, False, True, False, False] and last is False
+    assert m.trigger.edge_hits(level, -50.0, "falling")[0].tolist() == [False, False, False, False, True]
+    assert m.trigger.edge_hits(level, -50.0, "either")[0].sum() == 2
+    assert m.trigger.edge_hits(level[:2], -50.0, "rising", last=False)[0].sum() == 0
+    assert m.trigger.edge_hits(np.array([-30.0]), -50.0, "rising", last=False)[0].tolist() == [True] # the block's first frame crosses
+
+def test_density_counts_the_frames_through_a_box_including_lines_between_bins():
+    freqs = np.arange(5) * 10.0
+    rows = np.array([[-90, -90, -30, -90, -90],   # a tone in the box
+                     [-90, -90, -90, -90, -90],   # under it
+                     [-10, -10, -10, -10, -10],   # over it
+                     [-90, -90, -90, 0, 0]], float) # a steep edge from under the box to over it, between the two bins
+    share, hit = m.density.density(rows, freqs, 10.0, 30.0, -50.0, -20.0)
+    assert hit.tolist() == [True, False, False, True] and share == 0.5
+    assert m.density.density(rows[:0], freqs, 0, 40, -50, -20)[0] == 0.0
+    with pytest.raises(ValueError):
+        m.density.passes(rows, freqs, 30.0, 10.0, -50.0, -20.0)
+
+def test_settling_time_of_a_frequency_step_and_a_phase():
+    fs, tau = 1000.0, 20.0
+    k = np.arange(2000)
+    f = np.where(k < 200, 0.0, 100.0 * (1 - np.exp(-(k - 200) / tau)))
+    r = m.settling.frequency(f, fs, 5.0)
+    assert r is not None and r.start == 202 and r.final == pytest.approx(100.0, abs=0.01)
+    assert r.time == pytest.approx(tau * np.log(20) / fs, abs=0.005) and r.overshoot == 0.0 # 3.0 tau
+    assert m.settling.frequency(np.zeros(1000), fs, 5.0) is None # no step to time
+    ramp = np.linspace(0, 100, 1000)
+    assert m.settling.frequency(ramp, fs, 1.0).time is None # still moving at the end: never settles
+    x = np.exp(2j * np.pi * np.cumsum(f) / fs)
+    t, worst = m.settling.phase(x, fs, 5.0, 200)
+    assert t is not None and t > r.time and worst > 5.0
+    with pytest.raises(ValueError):
+        m.settling.frequency(f, fs, 0.0)
+
+def test_aclr_reads_the_adjacent_channel_against_all_the_carriers():
+    freqs = np.arange(-2000, 2000, 1.0)
+    dens = np.full(len(freqs), 1e-12)
+    for c in (-300, 0, 300):
+        dens[np.abs(freqs - c) <= 50] = 1e-3        # three carriers of 100 Hz
+    dens[np.abs(freqs - 600) <= 50] = 1e-5          # the adjacent channel, 20 dB under one carrier
+    powers, total, lower, upper = channel.aclr(dens, freqs, 0.0, 100.0, 3, 300.0, [300.0])
+    assert len(powers) == 3 and total == pytest.approx(3 * powers[0])
+    assert upper[0] == pytest.approx(10 * np.log10(1e-5 / (3e-3)), abs=0.2) # against the three together
+    assert lower[0] < -90 # nothing below the outermost carrier
+    main, lo1, up1 = channel.acpr(dens, freqs, 0.0, 100.0, [600.0]) # one carrier is what acpr reads
+    powers1, total1, lo2, up2 = channel.aclr(dens, freqs, 0.0, 100.0, 1, 100.0, [600.0])
+    assert total1 == main and up2.tolist() == up1.tolist() and lo2.tolist() == lo1.tolist()
+
+
+def _two_channels(angle_deg, spacing, cf=1e9, offset_deg=0.0, n=1024, fs=1e6, frames=8, tones=(100,), seed=0):
+    """Spectra of two receivers hearing tones from `angle_deg`: the second delayed by the path, with a phase of its own"""
+    rng = np.random.default_rng(seed)
+    t = np.arange(n * frames)
+    a = sum(0.1 * np.exp(2j * np.pi * k / n * t) for k in tones) + 1e-3 * (rng.standard_normal(n * frames) + 1j * rng.standard_normal(n * frames))
+    b = np.zeros_like(a)
+    for k in tones:
+        f = cf + (k if k < n // 2 else k - n) * fs / n
+        phi = 2 * np.pi * f * spacing * np.sin(np.radians(angle_deg)) / m.bearing.C
+        b += 0.1 * np.exp(2j * np.pi * k / n * t) * np.exp(-1j * phi) * np.exp(1j * np.radians(offset_deg))
+    b += 1e-3 * (rng.standard_normal(n * frames) + 1j * rng.standard_normal(n * frames))
+    w = windows.window("hanning", n)
+    spec = lambda x: np.fft.fftshift(np.fft.fft(x.reshape(frames, n) * w), axes=-1)  # noqa: E731
+    freqs = cf + (np.arange(n) - n // 2) * fs / n
+    return m.bearing.cross_spectrum(spec(a), spec(b), freqs)
+
+@pytest.mark.parametrize("angle", [-60.0, -12.5, 0.0, 33.0, 70.0])
+def test_bearing_finds_the_angle_a_tone_comes_from(angle):
+    c = _two_channels(angle, 0.14) # half a wavelength at 1 GHz
+    sel = m.bearing.in_signal(c, 10.0)
+    assert 0 < sel.sum() < 20 # the tone's bins, not the noise
+    angles = np.arange(-90, 90.5, 0.5)
+    p = m.bearing.pattern(c.select(sel), 0.14, angles)
+    ang, width = m.bearing.peak(angles, p)
+    assert ang == pytest.approx(angle, abs=1.5) and 20 < width < 90
+    assert c.select(sel).coherence() > 0.9
+
+def test_bearing_calibration_takes_out_the_receivers_own_phase():
+    angles = np.arange(-90, 90.5, 0.5)
+    off = _two_channels(0.0, 0.14, offset_deg=40.0) # straight ahead, but the second receiver is 40 degrees ahead
+    sub = off.select(m.bearing.in_signal(off, 10.0))
+    wrong, _ = m.bearing.peak(angles, m.bearing.pattern(sub, 0.14, angles))
+    assert abs(wrong) > 10
+    psi = m.bearing.calibrate(sub, 0.14, 0.0)
+    assert np.degrees(psi) == pytest.approx(40.0, abs=1.0)
+    other = _two_channels(25.0, 0.14, offset_deg=40.0, seed=3)
+    sub = other.select(m.bearing.in_signal(other, 10.0))
+    ang, _ = m.bearing.peak(angles, m.bearing.pattern(sub, 0.14, angles, psi))
+    assert ang == pytest.approx(25.0, abs=1.5)
+
+def test_bearing_is_ambiguous_over_half_a_wavelength():
+    assert not m.bearing.ambiguous(1e9, 0.14) and m.bearing.ambiguous(1e9, 0.5)
+    c = _two_channels(20.0, 0.6) # two wavelengths: many angles fit the phase
+    sub = c.select(m.bearing.in_signal(c, 10.0))
+    angles = np.arange(-90, 90.5, 0.5)
+    p = m.bearing.pattern(sub, 0.6, angles)
+    assert (p > 0.9 * p.max()).sum() > 4 # not one peak but a comb of them
+    with pytest.raises(ValueError):
+        m.bearing.pattern(sub, 0.0, angles)
+    with pytest.raises(ValueError):
+        m.bearing.cross_spectrum(np.zeros((2, 8)), np.zeros((2, 9)), np.zeros(8))

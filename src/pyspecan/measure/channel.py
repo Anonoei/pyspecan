@@ -61,6 +61,30 @@ def acpr(density_lin, freqs, center: float, bw: float, offsets, adj_bw: float | 
     upper = np.array([rel(center + o) for o in offsets])
     return main, lower, upper
 
+def carrier_centers(center: float, carriers: int, spacing: float) -> np.ndarray:
+    """The centres of `carriers` equally spaced carriers, symmetric about `center`"""
+    return center + (np.arange(carriers) - (carriers - 1) / 2) * spacing
+
+def aclr(density_lin, freqs, center: float, bw: float, carriers: int, spacing: float, offsets, adj_bw: float | None = None,
+         alpha: float | None = None, widths=None):
+    """Adjacent channel leakage of a multicarrier signal: `carriers` carriers of `bw` spaced `spacing` apart about `center`,
+    and the power of each +/- offset channel relative to the whole of them. An offset is measured from the centre of the
+    outermost carrier on that side, so one carrier is `acpr`.
+
+    Returns (carrier_powers, total_power, lower_dbc, upper_dbc), the dBc arrays are aligned with `offsets`.
+    """
+    adj_bw = bw if adj_bw is None else adj_bw
+    centers = carrier_centers(center, carriers, spacing)
+    powers = np.array([filtered_power(density_lin, freqs, c, bw, alpha, widths) for c in centers])
+    total = float(powers.sum())
+    def rel(c):
+        p = filtered_power(density_lin, freqs, c, adj_bw, alpha, widths)
+        return 10.0 * np.log10(max(p, 1e-30) / max(total, 1e-30))
+    offsets = [abs(float(o)) for o in offsets]
+    lower = np.array([rel(centers[0] - o) for o in offsets])
+    upper = np.array([rel(centers[-1] + o) for o in offsets])
+    return powers, total, lower, upper
+
 def obw(density_lin, freqs, lo: float, hi: float, pct: float = 99.0, widths=None) -> tuple[float, float, float]:
     """Occupied bandwidth: the span containing pct% of the power in [lo, hi], with equal tails.
 

@@ -43,6 +43,8 @@ class Network(Plot):
     SETTINGS = (
         Setting("transmit", "Transmit", "check", default=False, group="Stimulus",
                 help="allow the radio to transmit the stimulus (it also needs --allow-tx): the transmitter must be cabled to the receiver or a load"),
+        Setting("clean", "Clean transmit", "check", default=False, group="Stimulus", advanced=True,
+                help="calibrate the transmitter before sending, where the radio can (its image and LO leakage drop), at the price of a short carrier pulse before the first sample"),
         Setting("continuous", "Continuous", "check", default=True, group="Stimulus",
                 help="transmit on every update; off, the stimulus is sent only by the Capture action and the last capture is analysed again as the settings change (one capture for each short, open and load)"),
         Setting("mode", "Measurement", "select", default=MODES[0], options=MODES, group="Stimulus", reset=True),
@@ -79,17 +81,15 @@ class Network(Plot):
     def _measure(self):
         """One stimulus sent and received: (tf, lag, peak, n, half, burst) or a Frame saying why not"""
         src = self.source
-        if not src.can_transmit():
-            return self._empty("needs a live radio that transmits, and --allow-tx")
-        if not self.transmit: # type: ignore
-            return self._empty("transmit is off: cable the transmitter to the receiver (or a load), set the transmit gain, and turn Transmit on")
+        if why := src.why_not_transmit(bool(self.transmit)): # type: ignore
+            return self._empty(why)
         fs = src.fs
         n = max(1024, int(float(self.duration) * 1e-3 * fs)) # type: ignore
         nfft = min(int(self.nfft), n // 2) # type: ignore
         half = float(self.span) * fs / 2 # type: ignore
         try:
             burst = network.chirp(n, -half, half, fs).astype(np.complex64) * np.float32(self.amplitude) # type: ignore
-            x, _ = src.stimulate(burst, float(self.tail) * 1e-3) # type: ignore
+            x, _ = src.stimulate(burst, float(self.tail) * 1e-3, clean=bool(self.clean)) # type: ignore
             x = np.asarray(x)
             lag, peak = network.delay(burst, x, fs)
             k = int(round(lag * fs))

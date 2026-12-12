@@ -2691,7 +2691,7 @@ class _Loop:
         self.sent = 0
     def can_transmit(self):
         return True
-    def stimulate(self, burst, tail=0.01):
+    def stimulate(self, burst, tail=0.01, clean=False):
         self.sent += 1
         pad = np.zeros(len(burst) + 4096, np.complex128)
         pad[:len(burst)] = burst
@@ -3141,3 +3141,186 @@ def test_the_time_cursor_is_shared_by_slices_peak_track_and_floor_trend():
     frames = {n: p.update() for n, p in plots.items()}
     assert "ago" in dict(frames["Floor Trend"].readout)["Cursor"] and "ago" in dict(frames["Peak Track"].readout)["Cursor"]
     assert frames["Floor Trend"].axes[0].markers[0].x == pytest.approx(-0.004, abs=1e-6)
+
+
+# --- the PSD's other triggers, density, settling, multicarrier ACLR --- #
+def _trig_psd(src, **kw):
+    return PLOTS.get("PSD")(src, unit="dBFS", vbw=0, window="rect", **kw)
+
+def test_time_qualified_mask_trigger_wants_the_event_to_last():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    mask = "-400k:-60, 400k:-60"
+    p = _trig_psd(src, trig_mode="mask", mask=mask, trig_min="2m") # a frame is 1.024 ms: two in a row
+    model.samples = _hits(hit_frames=(2, 5))
+    src.tick()
+    r = dict(p.update().readout)
+    assert r["Mask"].startswith("waiting: none of 8") and "none for 2 ms" in r["Min duration"] and not p.fired
+    model.samples = _hits(hit_frames=(2, 3, 4))
+    src.tick()
+    f = p.update()
+    r = dict(f.readout)
+    assert r["Mask"].startswith("3 of 8 frames break it") and r["Min duration"].startswith("3 of 3 frames last 2 ms") and p.fired
+    # an event cut by the end of a block counts from its first frame on
+    q = _trig_psd(src, trig_mode="mask", mask=mask, trig_min="2m")
+    model.samples = _hits(hit_frames=(7,))
+    src.tick()
+    assert q.update() is not None and not q.fired
+    model.samples = _hits(hit_frames=(0,))
+    src.tick()
+    q.update()
+    assert q.fired and dict(q.update().readout)["Mask"].startswith("1 of 8 frames break it") # the frame of this block
+    f.to_dict()
+
+def test_periodic_trigger_takes_a_frame_every_period():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = _trig_psd(src, trig_mode="periodic")
+    model.samples = _hits()
+    src.tick()
+    assert dict(p.update().readout)["Periodic"] == "set the period" and not p.fired
+    p = _trig_psd(src, trig_mode="periodic", trig_period="4.096m") # four frames: one at 0 and one at 4096 of the 8192
+    src.tick()
+    f = p.update()
+    assert dict(f.readout)["Periodic"].startswith("2 frames, one every 4.096 ms") and p.fired
+    src.tick() # the period goes on from the block
+    assert p.update() is not None
+
+def test_edge_trigger_fires_where_the_level_at_a_frequency_crosses():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    kw = dict(trig_mode="edge", edge_freq="100k", edge_bw="20k", edge_level=-40.0)
+    rising = _trig_psd(src, **kw)
+    falling = _trig_psd(src, edge_slope="falling", **kw)
+    elsewhere = _trig_psd(src, **{**kw, "edge_freq": "300k"})
+    model.samples = _hits() # the tone is in frames 2 and 5
+    src.tick()
+    f = rising.update()
+    assert dict(f.readout)["Edge"].startswith("2 of 8 frames cross -40 dBFS rising at 100 kHz") and rising.fired
+    assert "edge" in [t.name for t in f.axes[0].traces]
+    assert dict(falling.update().readout)["Edge"].startswith("2 of 8 frames cross -40 dBFS falling")
+    assert dict(elsewhere.update().readout)["Edge"].startswith("waiting: none of 8") and not elsewhere.fired
+    model.samples = _hits(hit_frames=(7,)) # still over at the block's end ...
+    src.tick()
+    rising.update()
+    model.samples = _hits(hit_frames=(0,)) # ... so the next block's first frame is no new edge
+    src.tick()
+    assert rising.update() is not None and dict(rising.update().readout)["Edge"].startswith("waiting")
+    f.to_dict()
+
+def test_density_trigger_and_the_persistence_readout():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    box = dict(dens_freq="100k", dens_bw="20k", dens_lo=-40.0, dens_hi=0.0)
+    p = _trig_psd(src, trig_mode="density", dens_pct=10.0, **box)
+    never = _trig_psd(src, trig_mode="density", dens_pct=90.0, **box)
+    under = _trig_psd(src, trig_mode="density", dens_pct=90.0, dens_when="under", **box)
+    nobox = _trig_psd(src, trig_mode="density")
+    pst = PLOTS.get("Persistence")(src, unit="dBFS", **box)
+    model.samples = _hits()
+    src.tick()
+    f = p.update()
+    r = dict(f.readout)
+    assert "frames pass through the box" in r["Density"] and r["Trigger"] == "density at least 10%: on" and p.fired
+    assert "density box" in [t.name for t in f.axes[0].traces]
+    assert dict(never.update().readout)["Trigger"].endswith("waiting") and not never.fired
+    assert under.update() is not None and under.fired # a quiet box: the tone is in a few of the frames
+    assert dict(nobox.update().readout)["Density"] == "set the box: Box freq"
+    g = pst.update()
+    assert "% of" in dict(g.readout)["Density"] and "density box" in [t.name for t in g.axes[0].traces]
+    pst.set("dens_freq", "")
+    assert "Density" not in dict(pst.update().readout)
+    f.to_dict()
+
+def test_frequency_vs_time_reads_the_settling_time():
+    fs, tau = 1000.0, 20.0
+    model = FakeModel(fs=fs, nfft=64)
+    src = Source(model)
+    k = np.arange(2000)
+    f = np.where(k < 200, 0.0, 100.0 * (1 - np.exp(-(k - 200) / tau)))
+    feed(src, model, np.exp(2j * np.pi * np.cumsum(f) / fs).astype(np.complex64))
+    p = PLOTS.get("Frequency vs Time")(src, count=2000, settle_tol="5", settle_phase=5.0)
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Settling"].startswith("58 ms") and "within 5 Hz of 100 Hz" in r["Settling"] # about 3 tau (ms)
+    assert "within 5 deg" in r["Phase settling"]
+    assert {m.label for m in frame.axes[0].markers} >= {"step", "settled"}
+    off = PLOTS.get("Frequency vs Time")(src, count=2000)
+    assert "Settling" not in dict(off.update().readout)
+    quiet = PLOTS.get("Frequency vs Time")(src, count=100, settle_tol="5")
+    assert dict(quiet.update().readout)["Settling"].startswith("no step")
+    frame.to_dict()
+
+def test_multicarrier_aclr_marker_reads_the_adjacent_channel_against_all_carriers():
+    fs = 4000.0
+    model = FakeModel(fs=fs, nfft=2048)
+    src = Source(model)
+    t = np.arange(8192)
+    x = sum(0.5 * np.exp(2j * np.pi * (c / fs) * t) for c in (-300, 0, 300)) + 0.05 * np.exp(2j * np.pi * (600 / fs) * t)
+    plot = PLOTS.get("PSD")(src, unit="dBFS", window="flattop", vbw=0)
+    plot.markers.add("acpr", freq="0", bw="100", carriers=3, spacing="300", offsets="300", adj_bw="100")
+    feed(src, model, x.astype(np.complex64))
+    rows = {r[2]: r[3] for r in _table(plot.update())["M1"][1:]}
+    assert "carrier 2 " in " ".join(rows) or any(k.startswith("carrier 2") for k in rows)
+    assert float(rows["+300 Hz"].split()[0]) == pytest.approx(10 * np.log10(0.05**2 / (3 * 0.5**2)), abs=0.5) # -24.8 dB
+    assert float(rows["-300 Hz"].split()[0]) < -60 # nothing under the outermost carrier
+
+
+class _GHzModel(FakeModel):
+    def get_cf(self):
+        return 1e9
+
+def _pair(angle, spacing=0.14, offset=0.0, n=1024, frames=8, seed=0):
+    """Two receivers' blocks of a tone at the bin 100 from `angle` (degrees off broadside), the second with a phase of its own"""
+    rng = np.random.default_rng(seed)
+    t = np.arange(n * frames)
+    noise = lambda: 1e-3 * (rng.standard_normal(len(t)) + 1j * rng.standard_normal(len(t)))  # noqa: E731
+    tone = 0.1 * np.exp(2j * np.pi * 100 / n * t)
+    phi = 2 * np.pi * (1e9 + 100 * 1e6 / n) * spacing * np.sin(np.radians(angle)) / 299_792_458.0
+    return (tone + noise()).astype(np.complex64), (tone * np.exp(-1j * phi + 1j * np.radians(offset)) + noise()).astype(np.complex64)
+
+def test_bearing_plot_reads_the_direction_and_calibrates():
+    model = _GHzModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Bearing")(src)
+    model.samples = _pair(0.0)[0]
+    src.tick()
+    assert "needs a second receiver" in dict(p.update().readout)["Bearing"]
+    p.set("spacing", 0.14)
+    a, b = _pair(25.0)
+    model.samples, model.samples_b = a, b
+    src.tick()
+    f = p.update()
+    r = dict(f.readout)
+    assert p.bearing == pytest.approx(25.0, abs=1.5) and r["Bearing"].startswith("+25.") and "Ambiguous" not in r
+    assert len(f.axes) == 2 and f.axes[1].image is not None and f.axes[0].markers[0].label.startswith("+25.")
+    src.tick()
+    assert len(p.update().axes[1].image.data) == 2 # a scan a block
+    # the second receiver has a phase of its own: calibrate on a signal straight ahead
+    off = PLOTS.get("Bearing")(src, spacing=0.14, history=0)
+    model.samples, model.samples_b = _pair(0.0, offset=40.0)
+    src.tick()
+    off.update()
+    assert abs(off.bearing) > 10
+    off.act("calibrate")
+    assert off.phase_offset == pytest.approx(40.0, abs=1.5)
+    model.samples, model.samples_b = _pair(-30.0, offset=40.0, seed=2)
+    src.tick()
+    assert off.update() is not None and off.bearing == pytest.approx(-30.0, abs=1.5) and len(off.update().axes) == 1
+    fresh = PLOTS.get("Bearing")(src, spacing=0.14)
+    with pytest.raises(ValueError):
+        fresh.act("calibrate")
+    f.to_dict()
+
+def test_bearing_plot_says_when_it_cannot_tell():
+    model = _GHzModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    model.samples, model.samples_b = _pair(20.0)
+    src.tick()
+    assert "set the antenna spacing" in dict(PLOTS.get("Bearing")(src).update().readout)["Bearing"]
+    wide = PLOTS.get("Bearing")(src, spacing=0.6)
+    assert "wavelengths" in dict(wide.update().readout)["Ambiguous"]
+    away = PLOTS.get("Bearing")(src, spacing=0.14, freq="1.0003G", bw="10k")
+    assert "no bin stands" in dict(away.update().readout)["Bearing"]
+    quiet = PLOTS.get("Bearing")(src, spacing=0.14, snr=100.0)
+    assert "no bin stands 100 dB" in dict(quiet.update().readout)["Bearing"]

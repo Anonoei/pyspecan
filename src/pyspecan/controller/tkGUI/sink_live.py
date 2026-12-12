@@ -1,4 +1,5 @@
 """Controller for LIVE sink"""
+import threading
 from tkinter import ttk
 
 from .sink import Sink
@@ -14,6 +15,8 @@ class SinkLive(Sink):
         self.option_keys: list = [] # what the option rows were built for
         self.servers_seen = None # the sink's count of changes to the servers on the network: the list is made again when it moves
         self.option_shown: dict = {} # key -> what the row says, so only a change is sent
+        self.fetched: list | None = None # what the background listing found, taken by the next draw (the window's thread)
+        self.fetching = False
         self.list_radios()
         v.cl_cb_dev.bind("<<ComboboxSelected>>", self.handle_event)
         v.cl_cb_dev.bind("<Return>", self.handle_event) # a typed address, tcp://host:5555/id
@@ -26,14 +29,30 @@ class SinkLive(Sink):
         self.ctrl.view.sink.cl_ent_rx.bind("<FocusOut>", self.handle_event)
         self.build_stages()
 
-    def list_radios(self):
+    def fetch_radios(self) -> list:
         try:
-            radios = self.ctrl.radios()
+            return self.ctrl.radios()
         except Exception as e: # a server that is down must not stop the window opening
             self.log.warning("listing radios: %s", e)
-            radios = []
+            return []
+
+    def show_radios(self, radios: list):
         self.choices = {r["label"]: r["target"] for r in radios if r["target"]}
         self.ctrl.view.sink.cl_cb_dev.config(values=list(self.choices))
+
+    def list_radios(self):
+        """The radios in the picker, listed now (the window is opening)"""
+        self.show_radios(self.fetch_radios())
+
+    def list_radios_later(self):
+        """The same, found in a thread (asking servers takes a while: the window keeps drawing) and shown by the next `draw_cl`"""
+        if self.fetching:
+            return
+        self.fetching = True
+        def work():
+            self.fetched = self.fetch_radios()
+            self.fetching = False
+        threading.Thread(target=work, name="radio-list", daemon=True).start()
 
     def draw_cl(self):
         v = self.ctrl.view
@@ -42,7 +61,10 @@ class SinkLive(Sink):
         if servers != self.servers_seen:
             first, self.servers_seen = self.servers_seen is None, servers
             if not first:
-                self.list_radios() # a pysdrlib server came or went (--browse)
+                self.list_radios_later() # a pysdrlib server came or went (--browse)
+        if self.fetched is not None:
+            radios, self.fetched = self.fetched, None
+            self.show_radios(radios)
         control = radio.get("control", "local")
         label = {"none": "Choose a radio", "local": "Radio on this machine", "controlling": "Controlling", "watching": "Watching (controlled elsewhere)"}[control]
         extra = f" - {radio['lag']*1000:.0f} ms behind" if radio.get("lag", 0) > 0.1 else ""
@@ -110,6 +132,8 @@ class SinkLive(Sink):
         parts = []
         if live.get("unlocked"):
             parts.append(f"NOT LOCKED: {live['unlocked']}")
+        if live.get("rate_warning"):
+            parts.append(live["rate_warning"])
         if live["dropped"]:
             parts.append(f"{live['dropped']:,} samples lost by the radio")
         if live.get("overload"):

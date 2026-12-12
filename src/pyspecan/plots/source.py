@@ -210,9 +210,17 @@ class Source:
         sink = getattr(self.model, "sink", None)
         return bool(getattr(sink, "RADIO", False) and sink.can_transmit()) # type: ignore
 
-    def stimulate(self, burst, tail: float = 0.01):
+    def why_not_transmit(self, transmit: bool) -> str | None:
+        """Why a stimulus plot cannot send one (not a radio that transmits; its Transmit setting off), or None"""
+        if not self.can_transmit():
+            return "needs a live radio that transmits, and --allow-tx"
+        if not transmit:
+            return "transmit is off: cable the transmitter to the receiver (through an attenuator, or a load), set the transmit gain, and turn Transmit on"
+        return None
+
+    def stimulate(self, burst, tail: float = 0.01, clean: bool = False):
         """(samples, meta): `burst` transmitted once and received back (see `SinkLive.stimulate`)"""
-        return self.model.sink.stimulate(burst, tail)
+        return self.model.sink.stimulate(burst, tail, clean=clean)
 
     def swept_clipped(self) -> list[tuple[float, float]]:
         """[(frequency, share of samples at full scale)] of the steps of the last `sweep` that clipped"""

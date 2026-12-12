@@ -33,7 +33,14 @@ is on PyPI.
 
 ### Added
 
+#### Docker
+- The release workflow pushes the image to `ghcr.io/anonoei/pyspecan` and Docker Hub (`anonoei/pyspecan`: `X.Y.Z` and `latest`, amd64 and arm64) after PyPI has the release; the `Dockerfile`'s `PYSPECAN_VERSION` build argument picks the release.
+
 #### Radios
+- A sample rate over what the radio can keep up with (`caps.max_rate` for the channels streaming) is warned of in every view and the log.
+- The radio's own account of itself (clock source, reference and LO locks, temperature, transmitter calibration, from `Device.status`) beside its name in the web view, and in the console's `radio`.
+- `headroom_db`: how far under the highest gain that doesn't clip the `track` gain modes stay (`--option headroom_db=3`).
+- **Clean transmit** in the Network and Loopback plots: the radio calibrates its transmitter first, where it can.
 - `-d none` starts without a radio, to be picked in the view; so does finding no radio when `-d` isn't given.
 - `--no-local`: list and open only the radios of pysdrlib servers.
 - `--lo-offset 1.5M` (the `lo_offset` control) moves the LO's leakage and DC spike off the center.
@@ -50,6 +57,11 @@ is on PyPI.
 - Sweep and EMI Scan say when a step clipped.
 
 #### Measurements
+- Sweep Spectrogram: a waterfall of sweeps across a band wider than the radio's sample rate (`start`, `stop` or `segments`, as Sweep).
+- Bearing: the direction of a signal from the carrier's phase between two antennas (`--pair`, `--device-b`), as a pattern over angle and a waterfall, with a calibrate action for the receivers' own phase and a warning over half a wavelength of spacing.
+- PSD triggers: periodic (a frame every period), edge (the level at a frequency crossing a level) and density (the share of frames passing through a box of frequency and level), and **Min duration** qualifies the mask, edge and density triggers (the condition has to last). Persistence reads the density of a box (`dens_freq`).
+- Frequency vs Time reads the settling time of a frequency (`settle_tol`) and a phase (`settle_phase`) after a step or hop.
+- The `acpr` marker takes `carriers` and `spacing`: multicarrier ACLR against the power of all the carriers.
 - Frequency Counter (the strongest tone with its Cramer-Rao uncertainty and the reference's ppm), Power Meter (average, peak,
   crest, scatter and sensor accuracy in a calibrated unit) and Lock-in (R and phase at a reference, with its noise bandwidth).
 - Time-frequency: Spectrogram Slices (cuts at a time and a frequency), Delta Spectrogram, Decay Spectrogram, Occupancy Map and Peak Track; the 3D Spectrogram gets a peak ridge, a peak track on the floor and a level plane.
@@ -89,6 +101,9 @@ is on PyPI.
 - `docker/`: a Dockerfile and compose files for the release and for a checkout (the Docker guide).
 
 ### Changed
+
+#### Radios
+- A radio on a server that wasn't started with `--allow-tx` can't transmit for the Network and Loopback plots: they say so, and the server guide too.
 
 #### Display
 - The grid is 10 by 10 divisions, drawn over the data (web and tk views).

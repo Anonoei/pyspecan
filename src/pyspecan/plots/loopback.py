@@ -35,6 +35,8 @@ class Loopback(Plot):
     SETTINGS = (
         Setting("transmit", "Transmit", "check", default=False, group="Stimulus",
                 help="allow the radio to transmit the tones (it also needs --allow-tx): the transmitter must be cabled to the receiver through an attenuator"),
+        Setting("clean", "Clean transmit", "check", default=False, group="Stimulus", advanced=True,
+                help="calibrate the transmitter before sending, where the radio can (its image and LO leakage drop), at the price of a short carrier pulse before the first sample"),
         Setting("test", "Test", "select", default=TESTS[0], options=TESTS, group="Stimulus", reset=True),
         Setting("amplitude", "Amplitude", "number", default=0.1, min=0.001, max=1.0, step=0.01, group="Stimulus",
                 help="the tone's level, a fraction of full scale (the highest level of the linearity test): keep it low"),
@@ -55,10 +57,8 @@ class Loopback(Plot):
         if action != "run":
             return super().act(action)
         src = self.source
-        if not src.can_transmit():
-            raise ValueError("needs a live radio that transmits, and --allow-tx")
-        if not self.transmit: # type: ignore
-            raise ValueError("transmit is off: cable the transmitter to the receiver through an attenuator, set the transmit gain, and turn Transmit on")
+        if why := src.why_not_transmit(bool(self.transmit)): # type: ignore
+            raise ValueError(why)
         fs, test, steps = src.fs, str(self.test), int(self.steps) # type: ignore
         n = max(512, int(float(self.duration) * 1e-3 * fs)) # type: ignore
         amp, tail = float(self.amplitude), float(self.tail) * 1e-3 # type: ignore
@@ -71,7 +71,7 @@ class Loopback(Plot):
             points = [(off, amp)]
         rows = []
         for f, a in points:
-            x, _ = src.stimulate(loopback.tone_burst(n, f, fs, a), tail)
+            x, _ = src.stimulate(loopback.tone_burst(n, f, fs, a), tail, clean=bool(self.clean)) # type: ignore
             x = np.asarray(x)
             t = loopback.read_tone(x, f, fs, a)
             row = {"f": f, "amp": a, "tone": t}

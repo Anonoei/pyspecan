@@ -7,10 +7,11 @@ from .frame import IMAGE, LINE, RED, YELLOW, Axis, Frame, Image, Trace, fmt_time
 from .freq import FreqPlot
 from .settings import SETTING_CMAP, Setting, override, parse_time, time_text
 from .source import RT
+from .triggers import DensityMixin
 
 
 @plot("Persistence")
-class PST(FreqPlot):
+class PST(DensityMixin, FreqPlot):
     """Persistence histogram of the block's overlapped frames, the chance of a frame passing each frequency / level pixel,
     with the live trace and a max hold over it"""
     TITLE = "Persistence"
@@ -50,7 +51,7 @@ class PST(FreqPlot):
         Setting("show_max", "Max hold", "check", default=False, help="max hold trace over the histogram", group="Trace"),
         Setting("hold_alpha", "Max hold intensity", "number", default=0.5, min=0.05, max=1.0, step=0.05,
                 help="opacity of the max hold trace, 1 can not be told from the live trace", group="Trace"),
-    )
+    ) + DensityMixin.BOX_SETTINGS
 
     def reset(self):
         super().reset()
@@ -119,6 +120,11 @@ class PST(FreqPlot):
                         + ("" if n >= nfft else f" (under a frame of {fmt_time(nfft / fs)}: it reads low)")))
         return out
 
+    def density_readout(self, raw) -> list[tuple[str, str]]:
+        """How often the frames pass through the density box (the DPX density at a point), nothing without a box"""
+        got = self.box_density(raw)
+        return [] if got is None else self.box_readout(got, len(raw))
+
     def gap_readout(self) -> list[tuple[str, str]]:
         """Whether the analysis was gapless: samples the radio lost or the plot skipped to keep up since it started, and when
         none were seen, whether the radio could have seen them (a loss it can't detect is not a loss that did not happen)"""
@@ -142,7 +148,8 @@ class PST(FreqPlot):
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(rows, btm, top),
             image=Image(data[::-1], cmap=self.cmap), # matrix row 0 is the lowest level
-            traces=self.build_traces(raw),
-        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.poi_readout(rows.shape[-1]) + self.gap_readout())
+            traces=self.build_traces(raw) + self.box_trace(rows.shape[-1]),
+        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.density_readout(raw)
+            + self.poi_readout(rows.shape[-1]) + self.gap_readout())
         self.apply_markers(frame)
         return frame

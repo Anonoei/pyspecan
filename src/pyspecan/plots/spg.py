@@ -187,6 +187,14 @@ class _Spectrogram(LevelRange, FreqPlot):
         """The new rows of this tick (k, nfft), in dB, before the vbw"""
         raise NotImplementedError()
 
+    def freq_span(self) -> tuple[float, float]:
+        """The frequencies the rows span: the tuned span, a sweep's own"""
+        return self.source.freq_range()
+
+    def extra_readout(self) -> list[tuple[str, str]]:
+        """What a plot adds to the readout"""
+        return []
+
     def history_levels(self):
         return np.asarray(self._rows) if self._rows else None
 
@@ -215,12 +223,12 @@ class _Spectrogram(LevelRange, FreqPlot):
         self._range = (lo, hi)
         data = encode(np.asarray(self._rows) if full else rows, lo, hi)
         self._clear = False
-        fmin, fmax = self.source.freq_range()
+        fmin, fmax = self.freq_span()
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ylabel="time", zmin=lo, zmax=hi,
             image=Image(data, cmap=self.cmap, scroll=True, rows=n, clear=full, span=n * dt if dt > 0 else None),
             levels=self._hist.levels(lo, hi, ("color_min", "color_max")),
-        )], title=self.TITLE, readout=self.rbw_readout(rows.shape[-1]) + [("History", f"{n} rows, {fmt_time(n * dt)}" if dt > 0 else f"{n} rows")])
+        )], title=self.TITLE, readout=self.rbw_readout(rows.shape[-1]) + [("History", f"{n} rows, {fmt_time(n * dt)}" if dt > 0 else f"{n} rows")] + self.extra_readout())
         self.apply_markers(frame)
         return frame
 

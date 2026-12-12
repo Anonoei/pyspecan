@@ -88,12 +88,12 @@ only what the package is built from (`Dockerfile.source.dockerignore`).
 
 ## The image
 
-No image is published to a registry: `docker compose` builds it from the `Dockerfile` the first time.
+Each release's image is published to `ghcr.io/anonoei/pyspecan` and `anonoei/pyspecan` on Docker Hub (tags `X.Y.Z` and `latest`, for amd64 and arm64):
+`docker run --rm ghcr.io/anonoei/pyspecan --list`. `docker compose` builds the same image from the `Dockerfile` the first time
+(`--build-arg PYSPECAN_VERSION=X.Y.Z` for another release).
 
 | To | Run |
 | --- | --- |
 | Build or rebuild it | `docker compose build` |
-| Move to another release | Change the versions in the `Dockerfile`, `docker compose build --pull`, then `docker compose up -d` |
+| Move to another release | Pass `--build-arg PYSPECAN_VERSION=X.Y.Z` or change it in the `Dockerfile`, `docker compose build --pull`, then `docker compose up -d` |
 | Move it to a machine without internet | `docker save pyspecan:release \| ssh HOST docker load` |
-
-The release 0.8.1 works with pysdrlib before 0.9, which the `Dockerfile` holds it to.

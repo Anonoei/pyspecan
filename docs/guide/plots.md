@@ -11,9 +11,9 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Category | Plots |
 |---|---|
 | Spectrum | PSD, Persistence, FFT, Sweep, Dual Gain, Cross Spectrum, Cepstrum, Spur Finder, Spectral Kurtosis |
-| Time-frequency | Spectrogram, RT Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram, Spectrogram Slices, Delta Spectrogram, Decay Spectrogram, Occupancy Map, Peak Track, Floor Trend, Modulation Map |
+| Time-frequency | Spectrogram, RT Spectrogram, Sweep Spectrogram, 3D Spectrogram, Surface Spectrogram, Scalogram, Spectrogram Slices, Delta Spectrogram, Decay Spectrogram, Occupancy Map, Peak Track, Floor Trend, Modulation Map |
 | Time domain | IQ, IQ 3D, PMF, Phasor, IQ Density, Scope, Autocorrelation |
-| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure, Frequency Stability, Frequency Counter, Power Meter, Lock-in, Logic, Network, Loopback, Cross Delay, IQ Quality, Channel Occupancy, EMI Scan |
+| Measurements | CCDF, Power vs Time, Occupancy, Marker Trend, Phase Noise, Zero Span, Pulse, Noise Figure, Frequency Stability, Frequency Counter, Power Meter, Lock-in, Logic, Network, Loopback, Cross Delay, Bearing, IQ Quality, Channel Occupancy, EMI Scan |
 | Analog demodulation | Frequency vs Time, *Analog Demod* |
 | Digital demodulation | *Constellation*, *Vector Diagram*, *Constellation Density*, *3D Constellation*, *Eye Diagram*, *Symbol Table* |
 | Modulation quality | *Error Vector*, *Error Vector Spectrum* |
@@ -29,6 +29,12 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 - With a live radio, Sweep: a span wider than the sample rate. The radio is stepped across `start` to `stop`, the
   middle 80% of each step kept and joined into one trace with the PSD's traces and markers, then tuned back. Heavy:
   raise its "Update every" to keep the rest of a layout live.
+- With a live radio, **Sweep Spectrogram** (Time-frequency): a waterfall of sweeps, one row a sweep (the same `start`, `stop`,
+  `frames` and `segments` as Sweep), newest on top, so a band wider than the sample rate is watched over time (the whole of
+  170 to 800 MHz, for instance: `--plot "sweep spectrogram start=170M stop=800M"`). The row's bins are resampled to `cols` cells,
+  the strongest bin of each, and a gap between segments is the floor. A row takes as long as the sweep does, retune settling
+  included, and the time axis is the clock's. Colors, History and fit levels are the Spectrogram's. A redraw of the same block
+  does not sweep again.
 - **Two channels together** (`--pair N`, or *Second channel* in the Radio controls: a radio with two receive channels such as
   the B210; every other plot shows the first). Dual Gain and Cross Spectrum compare them and say so when there is no second
   channel. **Dual Gain**: the first channel at a high gain, the second at a low one, put on one scale by the gain difference
@@ -123,7 +129,7 @@ length Tu, a preamble or frame at its period, a pulse train at its repetition in
 - Measurements: CCDF, Power vs Time, Occupancy, Marker Trend ([below](#gated-spectrum-and-marker-trend)), [Phase Noise](#phase-noise),
   [Zero Span](#zero-span), [Pulse](#pulse), [Noise Figure](#noise-figure), [Frequency Stability](#frequency-stability), Frequency Counter,
   Power Meter, Lock-in and Logic ([below](#frequency-counter-power-meter-lock-in-and-logic)), [Network](#network), [Loopback](#loopback), [Cross Delay](#cross-delay), [IQ Quality](#iq-quality), [Channel Occupancy](#channel-occupancy) and [EMI Scan](#emi-scan).
-- Analog demodulation: Frequency vs Time; with RPPS, Analog Demod (`mode` AM / FM / PM / USB / LSB against time and its
+- Analog demodulation: Frequency vs Time (`settle_tol` and `settle_phase` read how long the frequency, and the phase, take after a step or a hop to stay within a tolerance of their final value: the settling time); with RPPS, Analog Demod (`mode` AM / FM / PM / USB / LSB against time and its
   spectrum, depth / deviation, the carrier offset, and the modulating tone and SINAD when one tone carries it).
 - Digital demodulation, modulation quality, channel and signal analysis: with RPPS, see [DSP plots](dsp.md).
 
@@ -252,7 +258,8 @@ radio tells reflections apart at 6 m in a cable of 0.66.
 It **transmits**, so it does nothing unless the radio is started with
 `--allow-tx` and its `transmit` setting is on; cable the transmitter to the receiver or a load, keep the amplitude and the transmit
 gain low, and stay within what you are licensed for. A radio that times its transmit (`caps.timed_tx`, a USRP) sends the chirp
-at a time of its clock, which is what makes the delay the same every time.
+at a time of its clock, which is what makes the delay the same every time. `Clean transmit` (also in Loopback) has the radio calibrate
+its transmitter first, where it can (a B2xx): the image and LO leakage drop, at the price of a short carrier pulse before the first sample.
 
 `Measurement` also draws S21 as a locus in the complex plane (`S21 polar`) and S11 on a Smith chart (`S11 Smith chart`, normalised to
 `z0`, with the impedance and the return loss and VSWR in the readout); the Smith chart shares the short, open and load of S11 reflection.
@@ -288,6 +295,26 @@ refined to a fraction of a sample. The readout gives the **delay** of the second
 `Spacing`, the **angle of arrival** from broadside. `Phase transform` whitens the cross spectrum so a wideband signal gives a sharp peak; off, a narrow
 signal broadens it. A peak that is not four times the rest is reported as no delay. Two radios with no common clock give a delay that wanders, and the
 delay of a radio's two channels includes the difference in their cables and its own paths: measure it with one signal into both before trusting a direction.
+
+## Bearing
+
+Bearing (Measurements) is the direction a signal comes from, from two antennas: it needs the same two receivers as Cross Delay (`--pair N`, or
+two radios on a shared clock, `--device-b`), and the `spacing` between the antennas in metres. Cross Delay finds the delay of the signal's
+envelope, which a sample rate of a few MHz measures in tens of metres; Bearing uses the phase of the carrier between the two, which a
+short baseline turns into an angle. The two channels' cross spectrum, averaged over the block's frames, is scanned over -90 to 90 degrees
+off broadside (the line at right angles to the baseline): for each angle it is turned back by the phase that angle would give at each bin's
+frequency and summed (a delay-and-sum beamformer), so the power is largest at the signal's bearing. Only the bins standing `snr` dB over the
+floor are used (and, with `freq` and `bw`, only those around a frequency), so a signal is read where it is. The plot draws the power against
+the angle (0 dB at the peak) with the peak marked, the last `history` scans as a waterfall under it, and the readout gives the **bearing**,
+the beam's **-3 dB width**, the bins used and the **coherence** of the channels (1: both hear the same signal cleanly).
+
+Three things limit it. The receivers have a phase of their own between them: with a signal at a known bearing (`cal_angle`, 0 is straight
+ahead) press **calibrate**, which stores it as `phase_offset`; do it again after retuning or changing the gain. A spacing over half a wavelength
+at the signal's frequency gives the same phase at more than one angle, and the readout says so (the pattern is a comb of peaks): at
+170 to 800 MHz half a wavelength is 88 to 19 cm. Two antennas can not tell a signal in front from one behind, nor two signals on one frequency
+(they make one wide peak between them); the beam is wider the shorter the baseline. With a sweep (`Sweep Spectrogram`) to find where a
+signal is, tune to it and read its bearing here. A radio's two channels share a clock and an oscillator, so the phase between them holds;
+two radios need a common reference as well as a common start.
 
 ## Spectral Kurtosis
 
@@ -336,7 +363,17 @@ plot's unit, `mask_side` above or below it) reach the traces, so a max hold or t
 not the quiet between. The mask is drawn, the readout says how many of the block's frames broke it and by how much, and a
 block with none leaves the traces as they were.
 
-The Persistence plot reads the **probability of intercept**: its readout gives the shortest signal caught at full level
+A PSD has three more trigger sources, the others a real-time analyzer offers. **periodic** takes a frame every `trig_period`
+(a timer, carried from block to block). **edge** takes the frames where the level at `edge_freq` (the highest in
+`edge_bw`) crosses `edge_level` `rising`, `falling` or `either`, the line drawn over the spectrum. **density** fires when
+the share of frames passing through a box of frequency and level (`dens_freq`, `dens_bw`, `dens_lo`, `dens_hi`, in the
+plot's unit) is at least, or under, `dens_pct`: the frames that pass through are what reaches the traces. `trig_min`
+(**Min duration**) qualifies the mask, edge and density triggers, like an analyzer's time qualified trigger: the
+condition has to hold that long, over blocks too, before its frames count, and the readout says how many did. The
+gate (above) is the power trigger.
+
+The Persistence plot reads the **density** of the same box (`dens_freq` and the others, none by default), the share
+of its frames passing through it, as an analyzer reads a persistence display at a point. It also reads the **probability of intercept**: its readout gives the shortest signal caught at full level
 whatever its timing (a frame has to fit inside it, so a frame and a hop), and with `poi_time` the chance for a signal of
 that length. A second figure, `100% POI, 1 dB` (`poi_tol` sets the dB), is the shortest signal whose best frame reads within that
 many dB of a continuous one wherever it falls, from the window and the overlap. Frames follow each other with no gap inside a block.
@@ -365,7 +402,7 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | peak | lands on the highest peak and stays there; **→ center** tunes the analyzer to a point, peak or counter marker and **→ ref** puts the plot's reference level at its level (console: `marker <id> act <marker> to center`); ▲ prev / ▼ next step up / down the peaks by level, ◀ left / ▶ right to the nearest peak in frequency (console: `marker <id> act <marker> next`); `track` follows the peak instead; a threshold line to drag |
 | delta | the difference to another marker |
 | peaks | a peak table |
-| channel power, ACPR | the power in a band, and in its adjacent channels; `preset` fills in a standard's bandwidth and spacing (LTE 1.4 to 20 MHz, NR 5 to 100 MHz, Wi-Fi 20 to 160 MHz, Bluetooth, ZigBee, GSM, WCDMA, FM); `filter` rrc reads the power through a root raised cosine filter of the bandwidth's rate and `rolloff` (WCDMA's preset does, at 0.22) |
+| channel power, ACPR | the power in a band, and in its adjacent channels; `preset` fills in a standard's bandwidth and spacing (LTE 1.4 to 20 MHz, NR 5 to 100 MHz, Wi-Fi 20 to 160 MHz, Bluetooth, ZigBee, GSM, WCDMA, FM); `carriers` makes the main channel several carriers side by side (`spacing` apart, centered on the frequency) and reads each adjacent channel against all of them, its offset from the outermost carrier's centre (multicarrier ACLR); `filter` rrc reads the power through a root raised cosine filter of the bandwidth's rate and `rolloff` (WCDMA's preset does, at 0.22) |
 | noise | the noise density at a frequency, averaged over a band of 20 bins by default, in dBm/Hz |
 | counter | the strongest peak's frequency to a fraction of a bin (to 0.1 Hz), as accurate as the radio's clock is |
 | OBW | occupied bandwidth, and the -x dB bandwidth |

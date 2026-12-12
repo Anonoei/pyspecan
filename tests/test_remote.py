@@ -435,6 +435,44 @@ def test_tk_shows_who_controls_the_radio_and_disables_tuning_while_watching(serv
     assert not errors, errors
 
 
+def test_tk_lists_the_radios_in_a_thread_when_the_servers_change(server):
+    tk = pytest.importorskip("tkinter")
+    pytest.importorskip("matplotlib")
+    import threading
+
+    from pyspecan.config import View
+    from pyspecan.controller.controller import GetController
+    from pyspecan.view.view import GetView
+    kw = dict(device=f"{server}/sim-0", nfft=256)
+    model = GetModel(Sink.LIVE)(**kw)
+    try:
+        view = GetView(View.tkGUI, Sink.LIVE)(**kw)
+    except tk.TclError:
+        pytest.skip("no display")
+    ctrl = GetController(View.tkGUI, Sink.LIVE)(model, view, **kw)
+    try:
+        ui, gate, where = ctrl.sink_ui, threading.Event(), []
+        view.root.update()
+        ui.draw_cl() # the count of changes is taken as it is now
+        def slow():
+            where.append(threading.current_thread() is threading.main_thread())
+            gate.wait(5)
+            return [{"label": "new server: radio", "target": "newhost/sim"}]
+        ui.ctrl.radios = slow
+        model.sink.servers_seen += 1 # a server came (--browse)
+        ui.draw_cl() # the draw does not wait for the listing
+        assert ui.fetching and "new server: radio" not in ui.choices
+        gate.set()
+        deadline = time.monotonic() + 5
+        while ui.fetched is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        ui.draw_cl() # and shows it when it is there
+        assert where == [False] and ui.choices == {"new server: radio": "newhost/sim"}
+        assert list(view.sink.cl_cb_dev.cget("values")) == ["new server: radio"]
+    finally:
+        ctrl.quit()
+
+
 # --- frontends: a converter above the signal mirrors the spectrum, antennas are listed --- #
 import json
 
@@ -597,5 +635,20 @@ def test_no_local_does_not_look_for_radios_here(server, monkeypatch, capsys):
     try:
         assert sink.remote and sink.radios()
         assert all(c["target"] is None or c["target"].startswith((short(server), "none")) for c in sink.radios())
+    finally:
+        sink.close()
+
+def test_a_radio_on_a_server_has_its_status_rate_limit_and_headroom(server):
+    sink = make(server, claim=True).sink
+    try:
+        assert sink.controlling
+        status = sink.status()
+        assert status["hardware"] is not None and status["hardware"]["rx_freq"] == sink.get_cf() and status["max_rate"] == sink.dev.caps.max_rate(1)
+        assert not sink.rate_warning()
+        sink.set_option("headroom_db", "4")
+        sink.set_option("gain_mode", "track")
+        assert sink.dev.get_rx_gain_mode(0) == "track" and sink._headroom == 4.0
+        sink.dev.set_tx_quality("clean")
+        assert sink.dev.get_tx_quality() == "clean"
     finally:
         sink.close()

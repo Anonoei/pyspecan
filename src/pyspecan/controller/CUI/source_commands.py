@@ -77,7 +77,12 @@ class SourceCommands(Host):
             self._need(args, 2, "radio <key> <value>")
             self.set_radio(args[0], " ".join(args[1:]))
             print(f"  {self.message}")
-        for o in sink.status()["options"]:
+        status = sink.status()
+        if status.get("hardware_text"):
+            print(f"  {status['hardware_text']}")
+        if status.get("max_rate"):
+            print(f"  keeps up to {units.format(status['max_rate'], 'Hz')} with the channels streaming")
+        for o in status["options"]:
             value = controls.show(o["value"])
             unit = f" {o['unit']}" if o.get("unit") else ""
             choices = f"  ({', '.join(o['choices'])})" if o.get("choices") else ""
