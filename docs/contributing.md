@@ -72,6 +72,7 @@ Branch from `dev`, merge back into it; `main` is released.
 
 ```
 python -m pytest -q                       # everything; the browser tests need playwright's chromium
+python -m pytest -q -n auto              # in parallel (pytest-xdist), a file to a worker: about 2.5 times faster
 xvfb-run -a python -m pytest -q           # Linux without a display: test_tk needs one
 PYSPECAN_NO_RPPS=1 python -m pytest -q    # without the DSP plots: everything else must work the same
 ruff check src tests tools examples       # the rules are in pyproject.toml

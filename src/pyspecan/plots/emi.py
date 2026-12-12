@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..measure import cispr, limits, peaks, units, windows
+from ..utils import fft
 from ..utils.units import parse_ms
 from .base import About, plot
 from .frame import GREEN, RED, Marker, Table, TableRow, Trace
@@ -122,8 +123,7 @@ class EmiScan(Sweep):
         ((_, x),) = self.source.sweep([f], count, offset=fs / 4.0)
         clipped = bool(self.source.swept_clipped())
         starts = np.arange(0, len(x) - nfft + 1, hop)
-        frames = np.stack([x[s:s + nfft] for s in starts]) * windows.window(self.window, nfft)
-        spectra = np.fft.fftshift(np.fft.fft(frames, axis=1), axes=1)
+        spectra = fft.framed(x, starts, nfft, windows.window(self.window, nfft))
         rows = to_psd(spectra, fs, self.window, self.unit, *self.calibration())
         rbw = units.rbw(fs, nfft, windows.window(self.window, nfft))
         env = cispr.centre(rows, fs / nfft, band.bw6, rbw, units.is_density(self.unit)) + self.factor(np.array([f]))

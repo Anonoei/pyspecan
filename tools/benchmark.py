@@ -48,6 +48,11 @@ class Model:
     def get_cf(self): return self._cf
     def get_nfft(self): return self.nfft
     def get_overlap(self): return self.overlap
+    @property
+    def samples_b(self):
+        """The second channel of a pair (Dual Gain, Cross Spectrum, Cross Delay, Phase Noise's cross method): the first, a few samples late"""
+        return np.roll(self.samples, 3)
+    gain_offset_b = None
 
 def run(name: str, settings: dict, a, data: np.ndarray, markers: tuple = ()) -> dict:
     """Render `name` on blocks of `data`, alone on a fresh source: {"times": [s per block, warm-up first]}"""
@@ -101,6 +106,7 @@ def main():
     ap.add_argument("--sweep", type=float, default=50.0, help="block length (ms), the analyzer's sweep time")
     ap.add_argument("--blocks", type=int, default=20, help="blocks timed per plot")
     ap.add_argument("--warmup", type=int, default=3, help="blocks rendered first and not counted")
+    ap.add_argument("--runs", type=int, default=3, help="passes over every plot: the cost is the median of each pass's ratio to its PSD (a shared machine varies by a third between runs)")
     ap.add_argument("--plots", default="", help="comma separated plot names (default: all), the PSD is always run")
     ap.add_argument("--set", action="append", default=[], metavar="'PLOT key=value ...'", help="settings for a plot")
     ap.add_argument("--markers", action="store_true", help="also time each marker kind on a PSD")
@@ -122,15 +128,27 @@ def main():
 
     print(f"{a.fs / 1e6:g} MS/s, FFT {a.nfft}, blocks of {a.block} samples ({a.sweep:g} ms), "
           f"{a.blocks} timed after {a.warmup} warm-up", file=sys.stderr)
-    results = {}
-    for name in names:
-        print(f"  {name}...", end="", flush=True, file=sys.stderr)
-        try:
-            r = stats(run(name, sets.get(name, {}), a, data)["times"], a.warmup)
-        except Exception as e: # one plot failing (rpps missing...) does not stop the others
-            r = {"error": f"{type(e).__name__}: {e}"}
-        results[name] = r
-        print(f" {r['median'] * 1e3:.2f} ms" if "median" in r else f" {r['error']}", file=sys.stderr)
+    passes = []
+    for n in range(max(1, a.runs)):
+        results = {}
+        for name in names:
+            print(f"  {name}...", end="", flush=True, file=sys.stderr)
+            try:
+                r = stats(run(name, sets.get(name, {}), a, data)["times"], a.warmup)
+            except Exception as e: # one plot failing (rpps missing...) does not stop the others
+                r = {"error": f"{type(e).__name__}: {e}"}
+            results[name] = r
+            print(f" {r['median'] * 1e3:.2f} ms" if "median" in r else f" {r['error']}", file=sys.stderr)
+        passes.append(results)
+    results = passes[len(passes) // 2]
+    if len(passes) > 1: # the median ratio to the PSD of the same pass, on the median PSD time
+        ref_ms = statistics.median(p_[REFERENCE]["median"] for p_ in passes)
+        for name, r in results.items():
+            ratios = [p_[name]["median"] / p_[REFERENCE]["median"] for p_ in passes if "median" in p_.get(name, {}) and "median" in p_[REFERENCE]]
+            if "median" in r and ratios:
+                r["median"] = statistics.median(ratios) * ref_ms
+                r["spread"] = (max(ratios) - min(ratios)) / statistics.median(ratios)
+        results[REFERENCE]["median"] = ref_ms
     ref = results[REFERENCE]["median"]
 
     rows = []
@@ -143,7 +161,7 @@ def main():
             continue
         cost = r["median"] / ref
         r["declared"] = declared
-        off = declared is not None and not 0.5 <= cost / max(declared, 1e-9) <= 2.0
+        off = declared is not None and not PLOTS.get(name).NEEDS_RADIO and not 0.5 <= cost / max(declared, 1e-9) <= 2.0 # (a radio's plot has no capture to time: its cost is its draw)
         if off:
             stale.append(name)
         rows.append([name, f"{cost:.2f}", "-" if declared is None else f"{declared:g}{' !' if off else ''}", f"{r['median'] * 1e3:.2f}",

@@ -7,6 +7,7 @@ import numpy as np
 from pysdrlib import units as hzunits
 
 from ..measure import cispr, units, windows
+from ..utils import fft
 from .base import About, plot
 from .frame import LINE, Axis, Frame
 from .freq import FreqPlot, to_psd
@@ -225,7 +226,7 @@ class Sweep(TraceMixin, FreqPlot):
         swept = self.source.sweep(centers, nfft * frames)
         self._clipped += self.source.swept_clipped()
         for f, x in swept:
-            spectra = np.fft.fftshift(np.fft.fft(x.reshape(frames, nfft) * windows.window(self.window, nfft), axis=1), axes=1)
+            spectra = fft.spectra(x.reshape(frames, nfft), windows.window(self.window, nfft))
             db = self.flatten(to_psd(spectra, fs, self.window, self.unit, *self.calibration()), fs)[:, lo:lo + keep] # corrected for the whole window
             levels.append(10 * np.log10(np.mean(10 ** (db / 10), axis=0))) # the frames averaged in power
             freqs.append(f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft))

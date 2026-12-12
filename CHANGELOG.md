@@ -28,6 +28,9 @@ is on PyPI.
 - Format names are pysdrlib's: `ci16`, `ci8`, `cu8` (not `ci16t`, `ci8t`, `cui8`; those file extensions are still read).
 - `pyspecan.model.sink.options` is gone: `pysdrlib.options.add_device_args` and `pysdrlib.options.request`.
 
+#### Plots
+- Spectrogram Slices' `cut_time` is now the global `time_cursor` (`--time_cursor`), one time shared by Slices, Peak Track and Floor Trend, which mark it with a line you can drag and read what they had then.
+
 ### Added
 
 #### Radios
@@ -46,6 +49,42 @@ is on PyPI.
 - Spectrograms: the y axis is time, and **History** takes a time (`10s`) as well as rows.
 - Sweep and EMI Scan say when a step clipped.
 
+#### Measurements
+- Frequency Counter (the strongest tone with its Cramer-Rao uncertainty and the reference's ppm), Power Meter (average, peak,
+  crest, scatter and sensor accuracy in a calibrated unit) and Lock-in (R and phase at a reference, with its noise bandwidth).
+- Time-frequency: Spectrogram Slices (cuts at a time and a frequency), Delta Spectrogram, Decay Spectrogram, Occupancy Map and Peak Track; the 3D Spectrogram gets a peak ridge, a peak track on the floor and a level plane.
+- Plot costs in the pickers re-measured (the benchmark's medians of three runs), the plot descriptions of the 3D, Phase Noise, Occupancy and Network plots brought up to date, and the plots guide reorganised (a section each for Cepstrum, Phase noise and Network).
+- 3D plots (3D Spectrogram, Surface Spectrogram, IQ 3D, 3D Constellation) take a `camera` setting: default, waterfall, front, side, top (a spectrogram seen from above) and isometric, in the web and tk views; a drag turns away from it and a double click back.
+- Cepstrum (the log spectrum's periodicity: harmonic spacing, echo delay; and the modulation spectrum of the envelope). Phase Noise `trend`: the integrated noise of each block against time. Network: S21 polar and an S11 Smith chart.
+- `python -m pyspecan selftest|evaluate --radio NAME [--serial S] [--max-age-days N]` adds what the radio says of itself (reference and LO locked, the age of its level calibration, its temperature since) to the report.
+- `--browse`: listen for pysdrlib servers announcing themselves (pysdrlib's `Browser`, needs `pysdrlib[remote]`), so the radio list has the servers on the network as they come and go, and the web page and the tk radio list ask for it again when one does, and the console's status line says so until `radios` lists them, with no polling of the network.
+- The radio's events are heard as they happen (pysdrlib's `on_event`, nothing asks the radio): a lost reference or synthesizer lock is in the status line of every view and the log until it is regained, and the sink keeps the newest events and a count of overloaded blocks (`radio_live`: `unlocked`, `overloads`, `events`).
+- `--device-b`: a second radio started with the first at one instant of a shared clock (pysdrlib's `RxGroup`), so the Cross Spectrum and Phase Noise cross method work with two radios as with two channels of one. Losing the common start restarts both. Tried on two simulated radios on one air only.
+- Network: `Continuous` off and a Capture action (one stimulus for each standard, then every setting re-analyses the capture), a window choice, a gate (the response of the reflections between two distances) and markers on the distance trace and the Smith chart. The readout's `Reflection` is `Reflection 1` ... numbered like the markers.
+- Spectrogram Slices: the cuts are lines to drag (web). Cepstrum marks the peaks it lists.
+- Loopback (Measurements): the radio's own transmitter and receiver as a self test, with a Run action and `--allow-tx`: response (gain against frequency), linearity (gain and SINAD against level, the 1 dB compression point) and image and LO leakage from a tone. Not tried on hardware.
+- Cross Delay (Measurements): the delay between two receivers (a pair or `--device-b`) by cross correlation, to a fraction of a sample, as a path difference and, with the antenna spacing, an angle of arrival. The benchmark gives its pair plots a second channel, so Cross Spectrum, Dual Gain and Cross Delay can be timed.
+- Spectral Kurtosis (Spectrum): the kurtosis of every bin's power over time, 0 for noise, -1 for a tone and large for bursts, with the impulsive bins shaded.
+- Modulation Map (Time-frequency): frequency against the rate each frequency's level varies at, with how far it stands over the bin's own variation as color. Spur Finder (Spectrum): the lines that persist block after block, as a table and a persistence plot.
+- Floor Trend (Time-frequency): each block's noise floor, median and peak against time, and the floor's drift in dB per minute.
+- Channel Occupancy (Measurements): the duty cycle, mean and peak level of each channel of a plan, as a table and a plot, with the quietest and busiest channel.
+- IQ Quality (Measurements): a receiver's DC offset, gain and phase imbalance and image rejection from noise (blind), or the image and LO leakage of a tone.
+- Phase Noise: `phase` reads the carrier's phase against time (no window skirt: closer offsets, lower floors, with the receiver's own floor bounded in the readout) and `cross` does it on both channels of a pair, so the receivers' noise averages away. `pyspecan.measure.phasenoise`.
+- Network: a network analyzer and TDR on the radio's transmitter and receiver (S21 gain and delay; S11 calibrated with a short, open and load, shown against distance). It transmits only with `--allow-tx` and its Transmit setting on; untried on hardware.
+- `--gapless` (live): a tick reads everything the radio delivered instead of the newest block, so no frame is skipped while the computer keeps up; losses are counted, and Persistence's `Gaps` and the POI claim use them.
+- `verify.traceability.radio(dev)`: a pysdrlib radio's reference and LO locks, level calibration age and temperature drift, and loss detection, as report facts and checks (read with getattr, so a file, a stream or a radio without a field gives less).
+- The spectrum plots use pysdrlib's FFT (`pysdrlib.fft`, which needs pysdrlib 0.10) and compute each frame's power as it is transformed; the same levels, less time.
+- `pyspecan.measure.network`: the calculations of a network analyzer and a TDR (stimulus, delay, transfer function and coherence, one-port calibration, reflections against distance). They need a transmitter to use on a device.
+- Scope: `measure`, a scope's automatic measurements of the newest sweep (levels, frequency, duty, rise, fall, overshoot).
+- Logic: a keyed carrier's envelope as a digital signal with its bit time, and a bits, UART or Manchester decode.
+- Persistence: `100% POI, 1 dB` (`poi_tol`), the shortest signal whose best frame reads within that many dB, from the window and overlap.
+- Persistence: a `Gaps` line, the samples lost or skipped, and whether the radio could have seen a loss.
+- `pyspecan.verify` and `python -m pyspecan selftest`: self-checks of the math, checks on readings made with a known stimulus
+  (level, linearity, frequency, filter bandwidth, flatness, noise floor, detector pulse response), a pass / fail / inconclusive
+  rule that includes the stimulus's uncertainty, and a json / text / html report with a digest. A self-verification record, not a certificate.
+  `selftest --pulse-response` compares the quasi-peak weighting with CISPR 16-1-1's pulse response: inside the tolerance in band A, 1 to 4 dB low at slow rates in B and C/D (documented, not changed); `--reference table.json` compares with the table of the standard you hold.
+  `checks.poi_claim` (`measure.poi`) decides a real-time analyzer's probability of intercept claim: the analysis, the speed, and gaps it could see.
+
 #### Running it
 - `docker/`: a Dockerfile and compose files for the release and for a checkout (the Docker guide).
 
@@ -55,10 +94,17 @@ is on PyPI.
 - The grid is 10 by 10 divisions, drawn over the data (web and tk views).
 - The web page calls the radios where pyspecan runs "the pyspecan server", not "this machine".
 
+#### Measurements
+- Phase Noise (phase and cross methods) decimates to the band it measures before unwrapping: about six PSDs a block, from about sixteen.
+
 #### Recording
 - A path with a format's extension (`cap.cu8`) gets SigMF metadata beside it, which keeps how the radio received.
 - Record on trigger marks the trigger in the recording.
 - A mirrored spectrum is put right as the radio is read, so recordings are too.
+
+#### Tools
+- The suite runs in parallel: `python -m pytest -q -n auto` (pytest-xdist, a file to a worker), about 2.5 times faster; CI and `tools/builder.py -t` do. The benchmark leaves a radio's plot out of its declared-cost check.
+- `tools/benchmark.py --runs N` repeats the pass and reports the median cost (default 3).
 
 ### Fixed
 

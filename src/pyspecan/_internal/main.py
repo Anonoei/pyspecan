@@ -55,7 +55,12 @@ def parse_args(argv=None, view: View = View.tkGUI) -> argparse.Namespace:
     config.PROFILE = ns.profile
     return ns
 
+COMMANDS = ("selftest", "evaluate", "check")   # verification (pyspecan.verify), not a view
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in COMMANDS:
+        from ..verify.cli import main as verify_main
+        sys.exit(verify_main(sys.argv[1:]))
     _main(parse_args())
 
 def main_cui():

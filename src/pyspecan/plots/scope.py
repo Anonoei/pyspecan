@@ -12,7 +12,7 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
-from ..measure import trigger
+from ..measure import scopemeas, trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .parse import fmt_hz, freq_text, hz
@@ -73,6 +73,8 @@ class Scope(Plot):
         Setting("trig_level", "Trig level", "number", default=0.0, step=0.05, help="scope trigger level", group="Trigger"),
         Setting("trig_pos", "Pre-trigger %", "number", default=10.0, min=0, max=100, step=5, group="Trigger"),
         Setting("holdoff", "Holdoff", "text", default="", coerce=time_text, hint="0", group="Trigger", advanced=True),
+        Setting("measure", "Measure", "check", default=False, group="Timebase",
+                help="read the newest sweep as a scope's automatic measurements do: levels, frequency, duty, rise and fall"),
         Setting("overlay", "Overlay", "int", default=8, min=1, max=64, hint="sweeps per refresh", group="Timebase", advanced=True),
     )
 
@@ -164,13 +166,15 @@ class Scope(Plot):
         else:
             state = "triggered"
 
-        traces, shown = [], []
+        traces, shown, newest = [], [], []
         for age, t in enumerate(trigs[::-1]): # newest first, drawn last
             i0 = int(np.ceil(t - pre))
             x = (np.arange(i0, i0 + n) - t) / fs
             alpha = 1.0 if age == 0 else max(0.08, 0.5 * (1 - age / len(trigs)))
             for name, y, color in components(buf[i0:i0 + n], self.channel):
                 shown.append(y)
+                if age == 0:
+                    newest.append((name, y))
                 xs, ys = envelope(x, y)
                 traces.insert(0, Trace(ys, xs, color=color, name=f"{name}{age}", alpha=alpha, width=1.5 if age == 0 else 1.0))
         ymin, ymax = self._y_range(shown)
@@ -183,8 +187,25 @@ class Scope(Plot):
         self.last = self._frame(Axis(
             xmin=-pre/fs, xmax=post/fs, ymin=ymin, ymax=ymax, xfmt="time", xlabel="Time",
             traces=traces, markers=markers,
-        ), [("Trig", state), *span, ("Sweeps", str(len(trigs)))])
+        ), [("Trig", state), *span, ("Sweeps", str(len(trigs))), *(self._measure(newest, fs) if self.measure else [])]) # type: ignore
         return replace(self.last) # a copy, as above
+
+    @staticmethod
+    def _measure(waves, fs: float) -> list[tuple[str, str]]:
+        """A scope's automatic measurements of each shown waveform, in the plot's own units (full scale for I and Q)"""
+        out = []
+        for name, y in waves:
+            try:
+                m = scopemeas.measure(y, fs)
+            except ValueError:
+                continue
+            tag = name.upper()
+            out.append((f"{tag} levels", f"pp {m.pp:.4g}, rms {m.rms:.4g}, mean {m.mean:.4g}, max {m.maximum:.4g}, min {m.minimum:.4g}"))
+            if m.period is not None:
+                out.append((f"{tag} timing", f"{fmt_hz(m.frequency)}, period {fmt_time(m.period)}" + ("" if m.duty is None else f", duty {100 * m.duty:.1f}%"))) # type: ignore
+            if m.rise is not None:
+                out.append((f"{tag} edges", f"rise {fmt_time(m.rise)}, fall {fmt_time(m.fall)}, overshoot {100 * (m.overshoot or 0):.1f}%")) # type: ignore
+        return out
 
     def _roll(self, new):
         fs, n, _, _ = self.geometry()
@@ -241,7 +262,7 @@ class FreqVsTime(Plot):
              ' smoothed',
         shows='Instantaneous frequency offset against time; mean, deviation and RMS',
         use=('See FSK symbols and frequency hops', 'Measure chirps and how a synthesizer settles'),
-        cost=0.06,
+        cost=0.08,
     )
     SETTINGS = (
         Setting("count", "Samples", "int", default=4096, min=2, step=256, help="samples to plot", group="Timebase"),

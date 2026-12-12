@@ -5,10 +5,10 @@ from collections import deque
 import numpy as np
 
 from .base import About, plot
-from .frame import BLUE, IMAGE, LINE, THREE_D, YELLOW, Axis, Frame, Image, Levels, Surface, Trace, fmt_time
+from .frame import BLUE, GREEN, IMAGE, LINE, RED, THREE_D, YELLOW, Axis, Frame, Image, Levels, Surface, Trace, fmt_time
 from .freq import FreqPlot
 from .parse import ref_level
-from .settings import SETTING_CMAP, Setting, parse_time
+from .settings import SETTING_CAMERA, SETTING_CMAP, Setting, parse_time
 from .source import MODES, RT, SWEPT
 
 MAX_ROWS = 4096 # the most rows a spectrogram keeps
@@ -57,6 +57,13 @@ def history_value(value) -> int | str:
         raise ValueError(f"{value!r} is not a History: rows (256) or a time (10s, 500ms)")
     return s
 
+
+def ref_level_or_blank(value) -> str:
+    """coerce for a text setting holding a level, or nothing"""
+    s = str(value).strip()
+    if s:
+        float(s)
+    return s
 
 def encode(rows: np.ndarray, lo: float, hi: float) -> np.ndarray:
     """Levels as colors: lo (and under) 0, hi (and over) 255"""
@@ -248,7 +255,7 @@ class RTSPG(_Spectrogram):
              'refreshes is missed',
         shows='Frequency across, time downward (newest on top), level as color',
         use=('Watch activity without gaps between refreshes', 'See short events a swept spectrogram can skip'),
-        cost=0.78,
+        cost=0.51,
     )
 
     def raw_rows(self):
@@ -263,9 +270,11 @@ class SPG3D(LevelRange, FreqPlot):
     CATEGORY = "Time-frequency"
     ABOUT = About(
         data='The last PSD rows (reduced by a peak detector), kept as a history',
-        shows='Each row as a line over frequency (x), age (y) and level (z), newest in front, channel '
-              'bands on the floor. Drag to turn it, double click to reset',
-        use=("See how a spectrum's shape changes over time at a glance", 'Present a classic waterfall'),
+        shows='Each row as a line over frequency (x), age (y) and level (z), newest in front, channel bands on the floor; '
+              'optionally the peak ridge (back wall), the track of the strongest bin (floor) and a level plane. Drag to turn it, '
+              'double click to go back to the camera',
+        use=("See how a spectrum's shape changes over time at a glance", 'Present a classic waterfall',
+             'Look along time (side) or frequency (front) from a camera preset', 'Cut the waterfall with a level plane to see what stands over a threshold'),
         cost=0.48,
     )
     FEATURES = frozenset({LINE, THREE_D})
@@ -276,6 +285,13 @@ class SPG3D(LevelRange, FreqPlot):
         Setting("max_count", "History", "int", default=32, min=2, max=256, reset=True, group="Display", hint="rows"),
         Setting("points", "Points", "int", default=256, min=16, max=4096, step=64, group="Display", advanced=True,
                 help="display points per row (peak detector)"),
+        SETTING_CAMERA,
+        Setting("ridge", "Peak ridge", "check", default=False, group="Guides",
+                help="draw each frequency's highest level over the history on the back wall (green)"),
+        Setting("shadow", "Peak track", "check", default=False, group="Guides",
+                help="draw the frequency of each row's strongest bin against its age on the floor (red): a carrier's drift"),
+        Setting("plane", "Level plane", "text", default="", coerce=ref_level_or_blank, hint="level", group="Guides",
+                help="a flat grid at this level (dB) cutting the waterfall: what stands above it is over the threshold"),
     )
 
     def reset(self):
@@ -284,6 +300,36 @@ class SPG3D(LevelRange, FreqPlot):
 
     def history_levels(self):
         return np.array([y for _, y in self.rows]) if self.rows else None
+
+    def guides(self, btm: float, top: float, fmin: float, fmax: float) -> list[Trace]:
+        """The ridge (each frequency's maximum over the history, on the back wall), the track of each row's strongest bin on the
+        floor, and the level plane (a grid of lines at one level)"""
+        out: list[Trace] = []
+        grid = np.array([y for _, y in self.rows])
+        xs = next((x for x, _ in self.rows if x is not None), None)
+        if xs is None:
+            xs = fmin + np.arange(grid.shape[1]) * ((fmax - fmin) / grid.shape[1])
+        back = float(self.max_count - 1) # type: ignore
+        if self.ridge: # type: ignore
+            out.append(Trace(np.full(grid.shape[1], back), xs, z=np.clip(grid.max(axis=0), btm, top), name="ridge", color=GREEN, width=2.0))
+        if self.shadow: # type: ignore
+            ages = np.arange(len(grid), dtype=float)
+            out.append(Trace(ages, xs[np.argmax(grid, axis=1)], z=np.full(len(grid), btm), name="track", color=RED, width=2.0))
+        if self.plane: # type: ignore
+            z = float(np.clip(float(self.plane), btm, top)) # type: ignore
+            for k in range(5):
+                f = fmin + (fmax - fmin) * k / 4
+                a = back * k / 4
+                out.append(Trace(np.array([0.0, back]), np.array([f, f]), z=np.array([z, z]), name=f"pf{k}", color=RED, alpha=0.5, width=1.0))
+                out.append(Trace(np.array([a, a]), np.array([fmin, fmax]), z=np.array([z, z]), name=f"pa{k}", color=RED, alpha=0.5, width=1.0))
+        return out
+
+    def plane_readout(self) -> list[tuple[str, str]]:
+        """How much of the newest row stands above the level plane"""
+        if not self.plane or not self.rows: # type: ignore
+            return []
+        y = self.rows[0][1]
+        return [("Over plane", f"{float(np.mean(y > float(self.plane))) * 100:.1f}% of the newest row above {float(self.plane):g} dB")] # type: ignore
 
     def render(self):
         raw = self.psd_rows(self.framing, smooth=False)
@@ -306,10 +352,11 @@ class SPG3D(LevelRange, FreqPlot):
             traces.append(Trace(np.full(len(ry), float(age)), rx, z=np.clip(ry, btm, top), name=f"r{age}",
                                 color=YELLOW if newest else BLUE, width=1.5 if newest else 1.0,
                                 alpha=1.0 if newest else max(0.15, 0.8 * (1 - age / self.max_count))))
+        traces += self.guides(btm, top, fmin, fmax)
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=0, ymax=self.max_count - 1, zmin=btm, zmax=top,
-            ylabel="rows ago", projection="3d", aspect=(2.0, 1.2, 0.7), traces=traces,
-        )], title=self.TITLE, readout=self.rbw_readout(len(last)))
+            ylabel="rows ago", projection="3d", aspect=(2.0, 1.2, 0.7), traces=traces, camera=self.camera, # type: ignore
+        )], title=self.TITLE, readout=self.rbw_readout(len(last)) + self.plane_readout())
         self.apply_markers(frame)
         return frame
 
@@ -322,8 +369,8 @@ class SurfaceSpectrogram(LevelRange, FreqPlot):
     CATEGORY = "Time-frequency"
     ABOUT = About(
         data='The last PSD rows (reduced by a peak detector) joined into a surface',
-        shows='A solid surface over frequency and age, its height and color the level. Drag to turn it: '
-              'look along time or along frequency',
+        shows='A solid surface over frequency and age, its height and color the level. Pick a camera (top is a spectrogram seen from above) '
+              'or drag to turn it',
         use=(
             'See the spectral detail of a changing signal as a landscape',
             'Compare peaks and floor across time from any angle',
@@ -337,6 +384,7 @@ class SurfaceSpectrogram(LevelRange, FreqPlot):
         Setting("framing", "Rows", "select", default=SWEPT, options=MODES, reset=True, group="Display",
                 help="swept: the last frame of each refresh, rt: the mean of the block's overlapped frames"),
         Setting("max_count", "History", "int", default=64, min=4, max=512, reset=True, group="Display", hint="rows"),
+        SETTING_CAMERA,
         Setting("points", "Points", "int", default=192, min=16, max=2048, step=32, reset=True, group="Display", advanced=True,
                 help="cells across the frequency axis (peak detector)"),
     )
@@ -364,7 +412,7 @@ class SurfaceSpectrogram(LevelRange, FreqPlot):
         data = encode(grid, btm, top)
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=0, ymax=max(len(self.rows) - 1, 1), zmin=btm, zmax=top,
-            ylabel="rows ago", projection="3d", aspect=(2.0, 1.4, 0.7), surface=Surface(data, self.cmap),
+            ylabel="rows ago", projection="3d", aspect=(2.0, 1.4, 0.7), surface=Surface(data, self.cmap), camera=self.camera, # type: ignore
         )], title=self.TITLE, readout=self.rbw_readout(len(last)))
         self.apply_markers(frame)
         return frame

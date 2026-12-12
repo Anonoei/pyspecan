@@ -51,11 +51,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb python3-tk
-          xvfb-run -a python -m pytest -q --durations=10
+          xvfb-run -a python -m pytest -q -n auto --durations=10
 
       - name: Run tests (Windows)
         if: runner.os != 'Linux'
-        run: python -m pytest -q --durations=10
+        run: python -m pytest -q -n auto --durations=10
 
   lint:
     name: Lint (ruff)
@@ -92,7 +92,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb python3-tk
-          xvfb-run -a python -m pytest -q --durations=10
+          xvfb-run -a python -m pytest -q -n auto --durations=10
 
   oldest-libraries:
     # the versions pyproject.toml asks for are the oldest that must work: the latest ones hide what a newer API gave
@@ -125,7 +125,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb python3-tk
-          xvfb-run -a python -m pytest -q --durations=10
+          xvfb-run -a python -m pytest -q -n auto --durations=10
 
   package:
     name: Wheel and sdist

@@ -7,6 +7,7 @@ import time
 import numpy as np
 from numpy.typing import NDArray
 
+from ...utils import fft
 from ..base import Plot
 from ..frame import (
     Axis,
@@ -101,7 +102,7 @@ def welch(x: np.ndarray, nfft: int) -> np.ndarray:
     starts = np.arange(0, len(x) - nfft + 1, nfft // 2)
     if not len(starts):
         return np.zeros(nfft)
-    X = np.fft.fftshift(np.fft.fft(x[starts[:, None] + np.arange(nfft)] * win, axis=1), axes=1)
+    X = fft.framed(x, starts, nfft, win)
     return np.mean(np.abs(X)**2, axis=0)
 
 
@@ -130,7 +131,7 @@ def cross_spectra(x: np.ndarray, r: np.ndarray, nfft: int) -> tuple[np.ndarray, 
     starts = np.arange(0, len(x) - nfft + 1, hop)
     if not len(starts):
         return np.zeros(nfft, complex), np.zeros(nfft)
-    seg = lambda a: np.fft.fftshift(np.fft.fft(a[starts[:, None] + np.arange(nfft)] * win, axis=1), axes=1)
+    seg = lambda a: fft.framed(a, starts, nfft, win)
     X, R = seg(x), seg(r)
     return np.sum(X * np.conj(R), axis=0), np.sum(np.abs(R)**2, axis=0)
 

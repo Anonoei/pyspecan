@@ -1,4 +1,5 @@
 """Drawing a Frame's axes with matplotlib: traces, markers, bands, images, surfaces and their ticks"""
+import math
 import tkinter as tk
 from typing import TYPE_CHECKING
 
@@ -13,7 +14,7 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from ...backend.mpl.color import cmap
 from ...backend.mpl.plot import BlitPlot
 from ...plots.format import fmt_log10
-from ...plots.frame import Axis, Frame, Image, fmt_time
+from ...plots.frame import CAMERAS, Axis, Frame, Image, fmt_time
 from ...plots.parse import fmt_hz
 
 
@@ -153,6 +154,10 @@ class AxesMixin(Host):
             self._auto(i, "y", min(float(y.min()) for y in ys), max(float(y.max()) for y in ys), mpl.set_ylim, self._y_ticks(ax, mpl))
         if ax.projection == "3d" and ax.zmin is not None:
             self._set_lim(i, "z", ax.zmin, ax.zmax, mpl.ax.set_zlim) # type: ignore
+        if ax.projection == "3d" and ax.camera in CAMERAS and self.lim.setdefault(i, {}).get("camera") != ax.camera:
+            self.lim[i]["camera"] = ax.camera # turn to the plot's camera once: a drag turns away from it
+            az, el = CAMERAS[ax.camera]
+            mpl.ax.view_init(elev=el, azim=math.degrees(math.atan2(-math.cos(math.radians(az)), -math.sin(math.radians(az))))) # type: ignore
         if ax.ylabel:
             mpl.ax.set_ylabel(ax.ylabel)
         if self.lim.setdefault(i, {}).get("yfmt") != ax.yfmt:

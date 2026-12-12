@@ -60,6 +60,11 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
 - A radio on a server is **only watched** unless you give `--claim` (or use the Claim control), which takes it and
   starts it. Without it pyspecan opens the radio, tunes it as asked and releases it for another program to claim.
 - `--list` prints every radio it can use, with the options that pick each one.
+- `--gapless` reads everything the radio delivers each tick (up to half a second of it) instead of showing the newest block and
+  skipping what queued up, so no frame is skipped while the computer keeps up; a loss is counted, and the Persistence plot's `Gaps`
+  readout and the [POI claim](verification.md#a-real-time-claim) use it. A backlog shows as lag.
+- `--allow-tx` lets a plot make the radio transmit (the Network plot's stimulus). It is off unless given; cable the transmitter to
+  the receiver or a load, set the transmit gain, and stay within what you are licensed for.
 - **Radio controls**: the Radio section of the web view (and tkGUI), `radio [key [value]]` in the console, SCPI
   `[SENSe:]RADio:OPTion "key",value` and `--gain` / `--option KEY=VALUE` at the start list what the radio has: pysdrlib's
   controls (`pysdrlib.controls`, from what it says the device can do, so a radio without a control does not show it),
@@ -68,6 +73,8 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
     | Key | What |
     |---|---|
     | `channel` | which receive channel is shown, for a radio with several (a USRP B210 has two): `--channel N`; gain, filter, antenna and levels are that channel's |
+    | `browse` | listen for pysdrlib servers announcing themselves on the network (`--browse`, needs `pysdrlib[remote]`): the radio picker lists them as they come and go, besides those given with `--servers` |
+    | `device_b` | a second radio started with the first at one instant of a clock they share (`--device-b NAME`, with `--serial-b`, `--group-clock external`, and `--group-hardware` to allow real radios): it follows the first's frequency and rate, the Cross Spectrum and Phase Noise cross method compare them. Needs radios that start at a time, a shared reference and PPS (or two simulated radios on one air); not tried on hardware |
     | `pair` | `off`, or another channel received together with the shown one, at the same instants (`--pair N`): the Dual Gain and Cross Spectrum plots compare them, the others show the first |
     | `gain_b` | the second channel's gain, like `gain` |
     | `gain` | the total: `auto` (the least gain with about the best SNR), `auto-clip` (the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |

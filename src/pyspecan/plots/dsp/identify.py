@@ -62,7 +62,7 @@ class WaveformID(DSPPlot):
         use=("Tell what an unknown signal is before choosing how to demodulate it",
              "Name an OFDM system from its subcarrier spacing and cyclic prefix",
              "Find a TDMA / TDD signal's frame period"),
-        cost=11, # the analysis included (on its own thread)
+        cost=7.3, # the analysis included (on its own thread)
     )
     SETTINGS = DSPPlot.SETTINGS + (SETTING_DECAY.with_(help="how much of the earlier blocks' spectrum stays"),)
 

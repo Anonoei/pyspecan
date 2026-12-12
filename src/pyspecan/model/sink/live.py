@@ -1,6 +1,7 @@
 import atexit
 import math
 import time
+from collections import deque
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -17,6 +18,7 @@ from .radios import (
     PROBE_TIMEOUT,
     SERVERS_ENV,
     addresses,
+    browse,
     choose,
     discover,
     parse_servers,
@@ -44,8 +46,15 @@ def args_live(sink):
     sink.add_argument("--lo-offset", default=None, metavar="HZ", help="keep the radio's LO this far below the center frequency (--lo-offset=-1.5M: above), so its leakage and DC spike are off the center, or out of the band beyond half the sample rate: the radio runs faster and pysdrlib's DDC brings the stream back (a radio with that DDC). The `lo_offset` control changes it")
     sink.add_argument("--gain", default=None, metavar="GAIN", help="receive gain: auto (the least with about the best SNR), auto-clip (the highest that does not clip), a fraction of the radio's range (0-1) or decibels (30dB)")
     sink.add_argument("--option", action="append", default=[], metavar="KEY=VALUE", help="a radio control, repeatable: bandwidth=1.5M, ppm=-1.2, gain:LNA=20, gain_mode=agc, clock=external, antenna=RX2, set:bias_t=on, dc=off, spectrum_inversion=off, set:<name>=value (`radio` in the console lists what the radio has)")
+    sink.add_argument("--gapless", action="store_true", help="process every sample the radio delivers instead of showing the newest block: a tick reads what queued up (up to half a second), so no frame is skipped while the computer keeps up, and a loss is counted (Persistence's Gaps readout and the POI claim need it). If it can't keep up the backlog shows as lag, and the radio's own overflows as lost samples")
+    sink.add_argument("--allow-tx", action="store_true", help="let a plot transmit (the Network plot's stimulus): off unless given. Transmitting is yours to allow: cable the transmitter to the receiver or a load, set the transmit gain, and stay within what you are licensed for")
     sink.add_argument("--channel", type=int, default=0, metavar="N", help="the radio's receive channel to show, for a radio with several (a USRP B210 has two, 0 and 1): its controls and levels follow it")
     sink.add_argument("--pair", type=int, default=None, metavar="N", help="receive channel N together with --channel, at the same instants (a B210 has two): the Dual Gain and Cross Spectrum plots compare them, every other plot shows --channel")
+    sink.add_argument("--device-b", default=None, metavar="NAME", help="a second radio received together with -d, started at one instant of a clock they share (pysdrlib's RxGroup: a shared 10 MHz reference and PPS, or two simulated radios on one air): the Cross Spectrum and Phase Noise cross method compare them. It follows the first one's frequency and sample rate; every other plot shows the first")
+    sink.add_argument("--serial-b", default=None, metavar="SERIAL", help="the serial of --device-b, when there are several of its kind")
+    sink.add_argument("--group-clock", default=None, metavar="SOURCE", help="the clock source both radios of --device-b are set to (external: a shared reference); left as it is by default")
+    sink.add_argument("--group-hardware", action="store_true", help="let --device-b start real radios together (pysdrlib's group refuses hardware otherwise): their clocks must be shared (reference and PPS) or the start fails")
+    sink.add_argument("--browse", action="store_true", help="listen for pysdrlib servers announcing themselves on the network (needs pysdrlib[remote], zeroconf) and keep the radio list's servers current as they come and go: nothing asks the network again and again. Also lists the ones given with --servers")
     sink.add_argument("--claim", action="store_true", help="take control of a radio on a server (tune it, start it): of a hosted one that is free, and keep one opened through it; without it you only watch")
     sink.add_argument("--no-local", action="store_true", help="don't look for radios attached to this machine (USB discovery): --list, the radio picker and a start with no -d have the servers' only; -d naming one still opens it")
     sink.add_argument("--servers", default=None, help=f"known pysdrlib servers, comma separated (radiohost, host:5556, tcp://host:port): with no -d and no radio attached here the first usable one is picked, --list and the radio picker show theirs (default: ${SERVERS_ENV}, else $PYSDRLIB_SERVERS)")
@@ -54,10 +63,13 @@ class SinkLive(Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "antenna_auto", "changed", "swept_clipped", "channel", "pair", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth"
+        "antenna_auto", "changed", "swept_clipped", "channel", "pair", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "browse", "_browser", "advertised", "servers_seen"
     )
+    EVENTS_KEEP = 50  # events kept for the views
+    EVENT_KINDS = frozenset({"loss", "overload", "stall", "locked", "unlocked"}) # what `on_event` is asked for: the setting kinds come with the blocks (RxMeta.events)
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
+    GAPLESS_READ_S = 0.5 # [s] most samples read at once when gapless (what is queued beyond waits for the next read)
     def __init__(self, model, **kwargs):
         self.dev: pysdrlib.Device = None # type: ignore
         want = _options.request(kwargs, kwargs.get("device")) # what -d, --remote, --serial, --label, --init and --arg ask for
@@ -85,6 +97,25 @@ class SinkLive(Sink):
         self.hosted = False   # ... and was already hosted there, so closing only detaches from it
         self.target: str | None = None # what was asked for (-d), to reconnect to
         self.server = None    # address of the pysdrlib server in use, to list its radios
+        self.gapless = bool(kwargs.get("gapless", False)) # read everything the radio delivers, never skipping to the newest: what it loses, it counts
+        self.allow_tx = bool(kwargs.get("allow_tx", False)) # a plot may make the radio transmit (`stimulate`): off unless asked for
+        self.device_b = kwargs.get("device_b") or None # a second radio started with the first at one instant (`--device-b`)
+        self.serial_b, self.group_clock = kwargs.get("serial_b"), kwargs.get("group_clock")
+        self.group_hardware = bool(kwargs.get("group_hardware", False))
+        self.dev_b = None
+        self.group = None
+        if self.device_b and (self.channel != 0 or self.pair is not None):
+            raise ValueError("--device-b takes channel 0 of each radio: not with --channel or --pair")
+        self.browse = bool(kwargs.get("browse", False))
+        self.advertised: list[str] = [] # servers heard announcing themselves (`--browse`)
+        self.servers_seen = 0 # how often that list changed: a view that sees it move asks for the radios
+        self._browser = browse(self._advertised) if self.browse else None
+        if self._browser is not None:
+            atexit.register(self._stop_browse)
+        self.events: deque = deque(maxlen=self.EVENTS_KEEP) # what the radios told us: (time, kind, detail), the newest last
+        self.unlocked: dict[int, str] = {} # radio (id) -> what it says is not locked (a reference clock, the synthesizers), until it is again
+        self.overloads = 0    # blocks the converter reached full scale in, as the radio reported them
+        self._listening: list = [] # the radios `on_event` was given to
         self.stalls = 0       # reads in a row that got no samples
         self.lag = 0.0        # [s] how far behind the radio the last block was
         self.skipped = 0      # samples skipped to show the newest (queued while busy, or from before a retune)
@@ -159,6 +190,8 @@ class SinkLive(Sink):
     def close(self):
         """Let go of the device. A radio a server already hosted is detached from, so it stays open there for others"""
         self.stop_record()
+        self._unlisten()
+        self._close_b()
         dev, self.dev = self.dev, None # type: ignore
         if dev is None:
             return
@@ -345,6 +378,7 @@ class SinkLive(Sink):
                 if self.asked["Fs"]:
                     self.dev.set_rx_sample_rate(self._Fs, channel=self.channel)
             self._adopt_tuning()
+            self._listen(self.dev)
             self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
             if self.controlling:
                 self._apply_startup()
@@ -366,7 +400,107 @@ class SinkLive(Sink):
         self._adopt_tuning()
         self.gain_frac = self.dev.set_rx_gain(None, channel=self.channel) # the device's defaults
         self._apply_startup()
-        self.dev.start_rx(channels=self._streamed())
+        self._listen(self.dev)
+        if self.device_b:
+            self._start_group()
+        else:
+            self.dev.start_rx(channels=self._streamed())
+
+    GROUP_LEAD = 0.5 # [s] a group starts this far past its clocks
+
+    def _start_group(self):
+        """Open the second radio like the first, tuned the same, and start both at one instant of their shared clock"""
+        from pysdrlib import RxGroup
+        if self.dev_b is None:
+            if self.open_args: # the arguments of the first (an air to share) are the second's too
+                b = _devices.open_here(self.device_b, self.serial_b, label=None, init=None, open_args=self.open_args)
+            else:
+                b = pysdrlib.open(self.device_b, serial=self.serial_b) if self.serial_b else pysdrlib.open(self.device_b)
+            try:
+                b.dc_correction = self.dc_block
+                b.spectrum_inversion = True
+                b.set_rx_freq(self._cf, channel=0)
+                b.set_rx_sample_rate(self._Fs, channel=0)
+                b.set_rx_gain(None, channel=0)
+                self.dev_b = b
+                self._listen(b)
+            except Exception:
+                b.close()
+                raise
+        try:
+            self.group = RxGroup([self.dev, self.dev_b], clock_source=self.group_clock, allow_hardware=self.group_hardware)
+            self.group.start(lead=self.GROUP_LEAD)
+        except Exception as e:
+            self.group = None
+            self._close_b()
+            raise ValueError(f"--device-b: {e}") from None
+
+    def _close_b(self):
+        group, b, self.group, self.dev_b = self.group, self.dev_b, None, None
+        try:
+            if group is not None:
+                group.stop()
+            if b is not None:
+                b.close()
+        except Exception as e:
+            self.log.warning("closing the second radio: %s", e)
+
+    def _regroup(self):
+        """The first radio was tuned: the second follows and both start again together"""
+        if self.group is None or self.dev_b is None:
+            return
+        self.group.stop()
+        self.dev_b.set_rx_sample_rate(self.dev.get_rx_sample_rate(channel=0), channel=0, flush=True)
+        self.dev_b.set_rx_freq(self.dev.get_rx_freq(channel=0), channel=0, flush=True)
+        self.group.start(lead=self.GROUP_LEAD)
+        self._next_index = None
+
+    def _advertised(self, found: list[str]):
+        """The servers on the network changed (on the browser's thread)"""
+        self.advertised = list(found)
+        self.servers_seen += 1
+
+    def _stop_browse(self):
+        browser, self._browser = self._browser, None
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception as e:
+                self.log.debug("closing the server browser: %s", e)
+
+    def _listen(self, dev):
+        """Hear what the radio reports (losses, overloads, a stalled stream, a lock lost or regained) as it happens, in the thread that reads it:
+        nothing asks the radio. A radio that can't say (a file, a stream) is left as it is"""
+        try:
+            dev.on_event(self._on_event, kinds=self.EVENT_KINDS)
+            self._listening.append(dev)
+        except Exception as e:
+            self.log.debug("no events from %s: %s", self.name, e)
+
+    def _unlisten(self):
+        listening, self._listening = self._listening, []
+        for dev in listening:
+            try:
+                dev.off_event(self._on_event)
+            except Exception: # the radio is closed or gone: nothing to stop
+                pass
+
+    def _on_event(self, ev):
+        """A radio reported `ev` (pysdrlib's RxEvent): kept for the views, and what the operator must know is said (the status, and the log)"""
+        self.events.append((time.time(), ev.kind, ev.detail or ""))
+        if ev.kind == "overload":
+            self.overloads += 1
+        elif ev.kind == "unlocked":
+            self.unlocked[0] = ev.detail or "locks"
+            self.note = f"the radio lost its lock ({ev.detail}): its frequency and clock are not to be trusted"
+            self.log.warning(self.note)
+        elif ev.kind == "locked":
+            self.unlocked.pop(0, None)
+            if self.note.startswith("the radio lost its lock"):
+                self.note = ""
+        elif ev.kind == "stall":
+            self.note = f"the stream stalled: {ev.detail}"
+            self.log.warning(self.note)
 
     def _corrections(self):
         """What pysdrlib's read does to the samples here: remove the DC offset (unless --no-dc-block), and conjugate a
@@ -438,6 +572,7 @@ class SinkLive(Sink):
             self.adopt(cf=self.dev.get_rx_freq(channel=self.channel))
         self._reread()
         self._reach = None
+        self._regroup()
         return got
     def _set_cf(self, cf):
         if self.dev is None:
@@ -447,6 +582,7 @@ class SinkLive(Sink):
         if got is None:
             got = self.dev.set_rx_freq(cf, channel=self.channel, flush=True)
         self._reread() # the level offset, and on some radios the gain ranges, depend on where it is tuned
+        self._regroup()
         return got
 
     def _reread(self):
@@ -480,13 +616,20 @@ class SinkLive(Sink):
         timeout = max(2.0, 4*count/fs)
         for attempt in range(4):
             recording = self.recorder is not None
-            n = max(count, min(self.dev.wait_available(0, channel=self.channel), int(self.RECORD_READ_S * fs))) if recording else count
+            drain = recording or self.gapless # read what queued up instead of the newest, so no sample is left out
+            n = max(count, min(self.dev.wait_available(0, channel=self.channel), int((self.GAPLESS_READ_S if self.gapless else self.RECORD_READ_S) * fs))) if drain else count
             try:
-                if self.pair is None:
-                    x, meta = self.dev.read(n, timeout=timeout, meta=True, latest=not recording, channel=self.channel)
+                if self.group is not None:
+                    got = self._read_group(count, timeout)
+                    if got is None:
+                        return False
+                    (x, xb), (meta, meta_b) = got
+                    n = len(x)
+                elif self.pair is None:
+                    x, meta = self.dev.read(n, timeout=timeout, meta=True, latest=not drain, channel=self.channel)
                     xb = meta_b = None
                 else:
-                    both, metas = self.dev.read(n, timeout=timeout, meta=True, latest=not recording, channel=self._streamed())
+                    both, metas = self.dev.read(n, timeout=timeout, meta=True, latest=not drain, channel=self._streamed())
                     (x, xb), (meta, meta_b) = both, metas
             except _err.Lost as e: # unplugged, failing, or its server is gone
                 if recording and e.samples is not None and len(e.samples): # what came before the end is recorded too
@@ -518,10 +661,10 @@ class SinkLive(Sink):
                 if not self.controlling: # somebody else tuned it: follow
                     self._follow(meta.freq, meta.rate)
                     fs = float(self._Fs)
-                elif recording and attempt < 3: # read whole, so from before our own retune: recorded, not shown
+                elif drain and attempt < 3: # read whole, so from before our own retune: not shown
                     continue
             self.lag = max(0.0, time.monotonic() - meta.time - n/fs) if meta.time else 0.0
-            shown = n - count # the newest `count` are shown
+            shown = 0 if self.gapless else n - count # the newest `count` are shown (gapless: all of it, so every frame is seen)
             x = x[shown:]
             if xb is not None and meta_b is not None:
                 xb = xb[shown:]
@@ -545,6 +688,25 @@ class SinkLive(Sink):
             self.deliver(x, xb)
             return True
         return True
+
+    def _read_group(self, count: int, timeout: float):
+        """The next `count` samples of both radios of a group, aligned: ((x, xb), (meta, meta_b)). What queued up beyond a
+        second is read from both and left out (the same amount, so they stay aligned), the show goes on from the newest. None
+        when they lost their alignment: both are started again (the block is not shown)"""
+        group, fs, dev_b = self.group, float(self._Fs), self.dev_b
+        assert group is not None and dev_b is not None
+        ahead = min(self.dev.wait_available(0, channel=0), dev_b.wait_available(0, channel=0)) - count
+        if ahead > fs:
+            group.read(int(ahead - 0.1 * fs), timeout=timeout)
+            self.skipped += int(ahead - 0.1 * fs)
+        got = group.read(count, timeout=timeout)
+        if not got.ok:
+            self.dropped += sum(len(m.gaps) for m in got.meta)
+            self.note = "the two radios lost their common start: both are started again"
+            self.log.warning(self.note)
+            self._regroup()
+            return None
+        return tuple(got.samples), tuple(got.meta)
 
     # --- recording --- #
     def start_record(self, path, note: str | None = None) -> str:
@@ -614,7 +776,7 @@ class SinkLive(Sink):
         self.swept_clipped = []
         timeout = max(2.0, 4*count/float(self._Fs))
         try:
-            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset, channel=self.channel):
+            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset, channel=self.channel): # type: ignore
                 self.dropped += meta.dropped
                 # shifted back by an offset, a sample at full scale is no longer in I or Q alone: its magnitude still is
                 level = np.abs(x) if offset else x
@@ -625,6 +787,57 @@ class SinkLive(Sink):
         finally:
             self.dev.set_rx_freq(self._cf, channel=self.channel, flush=True)
             self._next_index = None # the blocks after it are not those before
+        return out
+
+    def can_transmit(self) -> bool:
+        """This program may transmit (--allow-tx) and the radio can"""
+        caps = getattr(self.dev, "caps", None)
+        return bool(self.allow_tx and caps is not None and caps.channels.get("tx"))
+
+    def stimulate(self, burst, tail: float = 0.01, timeout: float | None = None):
+        """Transmit `burst` once, at the radio's sample rate and its transmit gain, and receive what comes back: (samples,
+        meta) of a read that began before the burst left and ends `tail` seconds after it (the radio's own latency and the
+        device under test's delay are inside it). The burst goes out at a time of the radio's clock where it keeps one
+        (`caps.timed_tx`), so the delay is the same every time; the receive stream is restarted after. Only with --allow-tx:
+        a transmission is the operator's to allow, and the transmitter must be cabled to what it should reach (the amplitude
+        and transmit gain are the caller's, and the radio's own `tx` controls)"""
+        self._need_control()
+        if not self.allow_tx:
+            raise ValueError("transmitting is off: start with --allow-tx, with the transmitter cabled to the receiver (or a load)")
+        if self.recorder is not None:
+            raise ValueError("not while recording: a stimulus restarts the receive stream")
+        dev, caps = self.dev, self.dev.caps
+        if not caps.channels.get("tx"):
+            raise ValueError(f"{self.name} can't transmit")
+        if dev.state["tx"]:
+            raise ValueError("the radio is already transmitting")
+        fs, burst = float(self._Fs), np.ascontiguousarray(burst, dtype=np.complex64)
+        timeout = timeout or max(2.0, 4 * (len(burst) / fs + tail))
+        timed = bool(getattr(caps, "timed_tx", False) and getattr(caps, "timed_start", False))
+        lead = 0.02 if timed else 0.05 # [s] the receiver runs before the burst leaves, untimed: for the start to land inside it
+        if abs(float(dev.get_tx_sample_rate(0)) - fs) > 1e-6 * fs:
+            dev.set_tx_sample_rate(fs, 0)
+        dev.stop_rx()
+        try:
+            if timed:
+                start_rx = dev.get_time() + 0.05
+                dev.start_rx(at=start_rx, channels=self._streamed())
+                dev.start_tx(at=start_rx + lead)
+            else:
+                dev.start_rx(channels=self._streamed())
+                dev.start_tx()
+            dev.write(burst, timeout=timeout)
+            dev.stop_tx(drain=True)
+            count = int((lead + tail) * fs) + len(burst) + int(0.01 * fs)
+            out = dev.read(count, timeout=timeout, meta=True, channel=self.channel)
+        finally:
+            if dev.state["tx"]:
+                dev.stop_tx()
+            if dev.state["rx"]:
+                dev.stop_rx()
+            dev.start_rx(channels=self._streamed())
+            self._next_index = None # the blocks after it are not those before
+        self.dropped += out[1].dropped
         return out
 
     def _follow(self, freq, rate):
@@ -799,12 +1012,14 @@ class SinkLive(Sink):
         return {"lag": round(self.lag, 3), "skipped": self.skipped, "dropped": self.dropped, "hw_time": self.hw_time,
                 "clip": round(self.clip, 6), "peak_dbfs": None if self.peak <= 0 else round(20 * math.log10(self.peak), 1),
                 "channel": self.channel, "gain_db": self.gain_db, "overload": self.overload(), "idle": bool(self._idle),
-                "recording": self.recording(), "record_error": self.record_error}
+                "recording": self.recording(), "record_error": self.record_error, "gapless": self.gapless,
+                "unlocked": "; ".join(self.unlocked.values()), "overloads": self.overloads, "servers": self.servers_seen,
+                "events": [{"time": t, "kind": k, "detail": d} for t, k, d in list(self.events)[-5:]]}
 
     def radios(self, here: str = "this machine") -> list[dict]:
         """Radios that can be chosen: [{label, target}], those attached here (`here`: what a view calls where pyspecan runs)
         and the servers'. With one open, "none" is last: close it and use none"""
-        found = radio_choices(addresses(self.server, self.servers), here, self.local)
+        found = radio_choices(addresses(self.server, self.servers, self.advertised), here, self.local)
         if self.dev is not None:
             found.append({"label": "none (close the radio)", "target": "none"})
         return found

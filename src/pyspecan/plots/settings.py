@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from . import colormap
+from .frame import CAMERAS
 from .parse import antenna_text, baud_text, freq_text, quantity
 
 KINDS = ("number", "int", "text", "select", "check")
@@ -127,6 +128,15 @@ def parse_time(value) -> float:
         raise ValueError("time must not be negative")
     return v
 
+def age_text(value) -> str:
+    """coerce for the time cursor: how long ago, in seconds ('' for the newest). A drag on a plot whose time runs back from now (negative)
+    gives its distance from now"""
+    s = str(value).strip()
+    if s.startswith("-"):
+        s = s[1:]
+    parse_time(s)
+    return s
+
 @quantity("time")
 def time_text(value) -> str:
     """coerce for text settings holding a time, blank and 'auto' stay as given"""
@@ -134,7 +144,15 @@ def time_text(value) -> str:
     return str(value).strip()
 
 # the colors of an image
+# where a 3d plot is looked at from (`plots.frame.CAMERAS`); a drag turns the view away, choosing a camera turns it back
+SETTING_CAMERA = Setting("camera", "Camera", "select", default="default", options=tuple(CAMERAS), group="Display",
+                         help="where the 3d plot is looked at from: default, waterfall (the classic), front (levels across, time away), "
+                              "side (time across, levels up), top (a spectrogram seen from above), isometric; drag to turn it from there")
 SETTING_CMAP = Setting("cmap", "Colors", "select", default="magma", options=tuple(colormap.names()), help="image color map", group="Display")
+
+# a moment in the past that every plot with a time axis marks and reads, dragged on any of them
+SETTING_CURSOR = Setting("time_cursor", "Time cursor", "text", default="", coerce=age_text, hint="newest", flags=("--time_cursor",), scope="global", group="Cursor",
+                         help="how long ago [s]: the Spectrogram Slices cut it, Peak Track and Floor Trend mark it and read what they had then; drag the line on any of them")
 
 # the signal the DSP plots analyse (pyspecan.plots.dsp), shared by every plot: picking a signal's box on any
 # spectrum selects it for all of them
@@ -164,6 +182,7 @@ GLOBAL_SETTINGS = (
     Setting("antenna", "Antenna factor", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--antenna",), scope="global",
             group="Calibration", help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
             "interpolated between points"),
+    SETTING_CURSOR,
     Setting("flat_corr", "Flatness correction", "check", default=True, flags=("--flat_corr",), scope="global", group="Calibration",
             help="take the receiver's response across its band (stored with a PSD's 'store flat') out of the spectrum plots, so "
             "the edges do not roll off"),

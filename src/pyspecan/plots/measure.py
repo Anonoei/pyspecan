@@ -123,11 +123,11 @@ class Occupancy(FreqPlot):
     TITLE = "Occupancy"
     CATEGORY = "Measurements"
     ABOUT = About(
-        data="Every overlapped frame's PSD compared to a threshold, counted per bin since the last reset",
+        data="Every overlapped frame's PSD compared to a threshold, counted per bin since the last reset (the Occupancy Map shows the share over time instead)",
         shows='The live spectrum with the threshold as a line to drag, and below it the share of frames '
               'each bin was above it',
         use=('Survey how much a band is used', 'Find intermittent users of a channel'),
-        cost=0.79,
+        cost=0.49,
     )
     MARKERS = False # the % axis is not a level
     SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (

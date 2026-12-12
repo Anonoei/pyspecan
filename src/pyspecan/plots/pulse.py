@@ -23,7 +23,7 @@ class Pulse(FreqPlot):
         use=("Measure a radar or burst transmitter's pulse width, rise time and repetition interval",
              "Check a pulse's top level, droop and overshoot",
              "Time a keyed or gated carrier"),
-        cost=0.9,
+        cost=1.2,
     )
     MARKERS = False
     LINK_DOMAIN = None

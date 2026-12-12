@@ -501,6 +501,12 @@ function applyRadioLive(r) {
         level.classList.toggle("hot", !!r.overload);
         $("lbl-meter").textContent = `${r.peak_dbfs.toFixed(0)} dBFS`;
     }
+    if (r.servers !== undefined && r.servers !== lastServers) { // a pysdrlib server came or went (--browse): the radio list is asked for, once
+        const first = lastServers === null;
+        lastServers = r.servers;
+        if (!first) loadRadios();
+    }
+    if (r.unlocked) parts.push(`⚠ not locked: ${r.unlocked}`);
     if (r.dropped) parts.push(`${r.dropped.toLocaleString()} samples lost by the radio`);
     if (r.recording) parts.push(`Recording ${r.recording.seconds.toFixed(1)} s to ${r.recording.path}`);
     else if (r.record_error) parts.push(r.record_error);
@@ -508,6 +514,7 @@ function applyRadioLive(r) {
     $("btn-record").textContent = r.recording ? "Stop recording" : "Record";
     $("btn-record").classList.toggle("recording", !!r.recording);
 }
+let lastServers = null; // the sink's count of changes to the servers on the network
 async function loadRadios() {
     try {
         const res = await fetch("/api/radios");
@@ -1455,7 +1462,7 @@ function bindCanvas(id, canvas) {
             return;
         }
         if (i >= 0 && rt.zoom[i]) { delete rt.zoom[i]; drawPlot(id); return; } // the whole axis again
-        if (i >= 0 && rt.geom[i] && rt.geom[i].is3d) { rt.view3d[i] = {...VIEW3D}; drawPlot(id); }
+        if (i >= 0 && rt.geom[i] && rt.geom[i].is3d) { const cam = CAMERAS[rt.frame.axes[i].camera]; rt.view3d[i] = cam ? {az: cam[0], el: cam[1]} : {...VIEW3D}; drawPlot(id); }
     });
     canvas.addEventListener("pointercancel", (ev) => finish(ev, true));
 }
@@ -1540,7 +1547,7 @@ function drawPlot(id) {
         const known = rt.zoomFull[i];
         if (rt.zoom[i] && (!zoomable(axis) || (known && (known[0] !== fmin || known[1] !== fmax)))) delete rt.zoom[i]; // retuned: it is another range
         rt.zoomFull[i] = [fmin, fmax];
-        const out = {view: view3d(rt, i), zoom: rt.zoom[i]};
+        const out = {view: view3d(rt, i, axis.camera), zoom: rt.zoom[i]};
         drawAxis(ctx, dragged(rt, axis, i), rt.images[i], 0, i * ah, cw, ah, out);
         rt.geom[i] = out.geom;
     });
@@ -1807,8 +1814,14 @@ function drawColorbar(ctx, cmap, x, y, w, h, zmin = null, zmax = null) {
 
 // --- 3d axes: an orthographic view of the data box, turned by dragging, a double click resets it --- //
 const VIEW3D = {az: -60, el: 28};
-function view3d(rt, i) {
+const CAMERAS = {default: [-60, 28], waterfall: [0, 40], front: [0, 0], side: [-90, 0], top: [0, 90], isometric: [-45, 35]}; // plots.frame.CAMERAS
+function view3d(rt, i, camera) {
     rt.view3d = rt.view3d || {};
+    rt.camera3d = rt.camera3d || {};
+    if (camera && CAMERAS[camera] && rt.camera3d[i] !== camera) { // the plot names another camera than the last: turn to it (a drag turns away)
+        rt.camera3d[i] = camera;
+        rt.view3d[i] = {az: CAMERAS[camera][0], el: CAMERAS[camera][1]};
+    }
     return rt.view3d[i] || (rt.view3d[i] = {...VIEW3D});
 }
 

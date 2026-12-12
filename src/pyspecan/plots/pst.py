@@ -1,5 +1,6 @@
 import numpy as np
 
+from ..measure import poi
 from ..utils import matrix
 from .base import About, plot
 from .frame import IMAGE, LINE, RED, YELLOW, Axis, Frame, Image, Trace, fmt_time
@@ -42,6 +43,9 @@ class PST(FreqPlot):
                 help="how far rare hits are lifted: a pixel needs about 1/contrast of the frames to show, higher shows rarer events", group="Display", advanced=True),
         Setting("poi_time", "POI duration", "text", default="", coerce=time_text, hint="a signal's length, 10u", group="Trace",
                 help="the length of a signal to read the probability of intercept for, blank for only the 100% duration"),
+        Setting("poi_tol", "POI accuracy (dB)", "number", default=1.0, min=0.1, max=6.0, step=0.5, group="Trace",
+                help="how far under a continuous signal's level a short one may read and still count as seen: the 100% duration "
+                     "within that (0.1 to 6 dB) is also given, from the window and the overlap"),
         Setting("show_live", "Live trace", "check", default=False, help="the latest FFT over the histogram", group="Trace"),
         Setting("show_max", "Max hold", "check", default=False, help="max hold trace over the histogram", group="Trace"),
         Setting("hold_alpha", "Max hold intensity", "number", default=0.5, min=0.05, max=1.0, step=0.05,
@@ -102,15 +106,29 @@ class PST(FreqPlot):
         """Probability of intercept: the shortest signal that is caught at full level whatever its timing, and the chance
         for one of the given length. A frame has to fit inside the signal (a part of one reads low), and a new frame starts
         every hop, so a signal of N + hop - 1 samples always holds one and a shorter one holds one hop's share of the time.
-        Frames follow each other with no gap inside a block; between blocks a radio is not gapless"""
+        Frames follow each other with no gap inside a block; between blocks a radio is not gapless. The second figure is
+        `measure.poi`'s: the shortest signal whose best frame reads within `poi_tol` dB wherever it falls (the window's
+        weight counts: a signal in a frame's tail reads low)"""
         fs, hop = self.source.fs, self.source.hop(RT, nfft)
-        out = [("100% POI", fmt_time((nfft + hop - 1) / fs))]
+        out = [("100% POI", fmt_time((nfft + hop - 1) / fs)),
+               (f"100% POI, {self.poi_tol:g} dB", fmt_time(poi.min_duration(fs, nfft, self.source.overlap, self.window, float(self.poi_tol))))] # type: ignore
         if self.poi_time: # type: ignore
             n = parse_time(self.poi_time) * fs # type: ignore
             p = 1.0 if n >= nfft + hop - 1 else max(0.0, (n - nfft + 1) / hop)
             out.append((f"POI at {fmt_time(n / fs)}", f"{100 * min(p, 1.0):.0f}%"
                         + ("" if n >= nfft else f" (under a frame of {fmt_time(nfft / fs)}: it reads low)")))
         return out
+
+    def gap_readout(self) -> list[tuple[str, str]]:
+        """Whether the analysis was gapless: samples the radio lost or the plot skipped to keep up since it started, and when
+        none were seen, whether the radio could have seen them (a loss it can't detect is not a loss that did not happen)"""
+        g = self.source.losses()
+        if g["detection"] == "file":
+            return [("Gaps", "none: a recording")]
+        if g["lost"] or g["skipped"]:
+            return [("Gaps", f"{g['lost']} lost, {g['skipped']} skipped: a burst in them was not seen")]
+        sure = g["detection"] == "complete"
+        return [("Gaps", "none lost or skipped" if sure else f"none seen (the radio's loss detection: {g['detection']})")]
 
     def render(self):
         raw = self.psd_rows(RT, smooth=False)
@@ -125,6 +143,6 @@ class PST(FreqPlot):
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(rows, btm, top),
             image=Image(data[::-1], cmap=self.cmap), # matrix row 0 is the lowest level
             traces=self.build_traces(raw),
-        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.poi_readout(rows.shape[-1]))
+        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.poi_readout(rows.shape[-1]) + self.gap_readout())
         self.apply_markers(frame)
         return frame

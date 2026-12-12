@@ -120,7 +120,7 @@ def _trace(t: Trace) -> dict:
 def _axis(ax) -> dict:
     d = {k: getattr(ax, k) for k in (
         "xmin", "xmax", "ymin", "ymax", "zmin", "zmax", "xfmt", "yfmt", "xlabel", "ylabel", "xlog",
-        "square", "projection", "aspect", "offscale")}
+        "square", "projection", "aspect", "offscale", "camera")}
     for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax"):
         if d[k] is not None:
             d[k] = float(d[k])

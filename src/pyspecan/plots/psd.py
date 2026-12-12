@@ -4,6 +4,7 @@ import numpy as np
 
 from ..measure import trigger, windows
 from ..measure.flatness import Flatness
+from ..utils import fft
 from .base import About, plot
 from .frame import BLUE, GREEN, RED, Axis, Band, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot, to_psd
@@ -104,7 +105,7 @@ class GateMixin(_GateHost):
         if not len(starts):
             return np.empty((0, n))
         win = windows.window(self.window, n) # type: ignore
-        spectra = np.fft.fftshift(np.fft.fft(x[starts[:, None] + np.arange(n)] * win, axis=1), axes=1)
+        spectra = fft.framed(x, starts, n, win)
         psd = to_psd(spectra, fs, self.window, self.unit, *self.calibration()) + self.factor(self.bin_freqs(n)) # type: ignore
         gain = src.flat_gain(fs, n) if self.flat_corr else None # type: ignore
         return psd if gain is None else psd - gain

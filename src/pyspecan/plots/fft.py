@@ -19,7 +19,7 @@ class FFT(HoldMixin, FreqPlot):
         shows='Magnitude (top, linear) and phase in radians (bottom) against frequency, with max and min '
               'holds',
         use=('See raw FFT magnitudes without dB scaling', 'Look at the phase of tones in coherent test signals'),
-        cost=0.27,
+        cost=0.11,
     )
     MARKERS = False # linear magnitude, markers measure dB traces
     LINK_DOMAIN = None # its levels are not dB, nothing to share with the dB plots

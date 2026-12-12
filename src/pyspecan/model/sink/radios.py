@@ -6,6 +6,10 @@ from pysdrlib import err as _err
 from pysdrlib import targets as _targets
 from pysdrlib.base.antennas import format_antenna
 
+from ... import logger
+
+_log = logger.new("radios")
+
 SERVERS_ENV = "PYSPECAN_SERVERS" # known pysdrlib servers when --servers is not given (else pysdrlib's PYSDRLIB_SERVERS)
 PROBE_TIMEOUT = 2.0 # [s] a known server has to answer in when looking for a radio, else it is skipped
 
@@ -15,6 +19,17 @@ def parse_servers(value=None) -> list[str]:
     if value is None:
         value = os.environ.get(SERVERS_ENV) or None
     return _targets.servers(value)
+
+def browse(on_change):
+    """A pysdrlib `Browser` listening for servers that announce themselves (zeroconf), calling `on_change(addresses)` with the
+    servers there are each time one comes or goes, on its own thread: nobody asks the network again. None without zeroconf
+    (pysdrlib[remote]) or when the network can't be listened on: the servers known by name still serve"""
+    try:
+        from pysdrlib.remote.discovery import Browser
+        return Browser(on_change=lambda found: on_change([s["address"] for s in found]))
+    except Exception as e:
+        _log.warning("not listening for pysdrlib servers: %s", e)
+        return None
 
 def remote_target(name):
     """The pysdrlib Target of `name` when it names a server ([server/]device, see pysdrlib.targets), else None"""

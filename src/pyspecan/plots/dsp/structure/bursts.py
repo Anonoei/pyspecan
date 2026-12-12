@@ -39,7 +39,7 @@ class Bursts(DSPPlot):
               "its start, length, carrier offset, EVM, frame and slot; the frame period and slots",
         use=("Measure a TDMA signal's frame and slots", "Check each burst's carrier offset and EVM (one per transmitter)",
              "Find the preamble a network's bursts share"),
-        cost=3, # the demodulation included (on its own thread)
+        cost=4, # the demodulation included (on its own thread)
     )
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("rows", "Rows", "int", default=50, min=1, max=1000, group="Display", help="bursts listed"),

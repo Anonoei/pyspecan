@@ -538,3 +538,303 @@ def test_flatness_fits_a_roll_off_and_ignores_carriers():
     again = Flatness.measure(1e6, trace - flat.at(1e6, n), base=flat) # a store through the correction refines it
     np.testing.assert_allclose(again.gain_db, flat.gain_db, atol=1.0)
     assert abs(again.gain_db[0] - roll[0]) < abs(flat.gain_db[0] - roll[0]) # closer to the true edge
+
+
+def test_counter_meets_its_own_uncertainty_and_adds_the_reference_in_quadrature():
+    from pyspecan.measure import counter
+    rng = np.random.default_rng(7)
+    fs, n, f = 1e6, 1 << 16, 123456.789
+    t = np.arange(n) / fs
+    errs, sigma = [], 0.0
+    for _ in range(60):
+        x = 0.1 * np.exp(2j * np.pi * f * t + 1j * rng.uniform(0, 6.28)) + 0.05 * (rng.normal(size=n) + 1j * rng.normal(size=n))
+        c = counter.count(x, fs)
+        errs.append(c.freq - f)
+        sigma = c.sigma
+    assert abs(np.mean(errs)) < 3 * sigma / np.sqrt(60) + 0.01 and 0.6 * sigma < np.std(errs) < 1.6 * sigma
+    assert counter.absolute(3.0, 1e9, 0.004) == pytest.approx(5.0)  # 3 Hz and 4 Hz of reference
+    assert counter.absolute(3.0, 1e9, None) is None
+    with pytest.raises(ValueError):
+        counter.count(np.zeros(10, dtype=complex), fs)
+    with pytest.raises(ValueError):
+        counter.count(x, fs, lo=2e6, hi=3e6)
+    assert counter.count(x + 0.08 * np.exp(2j * np.pi * -300e3 * t), fs, lo=-400e3, hi=-200e3).freq == pytest.approx(-300e3, abs=1.0)
+
+def test_lockin_rejects_what_is_not_at_the_reference_and_follows_the_phase():
+    from pyspecan.measure import lockin
+    fs, n = 100e3, 100_000
+    t = np.arange(n) / fs
+    x = 0.3 * np.exp(1j * (2 * np.pi * 10e3 * t + np.deg2rad(40))) + 0.3 * np.exp(2j * np.pi * 12e3 * t)
+    lk = lockin.lockin(x, fs, 10e3, 10e-3)
+    assert lk.r[-1] == pytest.approx(0.3, abs=0.01) and lk.theta[-1] == pytest.approx(40.0, abs=2.0)
+    assert lockin.lockin(x, fs, 10e3, 10e-3, phase=40.0).theta[-1] == pytest.approx(0.0, abs=2.0)
+    assert lk.enbw == pytest.approx(50.0) and len(lk.time) == n - lk.taps + 1
+    for tc in (0.0, 1e-9, 100.0):
+        with pytest.raises(ValueError):
+            lockin.lockin(x, fs, 10e3, tc)
+
+def test_powermeter_band_aperture_and_scatter():
+    from pyspecan.measure import powermeter
+    fs, n = 1e6, 1 << 16
+    t = np.arange(n) / fs
+    x = 0.5 * np.exp(2j * np.pi * 100e3 * t)
+    x[1000:1100] *= 4.0  # a pulse: 12 dB over the carrier
+    p = powermeter.power(x, fs, aperture=100 / fs)
+    assert p.peak == pytest.approx(6.02, abs=0.1) and p.crest == pytest.approx(12.0, abs=0.2)
+    inband = powermeter.power(x, fs, offset=100e3, bw=20e3)
+    assert inband.average > p.average - 0.1 and inband.scatter_db > p.scatter_db  # narrower band: fewer independent samples
+    assert powermeter.power(x, fs, offset=-300e3, bw=20e3).average < p.average - 50
+    for bad in ({"bw": 0.0}, {"bw": 2e6}, {"aperture": 10.0}):
+        with pytest.raises(ValueError):
+            powermeter.power(x, fs, **bad)
+
+
+def test_poi_follows_the_window_and_the_overlap():
+    from pyspecan.measure import poi
+    fs, n = 1e6, 1024
+    # no overlap, a rectangular window: a burst split between two frames reads half in each, so it takes 2 * 0.891 frames to be within 1 dB
+    assert poi.min_duration(fs, n, 0.0, "rect", 1.0) * fs == pytest.approx(2 * 0.891 * n, rel=0.01)
+    ds = [poi.min_duration(fs, n, ov, "blackman", 1.0) for ov in (0.0, 0.5, 0.75, 0.9)]
+    assert ds == sorted(ds, reverse=True) and ds[-1] < ds[0] * 0.5          # more overlap, shorter bursts seen
+    assert poi.min_duration(fs, n, 0.5, "blackman", 3.0) < poi.min_duration(fs, n, 0.5, "blackman", 0.5)   # a looser accuracy sees shorter
+    assert poi.frame_rate(fs, n, 0.5) == pytest.approx(fs / 512)
+    for bad in ({"overlap": 1.0}, {"tol_db": 0.0}):
+        with pytest.raises(ValueError):
+            poi.min_duration(fs, n, **({"overlap": 0.5, "tol_db": 1.0} | bad))
+
+
+def test_logic_digitizes_with_hysteresis_and_finds_the_bit_time():
+    from pyspecan.measure import logic
+    rng = np.random.default_rng(2)
+    env = np.repeat([1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0] * 4, 40) + 0.08 * rng.standard_normal(1600)
+    base, top, lo, hi = logic.thresholds(env, 0.15)
+    assert base == pytest.approx(0.0, abs=0.1) and top == pytest.approx(1.0, abs=0.1) and lo < 0.5 < hi
+    d = logic.digitize(env, lo, hi)
+    assert (d == (np.repeat([1, 0, 1, 1, 0, 0, 0, 1, 0, 1] * 4, 40) == 1)).all()          # noise on the edges did not chatter
+    start, length, value = logic.runs(d)
+    assert length.sum() == len(d) and list(value[:3]) == [True, False, True]
+    assert logic.bit_time(length[1:-1]) == pytest.approx(40.0, rel=0.01)
+    assert logic.bit_time(np.array([40, 80])) is None and logic.bit_time(np.array([40.0, 97.0, 61.0, 133.0, 17.0])) is None
+    assert logic.digitize(np.array([0.5, 0.5, 0.5]), 0.4, 0.6, start=True).all()           # never crossing: the start state holds
+    with pytest.raises(ValueError):
+        logic.uart(d, 1.0)
+    with pytest.raises(ValueError):
+        logic.uart(d, 40.0, parity="mark")
+
+
+def test_scope_measurements_of_a_square_a_sine_and_a_flat_line():
+    from pyspecan.measure import scopemeas
+    fs = 1e6
+    t = np.arange(10_000) / fs
+    sq = np.where((t * 20e3) % 1.0 < 0.25, 1.0, -1.0)
+    m = scopemeas.measure(sq, fs)
+    assert m.pp == 2.0 and m.frequency == pytest.approx(20e3, rel=0.01) and m.duty == pytest.approx(0.25, abs=0.02)
+    assert m.low == pytest.approx(-1.0, abs=0.05) and m.high == pytest.approx(1.0, abs=0.05) and m.overshoot == pytest.approx(0.0, abs=0.01)
+    sine = scopemeas.measure(np.sin(2 * np.pi * 5e3 * t), fs)
+    assert sine.rms == pytest.approx(1 / np.sqrt(2), rel=0.01) and sine.frequency == pytest.approx(5e3, rel=0.01) and sine.duty == pytest.approx(0.5, abs=0.02)
+    flat = scopemeas.measure(np.full(100, 0.5), fs)
+    assert flat.pp == 0.0 and flat.period is None and flat.rise is None and flat.mean == 0.5
+    ring = np.where(t * 20e3 % 1.0 < 0.5, 1.0, 0.0)
+    ring[np.arange(len(ring)) % 50 == 0] = 1.3     # a spike on each period: overshoot of the high level
+    assert scopemeas.measure(ring, fs).overshoot > 0.2
+    with pytest.raises(ValueError):
+        scopemeas.measure(np.zeros(3), fs)
+
+
+def test_framed_fft_is_the_windowed_centered_fft_of_the_frames_at_the_starts():
+    from pyspecan.utils import fft
+    rng = np.random.default_rng(3)
+    x = (rng.standard_normal(1000) + 1j * rng.standard_normal(1000)).astype(np.complex64)
+    w = np.hanning(64).astype(np.float32)
+    starts = np.array([0, 10, 500])
+    got = fft.framed(x, starts, 64, w)
+    want = np.stack([np.fft.fftshift(np.fft.fft(x[s:s + 64] * w)) for s in starts])
+    assert got.dtype == np.complex64 and np.allclose(got, want, atol=1e-4)
+    assert np.allclose(fft.spectra(x[:128].reshape(2, 64), center=False), np.fft.fft(x[:128].reshape(2, 64), axis=1), atol=1e-4)
+    assert fft.framed(x, np.array([], dtype=int), 64, w).shape == (0, 64)
+
+
+def test_network_delay_transfer_calibration_and_time_domain():
+    from pyspecan.measure import network as nw
+    rng = np.random.default_rng(5)
+    fs, n = 20e6, 1 << 15
+    tx = nw.chirp(n, -8e6, 8e6, fs)
+    assert len(tx) == n and np.abs(tx[n // 2]) == pytest.approx(1.0, abs=1e-3) and np.abs(tx[0]) < 0.05
+    for bad in ((8, -1e6, 1e6), (n, -1e6, 11e6)):
+        with pytest.raises(ValueError):
+            nw.chirp(bad[0], bad[1], bad[2], fs)
+    f = np.fft.fftfreq(n, 1 / fs)
+    rx = np.fft.ifft(np.fft.fft(tx) * np.exp(-2j * np.pi * f * 7.3 / fs)) + 0.001 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    d, peak = nw.delay(tx, rx, fs)
+    assert d * fs == pytest.approx(7.3, abs=0.1) and peak > 0.9               # the latency of a link, to a tenth of a sample
+    # a one pole low pass: the response and the coherence where it was measured
+    h = 1 / (1 + 1j * f / 6e6)
+    rx2 = np.fft.ifft(np.fft.fft(tx) * h) + 0.001 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    t = nw.transfer(tx, rx2, fs, 1024)
+    i = int(np.argmin(np.abs(t.freq - 3e6)))
+    assert abs(t.h[i]) == pytest.approx(abs(1 / (1 + 0.5j)), rel=0.02) and t.coherence[i] > 0.99
+    assert t.coherence[int(np.argmin(np.abs(t.freq - 9.5e6)))] < 0.5 and t.group_delay().shape == t.freq.shape       # outside the band swept
+    with pytest.raises(ValueError):
+        nw.transfer(tx[:100], rx2[:100], fs, 1024)
+    # one port calibration: the three standards and a device through an error network
+    e00, e11, tr = 0.1 + 0.05j, 0.2 - 0.1j, 0.8 * np.exp(0.3j)
+    raw = lambda g: e00 + tr * g / (1 - e11 * g)
+    for g in (0.3 + 0.2j, -0.5j, 0.0):
+        assert nw.calibrate(raw(g), raw(-1.0), raw(1.0), raw(0.0)) == pytest.approx(g, abs=1e-12)
+    assert nw.calibrate(raw(-1.0), raw(-1.0), raw(1.0), raw(0.0)) == pytest.approx(-1.0)
+    # a reflection of 0.4 from 2 m of line at velocity factor 0.66, seen through a 400 MHz sweep
+    freq = np.linspace(0, 400e6, 401)
+    tau = 2 * 2.0 / (0.66 * nw.C)
+    td = nw.time_domain(freq, 0.4 * np.exp(-2j * np.pi * freq * tau), 0.66)
+    hits = nw.reflections(td, 0.2)
+    assert len(hits) == 1 and hits[0][0] == pytest.approx(2.0, abs=td.resolution / 4) and hits[0][1] == pytest.approx(0.4, abs=0.03)
+    assert td.resolution == pytest.approx(0.66 * nw.C / (2 * 401 * 1e6), rel=0.01)
+    for bad in (freq[:4], ):
+        with pytest.raises(ValueError):
+            nw.time_domain(bad, np.ones(len(bad)))
+    with pytest.raises(ValueError):
+        nw.time_domain(freq[::-1], np.ones(401))
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_frame_ffts_agree_with_numpy_with_and_without_pysdrlibs(native, monkeypatch):
+    from pyspecan.utils import fft
+    if native and not fft.native():
+        pytest.skip("this pysdrlib has no fft")
+    if not native:
+        monkeypatch.setattr(fft, "_native", None)
+    rng = np.random.default_rng(8)
+    x = (rng.standard_normal(5000) + 1j * rng.standard_normal(5000)).astype(np.complex64)
+    for n in (64, 100, 129, 1024):                     # even, not a kernel size, odd, a kernel size
+        w = np.hanning(n).astype(np.float32)
+        hop = n // 3 + 1
+        got = fft.blocks(x, n, hop, w)
+        k = (len(x) - n) // hop + 1
+        want = np.stack([np.fft.fftshift(np.fft.fft(x[i * hop:i * hop + n] * w)) for i in range(k)])
+        assert got.shape == want.shape and got.dtype == np.complex64 and np.abs(got - want).max() < 2e-4 * np.abs(want).max()
+        assert np.allclose(fft.blocks(x, n, hop, w, center=False), np.fft.fft(x[np.arange(k)[:, None] * hop + np.arange(n)] * w, axis=1), atol=1e-3)
+    assert fft.blocks(x[:10], 64, 8).shape == (0, 64)
+    starts = np.array([3, 40, 90, 91])                  # not a fixed hop: gathered
+    assert np.allclose(fft.framed(x, starts, 64), np.stack([np.fft.fftshift(np.fft.fft(x[s:s + 64])) for s in starts]), atol=1e-3)
+    assert fft.framed(x, np.array([7]), 64).shape == (1, 64) and fft.framed(x, np.array([], dtype=int), 64).shape == (0, 64)
+    assert fft.framed(x.astype(np.complex128), np.array([0, 64]), 64).dtype == np.complex128
+    with pytest.raises(ValueError):
+        fft.blocks(x.reshape(2, -1), 64, 8)
+
+
+def test_a_levels_from_power_equal_those_from_the_spectra():
+    from pyspecan.measure import units
+    from pyspecan.utils import fft
+    rng = np.random.default_rng(9)
+    x = (rng.standard_normal(4000) + 1j * rng.standard_normal(4000)).astype(np.complex64)
+    w = np.hanning(256).astype(np.float32)
+    spectra, power = fft.blocks(x, 256, 128, w), fft.block_power(x, 256, 128, w)
+    assert power.shape == spectra.shape and power.dtype == np.float32 and np.allclose(power, np.abs(spectra) ** 2, rtol=1e-3, atol=1e-6)
+    for unit in ("dBFS", "dB/Hz", "dBm", "dBuV"):
+        a = units.scale(spectra, 1e6, w, unit, -30.0, 3.0)
+        b = units.scale_power(power, 1e6, w, unit, -30.0, 3.0)
+        assert np.allclose(a, b, atol=2e-3)
+    kept = power.copy()
+    units.scale_power(power, 1e6, w, "dBFS")
+    assert (power == kept).all()      # the power it was given is not touched (a stream shares it)
+    with pytest.raises(ValueError):
+        units.scale_power(power, 1e6, w, "nope")
+
+
+def test_phase_noise_density_reads_the_carriers_phase_and_cross_drops_the_receivers_noise():
+    from pyspecan.measure import phasenoise as pn
+    fs, n, L = 1e6, 1 << 19, -90.0
+    rng = np.random.default_rng(2)
+    phi = rng.standard_normal(n) * np.sqrt(2 * 10 ** (L / 10) * fs / 2) # white phase, L(f) = -90 dBc/Hz at every offset
+    x = np.exp(1j * (2 * np.pi * 123456.0 * np.arange(n) / fs + phi))
+    noisy = lambda: x + 0.03 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    band = lambda d: (d.freq > 1e4) & (d.freq < 1e5)
+    z, rate = pn.baseband(x, fs, 123456.0, 4e5)
+    assert 4e5 <= rate < 4.1e5 and len(z) < len(x) / 2 # only the band that was asked for is kept
+    clean, slips = pn.phase(z)
+    d = pn.density(clean, rate, 4096)
+    assert slips == 0 and 10 * np.log10(d.L[band(d)].mean()) == pytest.approx(L, abs=0.2)
+    pa, pb = (pn.phase(pn.baseband(noisy(), fs, 123456.0, 4e5)[0])[0] for _ in range(2))
+    single, cross = pn.density(pa, rate, 4096), pn.density(pa, rate, 4096, pb)
+    expect = 10 * np.log10(10 ** (L / 10) + 10 ** (pn.floor(10 * np.log10(1 / 1.8e-3), 1e6) / 10))
+    assert 10 * np.log10(single.L[band(single)].mean()) == pytest.approx(expect, abs=0.3) # the receiver's noise adds
+    assert 10 * np.log10(cross.L[band(cross)].mean()) == pytest.approx(L, abs=0.3)       # and the cross spectrum drops it
+    with pytest.raises(ValueError):
+        pn.density(clean[:100], fs, 4096)
+    with pytest.raises(ValueError):
+        pn.baseband(x[:10], fs, 0.0, 1e5)
+
+def test_iqquality_rejection_formula_and_blind_estimate():
+    from pyspecan.measure import iqquality
+    assert abs(iqquality.rejection(0.5, 3) - 28.2) < 0.1 and iqquality.rejection(0, 0) > 100
+    rng = np.random.default_rng(2)
+    s = rng.standard_normal(1 << 16) + 1j * rng.standard_normal(1 << 16)
+    assert iqquality.blind(s).image_rejection_db > 35 # a perfect receiver, to the noise of the estimate
+
+def test_loopback_reads_a_tone_in_a_capture_and_finds_the_compression_point():
+    from pyspecan.measure import loopback
+    fs = 1e6
+    burst = loopback.tone_burst(4000, 100e3, fs, 0.2)
+    rng = np.random.default_rng(1)
+    cap = np.concatenate([np.zeros(500, np.complex64), burst * np.complex64(0.5 * np.exp(0.7j)), np.zeros(500, np.complex64)])
+    cap = cap + 1e-3 * (rng.standard_normal(len(cap)) + 1j * rng.standard_normal(len(cap)))
+    t = loopback.read_tone(cap, 100e3, fs, 0.2)
+    assert t is not None and abs(abs(t.gain) - 0.5) < 0.01 and 35 < t.sinad_db < 39
+    assert loopback.read_tone(1e-3 * rng.standard_normal(2000).astype(np.complex64), 100e3, fs, 0.2) is None
+    level = np.arange(-60.0, 1.0, 5)
+    gain = np.where(level > -20, -(level + 20) * 0.1, 0.0) + 3 # a gentle compression above -20 dB: 1 dB lost at -10
+    assert loopback.compression(level, gain) == pytest.approx(-10, abs=0.5)
+    assert loopback.compression(level, np.zeros_like(level)) is None
+
+def test_network_gate_keeps_only_the_reflections_inside_it_and_windows_change_the_ringing():
+    from pyspecan.measure import network
+    c = 299_792_458.0
+    f = np.linspace(-50e6, 50e6, 501)
+    delay = lambda d: 2 * d / c
+    gamma = 0.5 * np.exp(-2j * np.pi * (f - f[0]) * delay(30)) + 0.3 * np.exp(-2j * np.pi * (f - f[0]) * delay(90))
+    both = network.reflections(network.time_domain(f, gamma, 1.0, zeros=16), 0.1)
+    assert [round(d) for d, _ in both] == [30, 90]
+    gated = network.gate(f, gamma, 1.0, 0.0, 60.0)
+    kept = network.reflections(network.time_domain(f, gated, 1.0, zeros=16), 0.1)
+    assert [round(d) for d, _ in kept] == [30] and kept[0][1] == pytest.approx(0.5, abs=0.05)
+    assert np.mean(np.abs(gated[50:-50])) == pytest.approx(0.5, abs=0.05) # the response of the one inside
+    far = network.gate(f, gamma, 1.0, 60.0, 120.0)
+    assert [round(d) for d, _ in network.reflections(network.time_domain(f, far, 1.0, zeros=16), 0.1)] == [90]
+    with pytest.raises(ValueError):
+        network.gate(f, gamma, 1.0, 10.0, 5.0)
+    one = 0.5 * np.exp(-2j * np.pi * (f - f[0]) * delay(30))
+    def ring(w):
+        td = network.time_domain(f, one, 1.0, zeros=16, window=w)
+        m = np.abs(td.impulse)
+        return float(m[np.abs(td.distance - 30) > 9].max() / m.max()) # the skirts well away from the peak
+    assert ring("none") > ring("blackman")
+
+def test_spectral_kurtosis_is_zero_for_noise_minus_one_for_a_tone_and_large_for_bursts():
+    from pyspecan.measure import kurtosis
+    rng = np.random.default_rng(3)
+    m, bins = 400, 3
+    noise = np.abs(rng.standard_normal((m, bins)) + 1j * rng.standard_normal((m, bins))) ** 2
+    p = noise.copy()
+    p[:, 1] = 1.0 # a steady tone
+    p[:, 2] = np.where(rng.random(m) < 0.05, 50.0, 0.1) # on 5 % of the frames
+    sk = kurtosis.spectral_kurtosis(p.sum(axis=0), (p * p).sum(axis=0), m)
+    assert abs(sk[0]) < 4 * kurtosis.noise_sigma(m) and sk[1] == pytest.approx(-1.0, abs=0.01) and sk[2] > 5
+    with pytest.raises(ValueError):
+        kurtosis.spectral_kurtosis(p[0], p[0], 2)
+
+def test_crossdelay_finds_a_fractional_delay_and_the_angle():
+    from pyspecan.measure import crossdelay
+    rng = np.random.default_rng(4)
+    n = 4096
+    a = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    f = np.fft.fftfreq(n)
+    b = np.fft.ifft(np.fft.fft(a) * np.exp(-2j * np.pi * f * 3.4)) + 0.3 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    for phat in (True, False):
+        lags, r = crossdelay.correlation(a, b, phat, 8)
+        lag, height, ratio = crossdelay.peak(lags, r, 32)
+        assert lag == pytest.approx(3.4, abs=0.15) and ratio > 10
+    lags, r = crossdelay.correlation(a, rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    assert crossdelay.peak(lags, r)[2] < 8 # nothing in common
+    assert crossdelay.angle(1e-6, 600.0) == pytest.approx(30.0, abs=0.1) and crossdelay.angle(1e-5, 600.0) is None
+    with pytest.raises(ValueError):
+        crossdelay.correlation(a[:8], b[:8])

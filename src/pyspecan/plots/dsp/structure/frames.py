@@ -70,7 +70,7 @@ class FrameRaster(DSPPlot):
               "coherence of each position; the period, the unique word's place and length",
         use=("Find a modem's frame length and unique word", "See fixed header fields and where the payload starts",
              "Prepare the frames for a code search (rpps.analysis.code)"),
-        cost=45, # the shared lock (6) and a follow (6) a block, and the frame search over up to 200000 symbols (on its own thread)
+        cost=74, # the shared lock (6) and a follow (6) a block, and the frame search over up to 200000 symbols (on its own thread)
     )
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("symbols", "Symbols", "int", default=200000, min=512, max=1000000, step=1024, reset=True, group="Frames",

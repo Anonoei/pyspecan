@@ -124,6 +124,11 @@ class Levels:
         m = max((hi - lo) * pad, 1.0)
         return lo - m, hi + m
 
+# where a 3d axis is looked at from: (azimuth, elevation) in degrees. Azimuth 0 looks along the y axis (x across, the y axis going
+# away), -90 along the x axis, elevation 90 straight down; the views turn to a name when a frame names a different one than before
+CAMERAS = {"default": (-60.0, 28.0), "waterfall": (0.0, 40.0), "front": (0.0, 0.0), "side": (-90.0, 0.0), "top": (0.0, 90.0),
+           "isometric": (-45.0, 35.0)}
+
 @dataclass
 class Axis:
     xmin: float | None = None
@@ -139,6 +144,7 @@ class Axis:
     xlog: bool = False           # x on a log scale (offsets in a phase noise plot), its range must be positive
     square: bool = False
     projection: str = "2d"       # "2d" | "3d"
+    camera: str | None = None    # 3d axes: one of CAMERAS the views turn to when it changes, None leaves the view as the user turned it
     aspect: tuple | None = None  # 3d box aspect
     offscale: str | None = None  # "above" | "below": the data is outside the y range
     traces: list[Trace] = field(default_factory=list)
@@ -190,7 +196,7 @@ def _opt(v):
 def _axis_dict(ax: Axis, digits) -> dict:
     d = {k: getattr(ax, k) for k in (
         "xmin", "xmax", "ymin", "ymax", "zmin", "zmax", "xfmt", "yfmt", "xlabel", "ylabel", "xlog",
-        "square", "projection", "aspect", "offscale")}
+        "square", "projection", "aspect", "offscale", "camera")}
     d["traces"] = []
     for t in ax.traces:
         td = {"y": _list(t.y, digits), "color": t.color, "kind": t.kind, "alpha": t.alpha, "width": t.width, "name": t.name}

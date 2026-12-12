@@ -63,7 +63,7 @@ class DualGain(PairPlot):
         use=("Measure a weak signal beside a strong one without the strong one overloading the receiver: the dynamic range of both gains",
              "Tell a real signal from the receiver's own overload products: those appear in the high gain trace only",
              "See how far the high gain channel is from compressing"),
-        cost=1.0,
+        cost=0.5,
     )
     SETTINGS = PairPlot.SETTINGS + (
         Setting("margin", "Margin", "number", default=10.0, min=0.0, max=60.0, step=1, group="Measurement",

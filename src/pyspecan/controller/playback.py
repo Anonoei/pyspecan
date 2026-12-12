@@ -202,6 +202,12 @@ class PlaybackMixin(Host):
             parts.append(f"lag {live['lag']:.2f} s")
             if live.get("overload"):
                 parts.append("OVERLOAD")
+            if live.get("unlocked"):
+                parts.append("NOT LOCKED")
+            if not hasattr(self, "servers_listed"):
+                self.servers_listed = live.get("servers") # what there was when it began is not news
+            if live.get("servers") != self.servers_listed:
+                parts.append("servers changed: `radios` lists them") # until it does
             if live["dropped"] or live["skipped"]:
                 parts.append(f"lost {units.format(live['dropped'], '')}, skipped {units.format(live['skipped'], '')}")
             if live["recording"]:

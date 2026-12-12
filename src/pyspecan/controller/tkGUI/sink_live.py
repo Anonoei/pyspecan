@@ -12,6 +12,7 @@ class SinkLive(Sink):
         self.choices: dict[str, str | None] = {} # label -> what set_device takes
         self.antennas: dict[str, str] = {} # label -> antenna port
         self.option_keys: list = [] # what the option rows were built for
+        self.servers_seen = None # the sink's count of changes to the servers on the network: the list is made again when it moves
         self.option_shown: dict = {} # key -> what the row says, so only a change is sent
         self.list_radios()
         v.cl_cb_dev.bind("<<ComboboxSelected>>", self.handle_event)
@@ -37,6 +38,11 @@ class SinkLive(Sink):
     def draw_cl(self):
         v = self.ctrl.view
         radio = self.ctrl.sink.status() or {}
+        servers = radio.get("servers")
+        if servers != self.servers_seen:
+            first, self.servers_seen = self.servers_seen is None, servers
+            if not first:
+                self.list_radios() # a pysdrlib server came or went (--browse)
         control = radio.get("control", "local")
         label = {"none": "Choose a radio", "local": "Radio on this machine", "controlling": "Controlling", "watching": "Watching (controlled elsewhere)"}[control]
         extra = f" - {radio['lag']*1000:.0f} ms behind" if radio.get("lag", 0) > 0.1 else ""
@@ -102,6 +108,8 @@ class SinkLive(Sink):
         if live is None:
             return
         parts = []
+        if live.get("unlocked"):
+            parts.append(f"NOT LOCKED: {live['unlocked']}")
         if live["dropped"]:
             parts.append(f"{live['dropped']:,} samples lost by the radio")
         if live.get("overload"):

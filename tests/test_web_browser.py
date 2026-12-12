@@ -113,7 +113,7 @@ def test_add_menu_groups_and_describes_the_plots(page):
     assert cats == [c for c in order if c in cats]
     group = lambda c: page.evaluate("(c) => [...document.querySelectorAll('.add-menu-group')].find(g => g.firstChild.textContent === c)"
                                     ".querySelectorAll('.add-menu-item').length", c)
-    assert group("Spectrum") == 3 and group("Time-frequency") == 5
+    assert group("Spectrum") == 6 and group("Time-frequency") == 12
     page.locator(".add-menu-item[data-name='Persistence']").hover()
     card = page.inner_text("#add-menu-info")
     assert card.startswith("Persistence") and "Data" in card and "Shows" in card and "Use" in card and "Cost" in card

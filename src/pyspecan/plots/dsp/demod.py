@@ -19,7 +19,7 @@ from ..frame import (
     Trace,
 )
 from ..reduce import accumulate, density, log_image
-from ..settings import SETTING_CMAP, Setting
+from ..settings import SETTING_CAMERA, SETTING_CMAP, Setting
 from .common import PATH_UP, SETTING_DECAY, DSPPlot, error_summary, eye_points
 
 LIM = 1.5 # half range of an empty constellation
@@ -167,10 +167,11 @@ class Constellation3D(DSPPlot):
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("count", "Symbols", "int", default=48, min=4, max=2000, step=8, group="Display", help="latest symbols shown"),
         Setting("path", "Path", "check", default=True, group="Display", help="the waveform between the symbols"),
+        SETTING_CAMERA,
     )
 
     def empty_axes(self) -> list[Axis]:
-        return [Axis(projection="3d", aspect=(3, 1, 1), xmin=0, xmax=1, ymin=-LIM, ymax=LIM, zmin=-LIM, zmax=LIM, xlabel="Symbols", ylabel="I")]
+        return [Axis(projection="3d", aspect=(3, 1, 1), camera=self.camera, xmin=0, xmax=1, ymin=-LIM, ymax=LIM, zmin=-LIM, zmax=LIM, xlabel="Symbols", ylabel="I")]
 
     def compute(self, sel, lk):
         lim = max(1.5, 1.2 * float(np.max(np.abs(lk.points))))
@@ -186,7 +187,7 @@ class Constellation3D(DSPPlot):
         traces.append(Trace(s.real, k, z=s.imag, color=YELLOW, kind=SCATTER, name="syms"))
         return Frame([Axis(
             xmin=float(k[0]), xmax=float(k[-1]), ymin=-lim, ymax=lim, zmin=-lim, zmax=lim, projection="3d", aspect=(3, 1, 1),
-            xlabel="Symbols", ylabel="I", traces=traces,
+            xlabel="Symbols", ylabel="I", traces=traces, camera=self.camera, # type: ignore
         )], title=self.TITLE, readout=[*self.sel_readout(sel), *self.lock_readout(lk)])
 
 
@@ -252,7 +253,7 @@ class SymbolTable(DSPPlot):
              '(rpps); each symbol decided to the nearest ideal point',
         shows='The decided points (their index in the constellation), eight to a row, and against time',
         use=('Read out the symbol stream', 'Look for repeating patterns: preambles, idle fill'),
-        cost=6,
+        cost=4.2,
     )
     FEATURES = frozenset({SCATTER})
     SETTINGS = DSPPlot.SETTINGS + (

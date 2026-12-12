@@ -35,13 +35,13 @@ class NetworkAnalyzer(ResponseMixin, DSPPlot):
     ABOUT = About(
         data='The analysed signal (the Analysis settings, or a box clicked on the signals marker) shifted'
              ' to 0 Hz, filtered and decimated; its symbol rate, roll-off, timing and carrier recovered '
-             '(rpps); the received waveform over the ideal one, their cross spectra averaged',
+             '(rpps); the received waveform over the ideal one, their cross spectra averaged: a passive measurement on live traffic (the Network plot is the active one, with a stimulus)',
         shows="Magnitude, phase deviation and group delay of the link across the signal's band",
         use=(
             "Measure a channel's or filter's response on live traffic, no stimulus",
             'Find ripple, tilt and group delay distortion',
         ),
-        cost=10,
+        cost=6.6,
     )
     FEATURES = frozenset({LINE})
     SETTINGS = DSPPlot.SETTINGS + (
@@ -113,7 +113,7 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
              "(rpps); the link's frequency response, tapered and inverse transformed",
         shows="The link's impulse response: the main path at 0, each echo by its delay and level",
         use=('Find multipath echoes and their delays', "Check a cable's or antenna's reflections"),
-        cost=6,
+        cost=7.6,
     )
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("resolution", "Points / symbol rate", "int", default=32, min=4, max=256, group="Display",
@@ -196,7 +196,7 @@ class CyclicSpectrum(DSPPlot):
             'Tell modulation families apart by their carrier lines (x^2, x^4, x^8)',
             'Detect a signal under noise or another signal',
         ),
-        cost=18,
+        cost=35,
     )
     FEATURES = frozenset({LINE, IMAGE})
     SETTINGS = DSPPlot.SETTINGS + (
