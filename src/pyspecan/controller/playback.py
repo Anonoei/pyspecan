@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from pysdrlib import units
 
 from ..model.sink.file import SinkFile
+from ..model.sink.live import SinkLive
 from ..utils.time import strfmt_td
 from .console import ConsoleLine
 
@@ -27,7 +28,7 @@ class PlaybackMixin(Host):
         if not forward:
             self.source.reset() # the carried samples are no longer adjacent
         if forward:
-            valid = sink.next(count)
+            valid = sink.next(count, self._preview) if isinstance(sink, SinkLive) else sink.next(count)
         elif isinstance(sink, SinkFile):
             valid = sink.prev(count)
         else:
@@ -51,6 +52,12 @@ class PlaybackMixin(Host):
         if self.console is not None:
             self.console.frame()
         return True
+
+    def _preview(self, samples, fraction: float):
+        """A long block is arriving: the plots that can show part of one do"""
+        frames = self.plots.preview(samples, fraction, self.report_error)
+        if frames:
+            self.deliver(frames, self.get_status())
 
     def _feed_keeper(self):
         """Give the buffer this block. A rate too high for the time kept stops it holding (said once), until the rate is lower"""
@@ -99,6 +106,8 @@ class PlaybackMixin(Host):
                 pass
             self.report_error("listening stopped", e)
 
+    YIELD = 0.005 # [s] the least the playback thread lets go of the controller between two blocks
+
     def tick(self) -> bool:
         """One playback step paced to `show`, returns False when playback stopped (end of data, error)"""
         t0 = time.perf_counter()
@@ -122,9 +131,9 @@ class PlaybackMixin(Host):
         if not valid:
             self.state_changed()
             return False
-        wait = self.time_show/1000 - (time.perf_counter() - t0)
-        if wait > 0:
-            time.sleep(wait)
+        # a block that took longer than the pace still leaves the lock for a moment: a thread waiting for it (a button pressed,
+        # a plot added) is not woken in time when the next block takes it back at once, and waits as long as blocks run long
+        time.sleep(max(self.time_show / 1000 - (time.perf_counter() - t0), self.YIELD))
         return True
 
     def report_error(self, what: str, error: Exception):

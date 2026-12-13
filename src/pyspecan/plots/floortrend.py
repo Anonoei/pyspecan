@@ -48,7 +48,7 @@ class FloorTrend(FreqPlot):
         if not len(rows):
             return
         y = rows.mean(axis=0)
-        self._t += len(src.samples) / (src.fs or 1.0)
+        self._t += self.stream_step()
         if self._log.maxlen != int(self.depth): # type: ignore
             self._log = deque(self._log, maxlen=int(self.depth)) # type: ignore
         self._log.append((self._t, float(np.percentile(y, float(self.percentile))), float(np.median(y)), float(y.max()))) # type: ignore

@@ -81,6 +81,7 @@ class Cepstrum(FreqPlot):
             c, w = hz(self.band_center, 0) - src.cf, hz(self.band_width, 0) # type: ignore
             spec[np.abs(f - c) > w / 2] = 0
             x = np.fft.ifft(spec)
+        half = bool(self.band_center) != bool(self.band_width)
         env = np.abs(x) ** 2
         mean = float(env.mean())
         if not mean > 0:
@@ -94,6 +95,8 @@ class Cepstrum(FreqPlot):
         db = 20 * np.log10(np.maximum(depth, 1e-6))
         readout = [("Envelope", f"mean power {10 * np.log10(mean):.1f} dBFS"), ("Resolution", fmt_hz(fs / len(env)))]
         readout += self.listed(f, depth, lambda hz_, d: f"{fmt_hz(float(hz_))}, depth {float(d) * 100:.1f}% of the mean power", 1)
+        if half:
+            readout.append(("Band", "set both Band center and Band width to take a band: the whole signal is used"))
         return Frame([Axis(xmin=float(f[0]), xmax=float(f[-1]), ymin=float(db.max()) - 80, ymax=float(db.max()) + 5, xfmt="freq",
                            xlabel="Modulation frequency", ylabel="Depth (dB re mean power)", traces=[Trace(db, f, color=GREEN, name="modulation")],
                            markers=[Marker(m.x, float(db[int(np.argmin(np.abs(f - m.x)))]), m.label, RED) for m in self.peak_marks(f, depth, 1)])],

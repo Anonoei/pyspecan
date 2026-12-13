@@ -285,6 +285,11 @@ function buildAddMenu(s) {
 function toggleAddMenu(open) {
     const menu = $("add-menu");
     menu.hidden = open === undefined ? !menu.hidden : !open;
+    if (!menu.hidden) { // a small screen's list covers the width: under the button, wherever the toolbar's rows put it
+        const under = $("btn-add-plot").getBoundingClientRect().bottom + 4;
+        menu.style.top = MOBILE.matches ? `${under}px` : "";
+        menu.style.maxHeight = MOBILE.matches ? `calc(100dvh - ${under + 8}px)` : "";
+    }
     if (!menu.hidden) { showAbout(null); const first = menu.querySelector(".add-menu-item"); if (first) first.focus({preventScroll: true}); }
 }
 
@@ -322,7 +327,7 @@ function applyState(s) {
     fieldNote($("in-cf"), (s.notes || {}).cf);
     fieldNote($("in-fs"), (s.notes || {}).fs);
     setValue($("in-nfft"), s.nfft_exp);
-    setValue($("in-sweep"), s.sweep);
+    setValue($("in-sweep"), +(+s.sweep).toPrecision(4)); // what fits beside the Auto button
     setValue($("in-overlap"), s.overlap);
     setValue($("in-show"), s.show);
     setValue($("in-note"), s.record_note);

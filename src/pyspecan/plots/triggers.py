@@ -174,8 +174,16 @@ class TriggerMixin(DensityMixin):
             self._info = [("Edge", "waiting for samples")]
             return rows
         at = rows[:, sel].max(axis=1)
-        hit, self._over = trigger.edge_hits(at, level, self.edge_slope, self._over) # type: ignore
-        hit = self.qualified(hit, n)
+        need = math.ceil(parse_time(self.trig_min) * self.source.fs / n - 1e-9) # type: ignore
+        if need <= 1:
+            hit, self._over = trigger.edge_hits(at, level, self.edge_slope, self._over) # type: ignore
+            self._qualify = (int(hit.sum()), int(hit.sum()), need)
+        else: # not `qualified`: a crossing is one frame, what has to last is the level on the side it went to
+            seq = self.source.seq # type: ignore
+            run = self._run if seq == self._q_seen + 1 else 0
+            hit, crossed, self._over, self._run = trigger.held_edges(at, level, need, self.edge_slope, self._over, run) # type: ignore
+            self._q_seen = seq
+            self._qualify = (crossed, int(hit.sum()), need)
         self._info = [("Edge", f"{int(hit.sum())} of {len(rows)} frames cross {level:g} {self.unit} {self.edge_slope} at {fmt_hz(c)}" # type: ignore
                        if hit.any() else f"waiting: none of {len(rows)} frames crosses {level:g} {self.unit} {self.edge_slope} at {fmt_hz(c)}")] # type: ignore
         self._info += self.qual_note()

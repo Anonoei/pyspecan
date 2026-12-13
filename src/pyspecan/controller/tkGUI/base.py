@@ -68,6 +68,7 @@ class Controller(_Controller):
 
         style = kwargs.get("theme", ViewConfig.theme)
         theme_tk.get(style)(self.view.root) # pyright: ignore[reportCallIssue]
+        v.inspector.canvas.configure(background=ttk.Style().lookup("TFrame", "background")) # a tk widget: the theme passes it by
 
         self.global_vars: dict[str, tk.StringVar] = {}
         self._build_globals()
@@ -249,6 +250,15 @@ class Controller(_Controller):
         """The signal chain, input to display, one box per block (a click opens the pane where it is set)"""
         top = tk.Toplevel(self.view.root)
         top.title("Setup")
+        top.configure(background=ttk.Style().lookup("TFrame", "background") or None)
+        self._setup_fill(top)
+
+    def _setup_fill(self, top: "tk.Toplevel"):
+        """The Setup window's blocks, made again after a change"""
+        if not top.winfo_exists():
+            return
+        for child in top.winfo_children():
+            child.destroy()
         panes = {"source": "controls", "radio": "controls", "tuning": "controls", "trigger": "inspector",
                  "analysis": "inspector", "display": "inspector"}
         for block in self.get_state()["setup"]:
@@ -266,14 +276,15 @@ class Controller(_Controller):
                     var = tk.StringVar(grid, str(e["value"]))
                     if e["kind"] == "select":
                         w = ttk.Combobox(grid, textvariable=var, values=e["options"], state="readonly", width=12)
-                        w.bind("<<ComboboxSelected>>", lambda _ev, e=e, var=var: self._setup_apply(e, var.get()))
+                        w.bind("<<ComboboxSelected>>", lambda _ev, e=e, var=var: self._setup_apply(e, var.get(), top))
                     else:
                         w = ttk.Entry(grid, textvariable=var, width=12)
-                        w.bind("<Return>", lambda _ev, e=e, var=var: self._setup_apply(e, var.get()))
+                        for seq in ("<Return>", "<FocusOut>"): # leaving the field applies it too, not only Enter
+                            w.bind(seq, lambda _ev, e=e, var=var: var.get() != str(e["value"]) and self._setup_apply(e, var.get(), top))
                     w.grid(row=row, column=1, sticky=tk.E)
         ttk.Button(top, text="Close", command=top.destroy).pack(pady=4)
 
-    def _setup_apply(self, e: dict, value: str):
+    def _setup_apply(self, e: dict, value: str, top: "tk.Toplevel | None" = None):
         """A value changed in the Setup dialog: where it belongs (a global, a plot's, the radio's)"""
         try:
             if e["scope"] == "plot":
@@ -286,6 +297,8 @@ class Controller(_Controller):
             self.show_message(str(err), seconds=6)
         self.refresh()
         self.panels.rebuild_settings()
+        if top is not None: # once the event is done: it came from a widget that goes
+            top.after_idle(self._setup_fill, top)
 
     def refresh(self):
         """Show the model's settings in the widgets"""

@@ -81,7 +81,7 @@ def flatness(freqs_hz, levels_db, tol_db: float, u_db: float = 0.0) -> Result:
 def noise_floor(levels_db, limit_db: float, u_db: float = 0.0, what: str = "noise floor") -> Result:
     """The mean of readings with the input terminated (in the unit of the limit) must be at most `limit_db`"""
     y = _arr(levels_db, "levels")
-    return judge(what, f"{what} at most {limit_db:g}", float(np.mean(y)), "dB", float(np.hypot(u_db, np.std(y, ddof=1) / np.sqrt(len(y)) if len(y) > 1 else u_db)),
+    return judge(what, f"{what} at most {limit_db:g}", float(np.mean(y)), "dB", float(np.hypot(u_db, np.std(y, ddof=1) / np.sqrt(len(y)) if len(y) > 1 else 0.0)),
                  None, limit_db, f"{len(y)} readings")
 
 def pulse_response(prf_hz, reading_db, reference_db, tol_db: float, ref: int = 0, u_db: float = 0.0, detector: str = "quasi-peak") -> Result:

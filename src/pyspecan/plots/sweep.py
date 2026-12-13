@@ -1,4 +1,5 @@
 """Sweep: a span wider than the radio's sample rate, by stepping its tuning across it (pysdrlib's Device.sweep)"""
+import dataclasses
 import math
 import re
 import time
@@ -10,11 +11,11 @@ from pysdrlib import units as hzunits
 from ..measure import cispr, units, windows
 from ..utils import fft
 from .base import About, plot
-from .frame import IMAGE, LINE, Axis, Frame
+from .frame import IMAGE, LINE, Axis, Frame, Image, Trace
 from .freq import FreqPlot, to_psd
 from .parse import fmt_hz, freq_text, hz
 from .settings import SETTING_CMAP, Setting
-from .spg import LevelRange, _Spectrogram, history_value
+from .spg import LevelRange, _Spectrogram, encode, history_value
 from .traces import TraceMixin
 
 KEEP = 0.8 # of each step's span is used: the edges roll off in the radio's filters
@@ -96,11 +97,35 @@ SWEEP_SETTINGS = (
             reset=True, help="where the sweep stops, e.g. 108M (blank: 2.5 sample rates above the center frequency)"),
     Setting("frames", "Frames / step", "int", default=4, min=1, max=1024, group="Sweep",
             help="FFTs averaged at each step: more is smoother, and slower"),
+    Setting("steps", "Steps a turn", "int", default=0, min=0, max=256, group="Sweep", advanced=True,
+            help="how many steps of the sweep are taken before the other plots of the layout are drawn: the radio is retuned for "
+                 "a sweep, so the plots that read what it is tuned to wait for it. 0: as many as take about 0.3 s. Fewer is "
+                 "more responsive, and slower (the radio is tuned back after each turn)"),
+    Setting("aside", "Sweep on", "select", default="auto", options=("auto", "streaming channel"), group="Sweep", advanced=True,
+            help="auto: on another channel of the radio when it tunes on its own (most radios' channels share a tuner), so the "
+                 "channel the other plots read is not retuned (that channel has its own connector: it needs an antenna too, "
+                 "and streams from the first sweep on); streaming channel: always on that one"),
+    Setting("alternate", "Alternate", "check", default=True, group="Sweep", advanced=True,
+            help="with other plots in the layout, sweep a turn on every other block and leave the one between to them; off, a "
+                 "turn on every block"),
     Setting("segments", "Segments", "text", default="", coerce=segments_text, group="Sweep", reset=True,
             hint="start-stop[:rbw[:frames]];...",
             help="ranges with a resolution bandwidth and frames of their own, like 150k-30M:9k;30M-1G:cispr;1G-3G:1M (cispr: the "
                  "CISPR band's 6 dB filter). Blank: one sweep from Start to Stop. The gaps between segments are not measured"),
 )
+
+def peaks_in_groups(freqs: np.ndarray, levels: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """At most about `count` points: the strongest bin of each run of neighbours, at the run's middle frequency"""
+    n = len(levels)
+    if n <= count:
+        return freqs, levels
+    size = -(-n // count)
+    keep = n - n % size
+    f = freqs[:keep].reshape(-1, size).mean(axis=1)
+    y = levels[:keep].reshape(-1, size).max(axis=1)
+    if keep < n:
+        f, y = np.r_[f, freqs[keep:].mean()], np.r_[y, levels[keep:].max()]
+    return f, y
 
 class SweepBase(FreqPlot):
     """What measuring a sweep takes, for the plots that show one: the ranges (`Start` / `Stop`, or `Segments`), a frequency axis
@@ -109,10 +134,130 @@ class SweepBase(FreqPlot):
     LINK_DOMAIN = "sweep" # its frequencies are not the tuned span's
     NEEDS_RADIO = True
 
+    PARTIAL = False   # draws the steps measured so far while it sweeps (a line; a spectrogram adds its row when it is whole)
+    TURN_ASIDE = 0.05  # [s] and on another channel, where nothing is retuned back after a turn
+    TURN = 0.3     # [s] about what a turn of a sweep takes when `Steps a turn` is 0
+    RESTS = True   # PlotSet tells it whether plots that read the radio's tuning share the layout
+    company = False
+    shared = False # other sweeps on the radio: their turns are the blocks between its own
+    mine = True    # PlotSet: with other sweeps on the radio, whether this block is this one's turn
+
+    def update(self) -> Frame | None:
+        """The frame of the block. With other plots in the layout a sweep is taken in turns of `Steps a turn` steps, one turn
+        a block (every other block with `Alternate`): the other plots draw the blocks between, and the sweep's frame is the
+        one of its last turn. Alone, or while playback is stopped (no more blocks are coming for the turns left), it sweeps
+        whole. "Update every" counts the turns that are this plot's"""
+        if not self.enabled:
+            return None
+        block = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
+        if not self.company or not self.source.can_sweep() or not self.source.playing:
+            if self.skips_block():
+                return None
+            self._job = None
+            return self.swept(block)
+        if block == self._swept_block:  # a block it swept whole, drawn again (a marker moved while stopped): from what it measured
+            return self.swept(block)
+        if block == self._turn_block:   # the block it took a turn on, drawn again: its last frame stays
+            return None
+        if not self.mine:               # another sweep's turn on the radio
+            return None
+        if self._skip:                  # the block it leaves to the others
+            self._skip = False
+            self._turn_block = block
+            return None
+        if self.skips_block():          # counted on the blocks offered to it: with another sweep every Nth block could never be one
+            self._turn_block = block
+            return None
+        if self._job is not None and self._job["fs"] != self.source.fs: # the rate changed under a sweep half taken
+            self._job = None
+        if self._job is None:
+            self._job = self.start_job()
+        self._turn_block = block
+        aside = self.on_other_channel()
+        self._skip = bool(self.alternate) and not aside and not self.shared # type: ignore  (not when the stream is not retuned, or another sweep has the blocks between)
+        began = time.monotonic()
+        steps = int(self.steps) or self._turn_steps # type: ignore
+        try:
+            self.advance(self._job, steps)
+        except Exception: # the radio is not ours, recording, a bad span: the whole sweep says so on the plot
+            self._job = None
+            return self.swept(block)
+        took = time.monotonic() - began # a turn has the radio's retune back to the center in it, whatever its steps: the steps a turn are found, not computed
+        turn = self.TURN_ASIDE if aside else self.TURN
+        if took < 0.7 * turn:
+            self._turn_steps = min(256, self._turn_steps * 2)
+        elif took > 1.5 * turn:
+            self._turn_steps = max(1, self._turn_steps // 2)
+        if self._job["at"] < len(self._job["work"]):
+            return self.progress(self._job)
+        self._ready = self.finish_job(self._job)
+        self._job = None
+        return self.swept(block)
+
+    def readout_calibration(self) -> dict | None:
+        if not self.on_other_channel():
+            return super().readout_calibration()
+        return self.source.aside_level_calibration(self._cals) # type: ignore
+
+    def on_other_channel(self) -> bool:
+        """The sweep runs on another channel of the radio: the one that streams is not retuned"""
+        return self.aside == "auto" and self.source.sweep_channel() is not None # type: ignore
+
+    def inactive(self) -> dict[str, str]:
+        out = super().inactive()
+        if self.source.can_sweep() and self.source.sweep_channel() is None:
+            out["aside"] = "the channels of this radio share a tuner (or it has one): a sweep retunes the channel that streams"
+        return out
+
+    def swept(self, block) -> Frame | None:
+        try:
+            frame = self.render()
+        finally:
+            self._ready = None # what a job finished is for this render only
+        self._swept_block = block
+        self._shown = frame
+        return frame
+
+    def progress(self, job: dict) -> Frame:
+        """The last frame with how far the sweep has got: "23/79 steps (29%)", and on a line plot the steps measured so far drawn
+        over it (a spectrogram's row is added when its sweep is whole)"""
+        done, total = job["at"], len(job["work"])
+        frame = self._shown
+        if frame is None:
+            start, stop = self.span()
+            frame = Frame([Axis(xmin=start, xmax=max(stop, start + 1), xfmt="freq", ylabel="" if self.PARTIAL else "time")], title=self.TITLE)
+        axes = frame.axes
+        parts = [part for segment in job["parts"].values() for part in segment]
+        if axes and axes[0].image is not None: # a history that scrolls: the rows it has already, none added until the sweep is whole
+            im = axes[0].image
+            axes = [dataclasses.replace(axes[0], image=dataclasses.replace(im, data=im.data[:0], clear=False)), *axes[1:]]
+        elif parts and self.PARTIAL and axes and axes[0].projection == "2d":
+            freqs = np.concatenate([f for f, _ in parts])
+            levels = np.concatenate([lv for _, lv in parts]) + self.factor(freqs)
+            lo, hi = float(np.min(levels)), float(np.max(levels))
+            freqs, levels = peaks_in_groups(freqs, levels, int(self.points) * 2) # type: ignore  (what is drawn, not every bin of a wide sweep)
+            ax = axes[0]
+            if ax.ymin is None or ax.ymax is None:
+                ax = dataclasses.replace(ax, ymin=lo - 5, ymax=hi + 5)
+            ax = dataclasses.replace(ax, traces=[*ax.traces, Trace(levels, x=freqs, color="#ffffff", name="progress", width=1.0)])
+            axes = [ax, *axes[1:]]
+        readout = [r for r in frame.readout if r[0] != "Progress"]
+        readout.append(("Progress", f"{done}/{total} steps ({100 * done // total}%)"))
+        return Frame(axes, title=frame.title, readout=readout, table=frame.table)
+
     def reset(self):
         super().reset()
+        self._swept_block = None   # the block last swept
+        self._job = None           # the sweep being taken in turns
+        self._measured: tuple | None = None # (block and settings, the sweep): what a redraw of the block shows
+        self._shown: Frame | None = None  # the frame of the last whole sweep
+        self._ready = None         # a finished job's result, for `measure`
+        self._turn_block = None    # the block of its last turn
+        self._skip = False         # the next block is left to the other plots
+        self._turn_steps = 1       # the steps a turn takes when `Steps a turn` is 0, found by what the last ones took
         self._freqs = None
         self._widths = None # each bin's width, a segmented sweep's differ
+        self._cals = {}     # the other channel's level calibration at each step of the last sweep on it
         self._rbws = None   # and its resolution bandwidth
         self._why = ""
 
@@ -172,7 +317,8 @@ class SweepBase(FreqPlot):
     def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:
         rbws = [self.seg_rbw(seg) for seg in self.ranges()]
         text = fmt_hz(rbws[0]) if len(set(rbws)) == 1 else " / ".join(fmt_hz(r) for r in rbws)
-        return [("RBW", text)] + self.cal_readout()
+        aside = [("Swept on", f"channel {self.source.sweep_channel()}")] if self.on_other_channel() else []
+        return [("RBW", text)] + aside + self.cal_readout()
 
     def density_lin(self, y_db):
         lin = units.db_to_lin(y_db)
@@ -195,42 +341,83 @@ class SweepBase(FreqPlot):
             total += len(plan(seg.start, seg.stop, self.source.fs, n)[0]) * (seg.frames or int(self.frames)) * n / self.source.fs # type: ignore
         return total
 
-    def measure_segment(self, seg: Segment) -> tuple[np.ndarray, np.ndarray, float, float]:
-        """One range swept: (frequencies, level in the plot's unit, bin width, resolution bandwidth)"""
-        fs, nfft = self.source.fs, self.seg_nfft(seg)
-        centers, keep = plan(seg.start, seg.stop, fs, nfft)
-        frames = seg.frames or int(self.frames) # type: ignore
-        lo = nfft // 2 - keep // 2
-        freqs, levels = [], []
-        swept = self.source.sweep(centers, nfft * frames)
-        self._clipped += self.source.swept_clipped()
-        for f, x in swept:
-            spectra = fft.spectra(x.reshape(frames, nfft), windows.window(self.window, nfft))
-            db = self.flatten(to_psd(spectra, fs, self.window, self.unit, *self.calibration()), fs)[:, lo:lo + keep] # corrected for the whole window
-            levels.append(10 * np.log10(np.mean(10 ** (db / 10), axis=0))) # the frames averaged in power
-            freqs.append(f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft))
-        freqs, levels = np.concatenate(freqs), np.concatenate(levels)
-        df, rbw = fs / nfft, units.rbw(fs, nfft, windows.window(self.window, nfft))
-        new = np.r_[True, freqs[1:] > np.maximum.accumulate(freqs)[:-1] + df / 2] # where steps overlap, the first one's bins
-        freqs, levels = freqs[new], levels[new]
-        if seg.band is not None: # the window's bins through the CISPR filter
-            bw6 = cispr.band_for(0, seg.band).bw6
-            levels = cispr.apply(levels, df, bw6, rbw, units.is_density(self.unit))
-            rbw = bw6
-        inside = (freqs >= seg.start) & (freqs <= seg.stop)
-        return freqs[inside], levels[inside], df, rbw
+    def start_job(self) -> dict:
+        """A sweep to take: one step for each center of each range"""
+        work, parts = [], {}
+        for i, seg in enumerate(self.ranges()):
+            nfft = self.seg_nfft(seg)
+            centers, keep = plan(seg.start, seg.stop, self.source.fs, nfft)
+            parts[i] = []
+            work += [(i, seg, float(c), nfft, keep) for c in centers]
+        return {"work": work, "at": 0, "parts": parts, "clipped": [], "cals": {}, "fs": self.source.fs}
+
+    def advance(self, job: dict, steps: int):
+        """The next `steps` steps of the job: the radio retuned to each, the frames' spectra kept"""
+        fs, work = self.source.fs, job["work"]
+        stop = min(len(work), job["at"] + steps)
+        while job["at"] < stop:
+            first = work[job["at"]]
+            group = [w for w in work[job["at"]:stop] if w[0] == first[0]] # a range at a time
+            i, seg, _, nfft, keep = first
+            frames = seg.frames or int(self.frames) # type: ignore
+            lo = nfft // 2 - keep // 2
+            win = windows.window(self.window, nfft)
+            aside = self.on_other_channel()
+            swept = self.source.sweep([w[2] for w in group], nfft * frames, aside=True) if aside else self.source.sweep([w[2] for w in group], nfft * frames)
+            job["clipped"] += self.source.swept_clipped()
+            if aside:
+                job["cals"].update(self.source.swept_cals())
+            for f, x in swept:
+                spectra = fft.spectra(x.reshape(frames, nfft), win)
+                cal = self.source.swept_calibration(f, self.cal_db, self.ext_gain, self.cal_source) if aside else self.calibration() # type: ignore
+                db = self.flatten(to_psd(spectra, fs, self.window, self.unit, *cal), fs)[:, lo:lo + keep] # corrected for the whole window
+                levels = 10 * np.log10(np.mean(10 ** (db / 10), axis=0)) # the frames averaged in power
+                job["parts"][i].append((f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft), levels))
+            job["at"] += len(group)
+
+    def finish_job(self, job: dict) -> tuple[np.ndarray, np.ndarray]:
+        """The steps of each range joined, and the ranges: (frequencies, level in the plot's unit); what each bin's width and
+        RBW are is kept"""
+        fs = self.source.fs
+        self._clipped = job["clipped"]
+        self._cals = job["cals"]
+        out = []
+        for i, seg in enumerate(self.ranges()):
+            nfft = self.seg_nfft(seg)
+            freqs = np.concatenate([f for f, _ in job["parts"][i]])
+            levels = np.concatenate([lv for _, lv in job["parts"][i]])
+            df, rbw = fs / nfft, units.rbw(fs, nfft, windows.window(self.window, nfft))
+            new = np.r_[True, freqs[1:] > np.maximum.accumulate(freqs)[:-1] + df / 2] # where steps overlap, the first one's bins
+            freqs, levels = freqs[new], levels[new]
+            if seg.band is not None: # the window's bins through the CISPR filter
+                bw6 = cispr.band_for(0, seg.band).bw6
+                levels = cispr.apply(levels, df, bw6, rbw, units.is_density(self.unit))
+                rbw = bw6
+            inside = (freqs >= seg.start) & (freqs <= seg.stop)
+            out.append((freqs[inside], levels[inside], df, rbw))
+        freqs = np.concatenate([p[0] for p in out])
+        levels = np.concatenate([p[1] for p in out]) + self.factor(freqs)
+        self._widths = np.concatenate([np.full(len(p[0]), p[2]) for p in out])
+        self._rbws = np.concatenate([np.full(len(p[0]), p[3]) for p in out])
+        return freqs, levels
 
     def measure(self) -> tuple[np.ndarray, np.ndarray]:
-        """One sweep: (frequencies, level in the plot's unit), and what each bin's width and RBW are kept as"""
+        """One sweep: (frequencies, level in the plot's unit), and what each bin's width and RBW are kept as. The one a job
+        finished, or a whole one now"""
+        key = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0), repr(self.settings()))
+        if self._ready is not None:
+            ready, self._ready = self._ready, None
+            self._measured = (key, ready)
+            return ready
+        if self._measured is not None and self._measured[0] == key:   # drawn again (a redraw): not swept again
+            return self._measured[1]
         if not self.source.can_sweep():
             raise ValueError("needs a live radio (-s live)")
-        self._clipped = []
-        parts = [self.measure_segment(seg) for seg in self.ranges()]
-        freqs = np.concatenate([p[0] for p in parts])
-        levels = np.concatenate([p[1] for p in parts]) + self.factor(freqs)
-        self._widths = np.concatenate([np.full(len(p[0]), p[2]) for p in parts])
-        self._rbws = np.concatenate([np.full(len(p[0]), p[3]) for p in parts])
-        return freqs, levels
+        job = self.start_job()
+        while job["at"] < len(job["work"]):
+            self.advance(job, len(job["work"]))
+        self._measured = (key, self.finish_job(job))
+        return self._measured[1]
 
     def clip_readout(self) -> list[tuple[str, str]]:
         """The step of the last sweep that clipped the most, [] when none did: its levels (and what looks like signals) can be
@@ -251,6 +438,7 @@ class Sweep(TraceMixin, SweepBase):
     FEATURES = frozenset({LINE})
     LINK_DOMAIN = "sweep" # its frequencies are not the tuned span's
     NEEDS_RADIO = True
+    PARTIAL = True
     ABOUT = About(
         data="The radio retuned across start..stop (pysdrlib's sweep: each step after its retune settled, one with lost "
              "samples captured again); at each step FFT size frames averaged to power per Hz, the middle 80% kept",
@@ -354,12 +542,12 @@ class SweepSpectrogram(SweepBase, _Spectrogram):
         self._dt = step if self._dt is None else 0.8 * self._dt + 0.2 * step
         return self._dt
 
-    def resample(self, freqs: np.ndarray, row: np.ndarray) -> np.ndarray:
+    def resample(self, freqs: np.ndarray, row: np.ndarray, whole: bool = True, cols: int | None = None) -> np.ndarray:
         """The sweep's bins on `cols` evenly spaced cells over its range, the strongest bin of each cell, the floor where a
         cell holds none (the gap between segments); a sweep with fewer bins than cells keeps its own"""
         lo, hi = self.span()
-        cols = int(self.cols) # type: ignore
-        if not self.segmented() and len(freqs) <= cols:
+        cols = cols or int(self.cols) # type: ignore
+        if whole and not self.segmented() and len(freqs) <= cols:
             return row.astype(np.float32)
         idx = np.clip(((freqs - lo) / (hi - lo) * cols).astype(np.int64), 0, cols - 1)
         first = np.r_[0, np.flatnonzero(np.diff(idx)) + 1] # the bins ascend: the cells' first bins
@@ -377,6 +565,27 @@ class SweepSpectrogram(SweepBase, _Spectrogram):
         rows = self.resample(freqs, row)[None, :]
         self._swept = (block, rows)
         return rows
+
+    def progress(self, job: dict) -> Frame:
+        """The history as it is, and on top of it the row the sweep has made so far: the cells not swept yet at the floor. Only that
+        row is sent, as a stand-in (`Image.partial`): the next one takes its place, and the real one in the end"""
+        frame = super().progress(job)
+        parts = [part for segment in job["parts"].values() for part in segment]
+        if not parts or not frame.axes:
+            return frame
+        freqs = np.concatenate([f for f, _ in parts])
+        levels = np.concatenate([lv for _, lv in parts]) + self.factor(freqs)
+        width = len(self._rows[-1]) if self._rows else None # the rows it has: what the whole one will be as wide as
+        row = self.resample(freqs, levels, whole=False, cols=width)[None, :]
+        n = self._rows.maxlen or 1
+        lo, hi = self._range if self._range is not None else (float(np.min(row)), float(np.max(row)) + 1.0)
+        ax = frame.axes[0]
+        old = ax.image
+        fmin, fmax = self.freq_span()
+        image = Image(encode(row, lo, hi), cmap=self.cmap, scroll=True, rows=n, clear=False, partial=True,
+                      span=old.span if old is not None else None)
+        ax = dataclasses.replace(ax, xmin=fmin, xmax=fmax, ylabel="time", zmin=lo, zmax=hi, image=image)
+        return Frame([ax, *frame.axes[1:]], title=frame.title, readout=frame.readout, table=frame.table)
 
     def extra_readout(self):
         steps = sum(len(plan(seg.start, seg.stop, self.source.fs, self.seg_nfft(seg))[0]) for seg in self.ranges())

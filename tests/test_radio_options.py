@@ -441,3 +441,81 @@ def test_a_control_the_radio_snaps_says_so_and_a_tuning_the_radio_cannot_do_too(
         assert c.get_state()["notes"] == {}
     finally:
         c.sink.close()
+
+def test_levels_stay_on_one_scale_while_the_gain_is_tracked():
+    """Tracking moves the gain between blocks and inside one: a signal that stays does not move the trace"""
+    import numpy as np
+    from pysdrlib.base.stream import Event
+    sink = radio().sink
+    try:
+        sink._gain_tracks, sink._gain_ref, sink._gain_now, sink._cal = True, 20.0, 20.0, {"offset": None}
+        x = np.ones(200, dtype=np.complex64)
+        same = sink._on_one_gain(x, [], 0)
+        assert same is x                                                   # nothing changed: nothing copied
+        y = sink._on_one_gain(x, [Event(100, "gain", 14.0)], 0)            # the gain fell 6 dB inside the block
+        assert np.allclose(y[:100], 1) and np.allclose(y[100:], 10 ** (6 / 20), rtol=1e-4)
+        assert sink._gain_now == 14.0
+        z = sink._on_one_gain(x, [], 0)                                    # the next block, still at 14 dB
+        assert np.allclose(z, 10 ** (6 / 20), rtol=1e-4)
+        w = sink._on_one_gain(x, [Event(50, "gain", 20.0)], 20)            # 20 samples dropped: the change is at 30 of what is shown
+        assert np.allclose(w[:30], 10 ** (6 / 20), rtol=1e-4) and np.allclose(w[30:], 1)
+        sink._cal = {"offset": -50.0}                                       # a radio that calibrates its levels follows the gain itself
+        assert sink._on_one_gain(x, [Event(0, "gain", 5.0)], 0) is x
+        sink._cal = {"offset": None}
+        sink._gain_ref = sink._gain_now = 20.0
+        sink.forget_gain()                                                  # a gain set by hand starts the scale again
+        sink._gain_tracks = False
+        assert sink._on_one_gain(x, [Event(0, "gain", 5.0)], 0) is x
+    finally:
+        sink.close()
+
+def test_a_long_block_is_shown_as_it_arrives_from_the_left():
+    from test_controller import Recorder
+    kw = dict(device="sim", nfft=1024, Fs="200k")
+    c = Recorder(GetModel(Sink.LIVE)(**kw), **kw)
+    try:
+        c.step()                         # a short block first: the PSD has a whole frame to paint over
+        c.setting("sweep", 900)          # 0.9 s of samples a block
+        c.ticks.clear()
+        c.step()
+        parts = [f for f, _ in c.ticks[:-1]]
+        assert len(parts) >= 3, len(c.ticks)    # the parts, then the whole block
+        shown = [dict(next(iter(f.values())).readout).get("Progress") for f in parts]
+        assert all(s and s.endswith("% of the sweep time") for s in shown) and int(shown[0].split("%")[0]) < int(shown[-1].split("%")[0])
+        ax = next(iter(parts[-1].values())).axes[0]
+        assert any(m.kind == "vline" for m in ax.markers)                    # where it has got to
+        whole = next(iter(c.ticks[-1][0].values()))
+        assert "Progress" not in dict(whole.readout)
+    finally:
+        c.sink.close()
+
+def test_a_sweep_runs_on_another_channel_that_tunes_on_its_own():
+    from types import SimpleNamespace
+
+    import numpy as np
+    sink = radio().sink
+    try:
+        real = sink.dev
+        caps = SimpleNamespace(shared={"freq": "device"}, channels={"rx": 2})
+        sink.dev = SimpleNamespace(caps=caps)
+        assert sink.sweep_channel() is None                 # two channels on one tuner: a sweep would retune the streaming one
+        caps.shared = {"freq": "channel"}
+        assert sink.sweep_channel() == 1                    # their own: the other one sweeps
+        sink.dev = SimpleNamespace(caps=SimpleNamespace(shared={"freq": "channel"}, channels={"rx": 1}))
+        assert sink.sweep_channel() is None                 # one channel: nothing else
+        used, tuned = [], []
+        def sweep(freqs, count, timeout, meta, on_drop, offset, channel, gain):
+            used.append(channel)
+            for f in freqs:
+                yield f, np.ones(count, dtype=np.complex64), SimpleNamespace(dropped=0, overload=None)
+        sink.dev = SimpleNamespace(caps=SimpleNamespace(shared={"freq": "channel"}, channels={"rx": 2}), sweep=sweep, is_controller=True,
+                                   set_rx_freq=lambda *a, **k: tuned.append((a, k)), state={"rx": False},
+                                   rx_antennas=lambda ch: ["RX"], get_rx_gain=lambda channel: 0.5, get_rx_context=lambda ch: None)
+        got = sink.sweep([1e6, 2e6], 64, aside=True)
+        assert [f for f, _ in got] == [1e6, 2e6] and used == [1] and not tuned   # on channel 1, the streaming one not retuned back
+        sink.sweep([1e6], 64)
+        assert used == [1, sink.channel] and tuned                              # the same channel: retuned back after
+        sink.dev = real
+    finally:
+        sink.dev = real
+        sink.close()

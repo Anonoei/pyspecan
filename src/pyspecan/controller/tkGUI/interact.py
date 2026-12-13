@@ -151,7 +151,7 @@ class InteractionMixin(Host):
         elif self._can_draw(i) and self.keep["tool"] != "off":
             cursor = "crosshair"
         self._cursor(cursor)
-        self._redraw()
+        self._move_hover()
 
     def _on_release(self, event):
         d = self.drag
@@ -194,7 +194,7 @@ class InteractionMixin(Host):
         self.hover = None
         if self.drag is None:
             self._cursor("")
-            self._redraw()
+            self._move_hover()
 
     def _hover_text(self, frame: Frame, i: int, x: float, y: float) -> str:
         ax = frame.axes[i]

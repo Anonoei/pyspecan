@@ -22,6 +22,10 @@ def _defaults(settings, **values):
 
 class _Cached:
     """The row a block makes, worked out once however often it is drawn (a setting or a marker redraws the same block)"""
+    def reset(self):
+        super().reset() # type: ignore
+        self._ckey = None # a row worked out with other settings is not this one
+
     def block_key(self):
         return (self.source.epoch, self.source.seq) # type: ignore
 
@@ -101,7 +105,7 @@ class DeltaSpectrogram(_Cached, _Spectrogram):
         cost=0.6,
     )
     SETTINGS = _defaults(_Spectrogram.SETTINGS, color_min="-10", color_max="10") + (
-        Setting("against", "Against", "select", default="previous", options=("previous", "reference"), reset=True, group="Level",
+        Setting("against", "Against", "select", default="previous", options=("previous", "reference"), group="Level",
                 help="previous: each row less the row before; reference: less the row stored with the 'store reference' action"),
     )
 
@@ -110,6 +114,13 @@ class DeltaSpectrogram(_Cached, _Spectrogram):
         self._prev = None
         self._ref = None
         self._now = None
+
+    def changed(self, key):
+        super().changed(key)
+        if key == "against": # the rows are of the other comparison: start them over, the stored reference stays
+            self._rows.clear()
+            self._hist.refill([])
+            self._clear, self._ckey, self._prev = True, None, None
 
     def act(self, action):
         if action == "store reference":
@@ -166,7 +177,7 @@ class DecaySpectrogram(_Cached, _Spectrogram):
             row = self.mean_row()
             if row is None:
                 return np.empty((0, 0), np.float32)
-            fall = float(self.decay) * len(self.source.samples) / (self.source.fs or 1.0) # type: ignore
+            fall = float(self.decay) * self.stream_step() # type: ignore
             held = self._held
             self._held = row if held is None or len(held) != len(row) else np.maximum(row, held - fall)
             return self._held[None].copy()

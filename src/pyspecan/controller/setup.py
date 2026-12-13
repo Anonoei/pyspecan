@@ -3,6 +3,7 @@
     chain(controller, radio)   -> [{"name": "Input", "lines": [...], "target": "source", "title": "..."}, ...]
     measurement(controller, pid) -> [{"name": "Center", "value": "100 MHz", "field": "cf", "scope": "global"}, ...]
 
+`brief`, where given, are the lines `edit` does not already show, for a view that draws both.
 `edit` (when there is something to change in place): [{"label", "key", "scope": global | plot | radio, "pid",
 "value", "kind": text | select, "options"}]. `target` is where a view goes for a block's settings: `source`, `radio`, `tuning`, `trigger`, `analysis` or `display`;
 `field` a setting of the controller (`scope` global) or of the plot (`scope` plot)
@@ -74,16 +75,16 @@ def chain(c: "Host", radio: dict | None = None) -> list[dict]:
         {"name": "Input", "lines": [s for s in source if s], "target": "source", "title": "where the samples come from"},
         {"name": "Front end", "lines": front, "target": front_target, "title": "how the radio receives them", "edit": front_edit},
         {"name": "Capture", "lines": [f"center {units.format(sink.get_cf(), 'Hz')}", f"rate {units.format(fs, 'Hz')}", f"FFT {nfft}",
-                                      f"block {model.get_sweep_time():g} ms"], "target": "tuning", "title": "tuning, rate, FFT size and block time",
+                                      f"block {model.get_sweep_time():g} ms"], "brief": [], "target": "tuning", "title": "tuning, rate, FFT size and block time",
          "edit": [{"label": "Center", "key": "cf", "scope": "global", "value": units.format(sink.get_cf(), "Hz"), "kind": "text"},
                   {"label": "Rate", "key": "fs", "scope": "global", "value": units.format(fs, "Hz"), "kind": "text"},
                   {"label": "FFT exp", "key": "nfft_exp", "scope": "global", "value": str(nfft.bit_length() - 1), "kind": "text"},
                   {"label": "Block ms", "key": "sweep", "scope": "global", "value": "auto" if model.sweep_auto else f"{model.get_sweep_time():g}", "kind": "text"}]},
-        {"name": "Trigger", "lines": triggers or ["free run"], "target": "trigger", "title": "when a block is kept", "edit": trig_edit},
+        {"name": "Trigger", "lines": triggers or ["free run"], "brief": [] if trig_edit else ["free run"], "target": "trigger", "title": "when a block is kept", "edit": trig_edit},
         {"name": "Analysis", "lines": [f"{len(plots)} plot{'' if len(plots) == 1 else 's'}", *names[:4], *([f"and {len(names) - 4} more"] if len(names) > 4 else [])],
          "target": "analysis", "title": "the plots, their processing and markers", "edit": analysis_edit},
         {"name": "Display", "lines": [f"{len(c.plots.tabs)} tab{'' if len(c.plots.tabs) == 1 else 's'}", f"shows {c.time_show:g} ms"],
-         "target": "display", "title": "what is drawn, and how much history",
+         "brief": [f"{len(c.plots.tabs)} tab{'' if len(c.plots.tabs) == 1 else 's'}"], "target": "display", "title": "what is drawn, and how much history",
          "edit": [{"label": "Show ms", "key": "show", "scope": "global", "value": f"{c.time_show:g}", "kind": "text"}]},
     ]
 

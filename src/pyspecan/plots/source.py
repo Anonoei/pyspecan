@@ -11,6 +11,8 @@ A stream keeps the samples that did not fill a frame and prepends them to the
 next block, so frames stay continuous across ticks. Streams are shared, plots
 asking for the same (mode, nfft, window) get the same frames, computed once per tick.
 """
+from typing import cast
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -112,6 +114,7 @@ class Source:
     def __init__(self, model):
         self.model = model
         self.seq = 0
+        self.playing = True # the controller says when it is not: a sweep is then not taken in turns
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
         self._asked = 0     # the largest FFT size a plot asked for this tick
@@ -201,8 +204,16 @@ class Source:
         """The lowest and highest frequency the radio tunes, None when not known"""
         return self.model.sink.tune_range() if self.can_sweep() else None
 
-    def sweep(self, freqs, count: int, offset: float = 0.0):
-        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`)"""
+    def sweep_channel(self) -> int | None:
+        """A channel of the radio, other than the one streaming, that tunes on its own: None when there is none"""
+        fn = getattr(getattr(self.model, "sink", None), "sweep_channel", None)
+        return cast("int | None", fn()) if callable(fn) else None
+
+    def sweep(self, freqs, count: int, offset: float = 0.0, aside: bool = False):
+        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`).
+        `aside`: on the other channel, the one streaming left as it is"""
+        if aside:
+            return self.model.sink.sweep(freqs, count, offset, aside=True)
         return self.model.sink.sweep(freqs, count, offset)
 
     def can_transmit(self) -> bool:
@@ -221,6 +232,32 @@ class Source:
     def stimulate(self, burst, tail: float = 0.01, clean: bool = False):
         """(samples, meta): `burst` transmitted once and received back (see `SinkLive.stimulate`)"""
         return self.model.sink.stimulate(burst, tail, clean=clean)
+
+    def swept_calibration(self, freq: float, cal_db: float, ext_gain: float, cal_source: str = "auto") -> tuple[float, float]:
+        """`calibration` for the step at `freq` of a sweep on the other channel: that channel's own, not the shown one's"""
+        cals = getattr(getattr(self.model, "sink", None), "swept_cals", {})
+        cal = cals.get(float(freq)) if cal_source == "auto" else None
+        if cal is not None and cal["offset"] is not None:
+            return cal["offset"], ext_gain
+        return cal_db, ext_gain
+
+    def swept_cals(self) -> dict:
+        """{frequency: level calibration} of the steps of the last `sweep`, when it ran on the other channel"""
+        return dict(getattr(getattr(self.model, "sink", None), "swept_cals", {}))
+
+    def aside_level_calibration(self, cals: dict) -> dict | None:
+        """`level_calibration` for a sweep on the other channel, whose steps had `cals` (none yet: that channel's now).
+        One answer for all of them: the worst accuracy, the lowest input limit, an offset only when every step had one"""
+        if not cals:
+            sink = getattr(self.model, "sink", None)
+            return sink.level_calibration(self.sweep_channel()) if sink is not None else None
+        known = [c for c in cals.values() if c is not None]
+        if not known:
+            return None
+        every = len(known) == len(cals) and all(c["offset"] is not None for c in known)
+        return {"offset": known[0]["offset"] if every else None,
+                "accuracy": max((c["accuracy"] for c in known if c["accuracy"] is not None), default=None),
+                "max_input_dbm": min((c["max_input_dbm"] for c in known if c["max_input_dbm"] is not None), default=None)}
 
     def swept_clipped(self) -> list[tuple[float, float]]:
         """[(frequency, share of samples at full scale)] of the steps of the last `sweep` that clipped"""

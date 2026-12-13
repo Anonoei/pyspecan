@@ -44,7 +44,11 @@ class LockIn(Plot):
             return None
         tc = parse_time(self.tc) or len(x) / fs / 10 # type: ignore
         ref = hz(self.ref, 0.0) - src.cf if self.ref else counter.count(x, fs).freq # type: ignore
-        lk = lockin.lockin(x, fs, ref, tc, float(self.phase)) # type: ignore
+        # a reference that is given runs on from block to block (its phase at this block's place in the stream); one
+        # locked to each block's strongest tone has nothing to run on from
+        at = src.index if self.ref else None
+        turns = (ref * (at / fs)) % 1.0 if at is not None else 0.0
+        lk = lockin.lockin(x, fs, ref, tc, float(self.phase) + 360.0 * turns) # type: ignore
         n = len(lk.time)
         step = max(1, n // int(self.points)) if self.points else 1 # type: ignore
         t = lk.time[::step]
@@ -56,5 +60,5 @@ class LockIn(Plot):
         mean = complex(np.mean(lk.x) + 1j * np.mean(lk.y))
         readout = [("Reference", fmt_hz(src.cf + ref)), ("Time constant", fmt_time(tc)), ("Noise bandwidth", fmt_hz(lk.enbw)),
                    ("R", f"{20 * np.log10(max(abs(mean), 1e-12)):.2f} dBFS ({abs(mean):.4g} FS)"),
-                   ("Phase", f"{np.degrees(np.angle(mean)):.2f} deg"), ("Spread", f"R {np.std(lk.r):.3g} FS, phase {np.std(lk.theta):.3g} deg")]
+                   ("Phase", f"{np.degrees(np.angle(mean)):.2f} deg" + ("" if at is not None else ", from the block's start")), ("Spread", f"R {np.std(lk.r):.3g} FS, phase {np.std(lk.theta):.3g} deg")]
         return Frame(axes, title=self.TITLE, readout=readout)

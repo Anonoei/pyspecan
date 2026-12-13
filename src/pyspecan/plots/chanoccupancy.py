@@ -41,6 +41,7 @@ class ChannelOccupancy(FreqPlot):
         self.peak: np.ndarray | None = None
         self.frames = 0
         self.thr: float | None = None
+        self._key = None # the block counted last: drawn again (a marker, a setting, another tab), it is not counted again
 
     def plan(self, n: int) -> np.ndarray:
         """The first bin of each channel (and the end) of an `n` bin spectrum"""
@@ -56,17 +57,26 @@ class ChannelOccupancy(FreqPlot):
         n = rows.shape[-1]
         edges = self.plan(n)
         lin = units.db_to_lin(rows.astype(np.float64))
-        level = units.lin_to_db(np.add.reduceat(lin, edges[:-1], axis=1)) # (frames, channels)
+        # a channel's power: a density is per Hz, so times the bin width; a power bin holds what the window's noise
+        # bandwidth does, which is more than its width
+        df = self.source.fs / n
+        density = units.is_density(self.unit) # type: ignore
+        scale = df if density else df / self.bin_rbw(n)
+        level = units.lin_to_db(np.add.reduceat(lin, edges[:-1], axis=1) * scale) # (frames, channels)
+        unit = self.unit.removesuffix("/Hz") if density else self.unit # type: ignore
         if self.thr is None:
             self.thr = float(np.median(level) + 6.0) if self.threshold == "auto" else float(self.threshold) # type: ignore
         if self.counts is None or len(self.counts) != level.shape[1]:
             self.counts, self.mean, self.peak, self.frames = np.zeros(level.shape[1]), np.zeros(level.shape[1]), np.full(level.shape[1], -np.inf), 0
         assert self.counts is not None and self.mean is not None and self.peak is not None
-        self.mean = mean = (self.mean * self.frames + level.sum(axis=0)) / (self.frames + len(level))
-        counts = self.counts
-        counts += (level > self.thr).sum(axis=0)
-        self.peak = peak = np.maximum(self.peak, level.max(axis=0))
-        self.frames += len(level)
+        key = (self.source.epoch, self.source.seq)
+        if key != self._key or not self.frames:
+            self._key = key
+            self.mean = (self.mean * self.frames + level.sum(axis=0)) / (self.frames + len(level))
+            self.counts += (level > self.thr).sum(axis=0)
+            self.peak = np.maximum(self.peak, level.max(axis=0))
+            self.frames += len(level)
+        mean, peak, counts = self.mean, self.peak, self.counts
         duty = 100.0 * counts / self.frames
         fmin, fmax = self.source.freq_range()
         step = (fmax - fmin) / len(duty)
@@ -77,8 +87,8 @@ class ChannelOccupancy(FreqPlot):
                             traces=[Trace(duty, centres, color=GREEN, name="duty cycle")],
                             markers=[Marker(float(centres[order[0]]), float(duty[order[0]]), "quietest", YELLOW)])],
                       title=self.TITLE, readout=[("Frames", str(self.frames)), ("Channels", f"{len(duty)} of {fmt_hz(step)}"),
-                                                 ("Threshold", f"{self.thr:.1f} dB"), ("Mean duty", f"{duty.mean():.1f}%"),
+                                                 ("Threshold", f"{self.thr:.1f} {unit}"), ("Mean duty", f"{duty.mean():.1f}%"),
                                                  ("Quietest", f"{fmt_hz(float(centres[order[0]]))}, {duty[order[0]]:.1f}%"),
                                                  ("Busiest", f"{fmt_hz(float(centres[order[-1]]))}, {duty[order[-1]]:.1f}%")])
-        frame.table = Table(["Centre", "Duty", "Mean (dB)", "Peak (dB)"], rows_t)
+        frame.table = Table(["Centre", "Duty", f"Mean ({unit})", f"Peak ({unit})"], rows_t)
         return frame

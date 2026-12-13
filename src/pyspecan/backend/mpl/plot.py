@@ -53,12 +53,14 @@ class Plot(_Plot):
 
 class BlitPlot(_Plot):
     """Plot supporting blitting"""
-    __slots__ = ("_bg", "_cid")
+    __slots__ = ("_bg", "_content", "_cid")
+    OVERLAY = "hov_" # artists named so are drawn last, and again alone by update_overlay
     def __init__(self, fig: Figure):
         super().__init__(fig)
         for i, ax in enumerate(fig.axes):
             self._axs[i] = BlitAx(ax, self)
         self._bg = None
+        self._content = None # the canvas with everything but the overlay
         self._cid = self._canv.mpl_connect("draw_event", self._on_draw)
 
     def update(self):
@@ -73,6 +75,17 @@ class BlitPlot(_Plot):
             cv.blit(fig.bbox)
         cv.flush_events()
 
+    def update_overlay(self):
+        """Draw the overlay again over what the last `update` drew, the rest is not drawn again"""
+        if self._content is None:
+            self.update()
+            return
+        cv = self.canvas
+        cv.restore_region(self._content) # type: ignore
+        self._draw_artists(overlay=True)
+        cv.blit(cv.figure.bbox)
+        cv.flush_events()
+
     def add_ax(self, name, ax: Axes):
         self._axs[name] = BlitAx(ax)
 
@@ -85,7 +98,15 @@ class BlitPlot(_Plot):
         self._draw_animated()
 
     def _draw_animated(self):
+        self._draw_artists(overlay=False)
+        self._content = self.canvas.copy_from_bbox(self._fig.bbox) # type: ignore
+        self._draw_artists(overlay=True)
+
+    def _draw_artists(self, overlay: bool):
         for ax in self._axs.values():
+            if not ax.ax.get_visible():
+                continue
             # in zorder like a normal draw (image under lines), a stable sort keeps the creation order within one
-            for art in sorted(ax.artists.values(), key=lambda a: a.get_zorder()):
-                self._fig.draw_artist(art)
+            for name, art in sorted(ax.artists.items(), key=lambda a: a[1].get_zorder()):
+                if name.startswith(self.OVERLAY) == overlay:
+                    self._fig.draw_artist(art)

@@ -40,9 +40,12 @@ class Network(Plot):
     ACTIONS = ("capture",)
     _shot = None        # the last capture, analysed again as the settings change (a mode change resets a plot, not this)
     _shot_new = False   # a reflection capture not yet kept as a standard
+    _seen = None        # the block of the last transmission: stopped, drawing it again does not transmit again
+    _got = None         # what the last transmission gave
+    _stored = None      # the standard kept since `Standard` was chosen: the updates after it leave it alone
     SETTINGS = (
-        Setting("transmit", "Transmit", "check", default=False, group="Stimulus",
-                help="allow the radio to transmit the stimulus (it also needs --allow-tx): the transmitter must be cabled to the receiver or a load"),
+        Setting("transmit", "Transmit", "check", default=False, group="Stimulus", saved=False,
+                help="allow the radio to transmit the stimulus (it also needs --allow-tx): the transmitter must be cabled to the receiver or a load. Not saved in layouts or presets"),
         Setting("clean", "Clean transmit", "check", default=False, group="Stimulus", advanced=True,
                 help="calibrate the transmitter before sending, where the radio can (its image and LO leakage drop), at the price of a short carrier pulse before the first sample"),
         Setting("continuous", "Continuous", "check", default=True, group="Stimulus",
@@ -59,8 +62,8 @@ class Network(Plot):
         Setting("nfft", "FFT size", "int", default=512, min=64, max=8192, group="Analysis", advanced=True,
                 help="the points of each segment of the transfer function: the frequency resolution"),
         Setting("standard", "Standard", "select", default=STANDARDS[0], options=STANDARDS, group="Reflection",
-                help="S11: connect a short, an open or a load where the device goes and choose it to measure it (each update "
-                     "replaces what it held), then Measure; clear forgets all three"),
+                help="S11: connect a short, an open or a load where the device goes and choose it: the next transmission (or "
+                     "Capture, which also takes it again) is kept as that standard. Then Measure; clear forgets all three"),
         Setting("vf", "Velocity factor", "number", default=0.66, min=0.1, max=1.0, step=0.01, group="Reflection",
                 help="the speed of the signal in the cable as a fraction of light's (polyethylene coax: 0.66)"),
         Setting("z0", "Line impedance", "number", default=50.0, min=1.0, max=1000.0, step=1, group="Reflection",
@@ -120,8 +123,15 @@ class Network(Plot):
             self._shot_new = True # a reflection's capture is kept as the standard chosen now
 
     def render(self):
+        fresh = False # a transmission of this update
         if self.continuous: # type: ignore
-            got = self._measure()
+            block = (self.source.epoch, self.source.seq)
+            if block != self._seen or self.source.playing:
+                self._seen, self._got, fresh = block, self._measure(), True
+            got = self._got
+            if isinstance(got, Frame) and not fresh: # why it did not transmit may not hold any more
+                why = self.source.why_not_transmit(bool(self.transmit)) # type: ignore
+                got = self._empty(why or "step or play to transmit")
         else:
             got = getattr(self, "_shot", None)
             if got is None:
@@ -149,21 +159,23 @@ class Network(Plot):
                          xlabel="Frequency", ylabel="Group delay beyond the bulk (ns)", traces=[Trace(gd, absf, name="delay")])]
             readout += [("Gain", f"{float(np.mean(mag)):.2f} dB mean, {float(mag.min()):.2f} to {float(mag.max()):.2f} dB")]
             return Frame(axes, title=self.TITLE, readout=readout)
-        return self._reflection(f, h, absf, readout)
+        return self._reflection(f, h, absf, readout, fresh)
 
-    def _reflection(self, f, h, absf, readout):
+    def _reflection(self, f, h, absf, readout, fresh: bool):
         """S11: the standards kept, the calibration when all three are, the distance trace"""
         cal = getattr(self, "_cal", None)
         key = (self.source.cf, self.source.fs, len(f), float(self.span)) # type: ignore
         if cal is None or getattr(self, "_key", None) != key:
             cal = self._cal = {}
-            self._key, self._k = key, None # the next capture sets the alignment the standards share # another tuning, band or length: what was kept is of another
+            self._key, self._k, self._stored = key, None, None # another tuning, band or length: what was kept is of another, and the next capture sets the alignment the standards share
         std = str(self.standard) # type: ignore
         if std == "clear":
             cal.clear()
             self._k = None
-        elif std != "measure" and (self.continuous or self._shot_new): # type: ignore
-            cal[std] = h
+        elif std != "measure" and (self._shot_new or fresh and std != self._stored): # once: what is connected later is not it
+            cal[std], self._stored = h, std
+        if std not in ("short", "open", "load"):
+            self._stored = None
         self._shot_new = False
         have = [s for s in ("short", "open", "load") if s in cal]
         calibrated = len(have) == 3
@@ -189,7 +201,8 @@ class Network(Plot):
         readout += [("Calibration", have_text),
                     ("Resolution", f"{td.resolution:.3g} m"), ("Range", f"{td.distance[-1]:.3g} m")]
         if std in ("short", "open", "load"):
-            readout.append(("Standard", f"measuring the {std}: choose Measure when it is replaced by the device"))
+            readout.append(("Standard", f"the {std} is kept (Capture takes it again): connect the next one and choose it, or the device and choose Measure"
+                            if self._stored == std else f"step, play or Capture to measure the {std}"))
         readout += [(f"Reflection {i + 1}", f"{m:.3f} at {d:.3g} m") for i, (d, m) in enumerate(peaks[:5])] or [("Reflection", "none above the threshold")]
         return Frame(axes, title=self.TITLE, readout=readout)
 

@@ -28,6 +28,7 @@ class SpecAn:
         self.model: Model = GetModel(s)(**part["model"])
         self.view = GetView(v, s)(**part["ui"])
         self.controller = GetController(v, s)(self.model, self.view, layout=spec, **part["ui"])
+        self.controller.start_preset(part["ui"].get("preset"))
         if run:
             self.run()
 

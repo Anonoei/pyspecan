@@ -37,6 +37,7 @@ class Setting:
     when: tuple = ()               # (key, value, ...): shown only while the plot's setting `key` is one of the values
     auto: Any = None               # a text setting that also takes "auto": the number it then stands for (None: it does not mean a number)
     unit: str = ""                 # "hz" or "time": a quantity written with a unit (100M, 2m), views help type and step it
+    saved: bool = True             # False: not part of a saved setup (a layout, preset or register), turned on by hand each time
 
     def __post_init__(self):
         if not self.unit and self.coerce is not None: # said by the parser it uses

@@ -553,3 +553,36 @@ def test_the_gain_entries_follow_the_gain_mode():
         assert all(str(e.cget("state")) == "disabled" for e in sv.cl_stage_ents.values())
     finally:
         ctrl.quit()
+
+def test_an_axis_too_narrow_for_both_end_labels_labels_the_middle():
+    from matplotlib.figure import Figure
+
+    from pyspecan.controller.tkGUI.axes import AxesMixin
+    axis = Figure().add_subplot().xaxis
+    AxesMixin._div_ticks(axis, 0.0, 10.0, 400, 72)
+    assert list(axis.get_majorticklocs()) == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+    AxesMixin._div_ticks(axis, 0.0, 10.0, 50, 72)
+    assert list(axis.get_majorticklocs()) == [5.0]
+
+def test_moving_the_pointer_draws_only_the_crosshair_again(app, monkeypatch):
+    app.command("next"); app.command("next")
+    pid = ids(app)["PSD"]
+    pane = app.panels.panes[pid]
+    wait_for(app, lambda: pane.keep.get("frame") is not None and not pane.dirty)
+    drawn = []
+    monkeypatch.setattr(type(pane), "_draw_axis", lambda self, i, ax: drawn.append(i))
+    box = pane.plotter.ax(0).ax.get_window_extent()
+    pane.hover = (0, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    pane._move_hover()
+    assert not drawn and pane.plotter.ax(0).art("hov_t").get_visible()
+
+def test_a_narrow_image_gives_up_its_title_and_level_scale(app):
+    add(app, "Spectrogram")
+    app.command("next"); app.command("next")
+    pane = app.panels.panes[ids(app)["Spectrogram"]]
+    wait_for(app, lambda: pane.keep.get("frame") is not None and not pane.dirty)
+    fig, scale = pane.plotter.fig, pane.plotter.ax(("scale", 0)).ax
+    for width, wide in ((150, False), (500, True)):
+        fig.set_size_inches(width / fig.dpi, 5)
+        pane._on_resize()
+        assert scale.get_visible() == wide and pane.plotter.ax(0).ax.yaxis.label.get_visible() == wide

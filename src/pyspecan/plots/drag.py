@@ -141,8 +141,14 @@ def preview(axis: Axis, drag: Drag | None, i: int) -> Axis:
         return replace(axis, markers=[replace(m, x=drag.lo) if _same(m, drag) and m.kind != "hline" else m for m in axis.markers])
     if drag.mode == "level":
         return replace(axis, markers=[replace(m, y=drag.lo) if _same(m, drag) and m.kind == "hline" else m for m in axis.markers])
-    return replace(axis, bands=[replace(b, lo=lo, hi=hi) if b.owner == drag.owner and b.edit and b.edit[1] == drag.edit[1] else b # type: ignore[index]
-                                for b in axis.bands])
+    # only the band grabbed: a plot's own boxes (found signals) share owner and settings, so it is the one of them
+    # nearest where the grabbed one was
+    same = [j for j, b in enumerate(axis.bands) if b.owner == drag.owner and b.edit and b.edit[1] == drag.edit[1]] # type: ignore[index]
+    if not same:
+        return axis
+    centre, width = (drag.lo0 + drag.hi0) / 2, abs(drag.hi0 - drag.lo0)
+    k = min(same, key=lambda j: abs((axis.bands[j].lo + axis.bands[j].hi) / 2 - centre) + abs(abs(axis.bands[j].hi - axis.bands[j].lo) - width))
+    return replace(axis, bands=[replace(b, lo=lo, hi=hi) if j == k else b for j, b in enumerate(axis.bands)])
 
 def _same(m, drag: Drag) -> bool:
     return bool(m.edit) and m.owner == drag.owner and m.edit == drag.edit

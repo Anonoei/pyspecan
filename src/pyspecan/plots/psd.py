@@ -1,3 +1,4 @@
+import dataclasses
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -12,7 +13,7 @@ from .parse import fmt_hz, limit_points, limit_text, ref_level
 from .reduce import envelope
 from .settings import Setting, parse_time, time_text
 from .source import SWEPT
-from .traces import NoiseMixin, RefMixin, TraceMixin
+from .traces import TRACE_COLORS, WRITE, NoiseMixin, RefMixin, TraceMixin
 from .triggers import FREE_RUN, GATED, MASK, TRIGGERS, TriggerMixin
 
 if TYPE_CHECKING: # mixed into a FreqPlot
@@ -177,6 +178,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         super().reset()
         self.reset_traces()
         self.last_shown = None
+        self._frame: Frame | None = None   # the last whole frame, what a block still arriving is painted over
         self._gate = None
         self._mask = (0, 0, None, None)
         self.reset_trigger()
@@ -261,4 +263,47 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
             g = self.gate_axis()
             if g is not None:
                 frame.axes.append(g)
+        self._frame = frame
         return frame
+
+    def preview(self, samples, fraction: float):
+        """While a long block arrives (a sweep time of a second or more) the trace is painted from the left, as a swept analyzer
+        does: the frames read so far, averaged in power, replace what the clear/write traces held up to where it has got"""
+        if not self.enabled or self.gated or self.trigger_source:
+            return None
+        n = self.plot_nfft()
+        k = len(samples) // n
+        if k < 1:
+            return None
+        cal, ext = self.calibration()
+        spectra = fft.spectra(np.asarray(samples[:k * n]).reshape(k, n), windows.window(self.window, n))
+        db = to_psd(spectra, self.source.fs, self.window, self.unit, cal, ext)
+        if self.flat_corr and self.source.flat_gain(self.source.fs, n) is not None:
+            db = db - self.source.flat_gain(self.source.fs, n)
+        if self.has_factor():
+            db = db + np.asarray(self.factor(self.bin_freqs(n))).astype(db.dtype)
+        row = 10 * np.log10(np.mean(10 ** (db / 10), axis=0))
+        rx, ry = self.reduced(row, self.points, self.detector)
+        fmin, fmax = self.source.freq_range()
+        cut = max(1, int(fraction * len(ry)))
+        base = self._frame
+        if base is not None and base.axes and base.axes[0].image is None and base.axes[0].projection == "2d":
+            ax = base.axes[0]
+            traces = []
+            for t in ax.traces:
+                i = int(t.name[1:]) - 1 if t.name[:1] == "t" and t.name[1:].isdigit() else -1
+                if i >= 0 and self.mode(i) == WRITE and len(t.y) == len(ry):
+                    y = np.array(t.y, copy=True)
+                    y[:cut] = ry[:cut]
+                    t = dataclasses.replace(t, y=y)
+                traces.append(t)
+            ax = dataclasses.replace(ax, traces=traces, markers=[*ax.markers])
+        else:
+            btm, top = self.y_range(ry[:cut])
+            xs = rx[:cut] if rx is not None else None
+            ax = Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top,
+                      traces=[Trace(ry[:cut], x=xs, color=TRACE_COLORS[0], name="t1")])
+        ax.markers = [*ax.markers, Marker(fmin + fraction * (fmax - fmin), 0.0, "", "#ffffff", kind="vline")]
+        readout = [r for r in (base.readout if base is not None else []) if r[0] != "Progress"]
+        readout.append(("Progress", f"{int(100 * fraction)}% of the sweep time"))
+        return Frame([ax, *(base.axes[1:] if base is not None else [])], title=self.TITLE, readout=readout, table=base.table if base is not None else None)

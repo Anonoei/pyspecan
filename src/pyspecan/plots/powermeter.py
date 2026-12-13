@@ -25,7 +25,8 @@ class PowerMeter(FreqPlot):
     with the level calibration: average, peak through the aperture, minimum and crest factor, and the last readings against
     time. The uncertainty is the part of it a block of samples can state: how much the average of a noise-like signal scatters
     in that band and time. The radio's own accuracy (its calibration's, when it gives one, or `Accuracy` stated here) is
-    added and named; a file, a TCP stream or an uncalibrated radio reads in dBFS, a ratio, not a level at an input"""
+    added and named. A file, a TCP stream or an uncalibrated radio has no levels at an input: set `Cal`, or read dBFS (a ratio);
+    in dBm with neither, the readout says the numbers are not calibrated"""
     TITLE = "Power Meter"
     CATEGORY = "Measurements"
     ABOUT = About(
@@ -57,6 +58,7 @@ class PowerMeter(FreqPlot):
     def reset(self):
         super().reset()
         self.readings: deque = deque(maxlen=int(self.history)) # type: ignore
+        self._key = None # the block of the newest reading
 
     def level_key(self):
         return None
@@ -78,7 +80,12 @@ class PowerMeter(FreqPlot):
         avg, pk, lo = p.average + off, p.peak + off, p.minimum + off
         if self.readings.maxlen != int(self.history): # type: ignore
             self.readings = deque(self.readings, maxlen=int(self.history)) # type: ignore
-        self.readings.append(avg)
+        key = (src.epoch, src.seq)
+        if key == self._key and self.readings: # the block drawn again: its reading, not another
+            self.readings[-1] = avg
+        else:
+            self.readings.append(avg)
+        self._key = key
         r = np.asarray(self.readings)
         btm, top = self.y_range(r)
         axes = [Axis(xmin=0.0, xmax=float(max(len(r) - 1, 1)), ymin=btm, ymax=top, xlabel="Reading", ylabel=unit,
@@ -91,6 +98,8 @@ class PowerMeter(FreqPlot):
                    ("Block", fmt_time(p.duration)), ("Scatter", f"{p.scatter_db:.3g} dB (1 sigma, noise-like signal)")]
         if unit not in units.LEVEL_OFFSET:
             readout.append(("Level", "dBFS: a ratio to full scale, not a power at an input"))
+        elif (own is None or own.get("offset") is None) and not float(self.cal_db): # type: ignore
+            readout.append(("Level", f"not calibrated: no calibration from the radio and Cal is 0, so these are not true {unit}"))
         elif stated is None:
             readout.append(("Accuracy", "not stated: the uncertainty is the block's scatter alone"))
         else:

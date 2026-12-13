@@ -30,7 +30,7 @@
         <span id="lbl-message" class="warning"></span>
         <span class="right">
             <span class="add-menu">
-                <button id="btn-add-plot" title="add a plot, grouped by what it shows" aria-haspopup="menu">+ Add plot ▾</button>
+                <button id="btn-add-plot" title="add a plot, grouped by what it shows" aria-haspopup="menu" aria-label="add a plot">+<span class="add-word"> Add plot ▾</span></button>
                 <div id="add-menu" class="add-menu-panel" role="menu" hidden>
                     <div id="add-menu-list" class="add-menu-list"></div>
                     <div id="add-menu-info" class="add-menu-info"></div>
@@ -120,7 +120,7 @@
                 <summary>Acquisition</summary>
                 <div class="section-body">
                     <div class="control-group"><label for="in-nfft">FFT size (2^n)</label><input id="in-nfft" type="number" min="2" max="20" step="1" data-set="nfft_exp"></div>
-                    <div class="control-group"><label for="in-sweep" title="a number is milliseconds; 0.1s, 20ms and 500u take a unit">Sweep time</label><input id="in-sweep" data-set="sweep" placeholder="ms"><button type="button" class="auto-btn" id="btn-sweep-auto" title="auto: the block holds a few frames of the FFT size, whatever the rate and size">Auto</button></div>
+                    <div class="control-group has-auto"><label for="in-sweep" title="a number is milliseconds; 0.1s, 20ms and 500u take a unit">Sweep time</label><input id="in-sweep" data-set="sweep" placeholder="ms"><button type="button" class="auto-btn" id="btn-sweep-auto" title="auto: the block holds a few frames of the FFT size, whatever the rate and size">Auto</button></div>
                     <div class="control-group"><button id="btn-autocouple" title="sweep time, and the selected plot's RBW, VBW and reference level, back to auto (Auto couple)">Auto couple</button></div>
                     <div class="path muted" id="lbl-derived" title="what the FFT size and the sample rate give: the width of a bin, and how long a block of samples lasts"></div>
                     <details class="section advanced" data-key="acq-adv" id="acq-adv"><summary>Expert</summary>
@@ -179,7 +179,7 @@
 <dialog id="dlg-setup" class="setup">
     <form method="dialog">
         <h3>Setup</h3>
-        <p class="muted small">The signal from input to display. Click a block to go to its settings.</p>
+        <p class="muted small">The signal from input to display. Click a block's name to go to its settings.</p>
         <div id="setup-chain" class="chain"></div>
         <div class="dialog-buttons"><button>Close</button></div>
     </form>

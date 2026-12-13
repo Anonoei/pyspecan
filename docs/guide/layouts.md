@@ -32,9 +32,10 @@ stacked beside it:
   VBW, sweep, FFT size, reference level, trigger, gain, antenna): click one to go to its control. **Setup** (`o`; its blocks can be edited in place, and a click on a block's name goes to its panel) shows the
   signal chain from input to display, and a click on a block goes to its settings.
 - Web: ⤢ in a plot's header fills the tab with it until you click it again.
-- Phone (a screen under 760 px wide): one plot fills the screen, the chips under the tabs switch between the tab's plots,
+- Phone (a screen under 760 px wide, a phone on its side, or a touch screen up to 900 px wide): one plot fills the screen, the chips under the tabs switch between the tab's plots,
   "Source" and "Inspector" open as sheets (tap outside to close), and ⋮ holds Reset, Report, Trigger and the layout files.
-  Plots not shown keep their last frame.
+  Plots not shown keep their last frame. On its side, a phone also drops the measurement bar,
+  the plot's readouts and the file time, to leave the height to the plot.
 - Console: `layout` prints the tabs and the shown one's tree, `tab <n>` shows a tab, `tab new|rename|del`, and
   `move <id> left|right|above|below <target>`, `move <id> end`, `move <id> tab <n>`. Settings the mode does not use are greyed out, with the reason as a tooltip. Drag a plot type from **+ Add plot** onto the layout to dock it where you drop it. The tk GUI has the same line and a **Setup** button; the console has `setup`.
 
@@ -84,7 +85,7 @@ level back to auto in one go. Auto sweep time holds eight frames of the FFT size
 an auto VBW is the smoothing the plot always had (10 bins for the PSD).
 
 **Auto tune** (the button in Tuning, `t`, `autotune` in the console) tunes to the strongest signal the selected plot
-shows. The **Measure** section of the web side panel adds a one-touch measurement (channel power, occupied bandwidth,
+shows (a live radio or a stream: a file can't be tuned). The **Measure** section of the web side panel adds a one-touch measurement (channel power, occupied bandwidth,
 ACPR, emission mask, harmonics, TOI, noise, spurs, peak table, limit line) to the selected plot; the console and tk
 use `marker add` / **Add marker**. A plot says `Input OVERLOAD` when the input clips, and `Limits PASS` / `FAIL` when it
 has limit markers.

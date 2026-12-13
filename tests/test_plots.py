@@ -5,7 +5,8 @@ import pytest
 
 from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Scroller, Source, available
-from pyspecan.plots.frame import Frame, Image, fmt_time
+from pyspecan.plots.drag import Drag, preview
+from pyspecan.plots.frame import Axis, Band, Frame, Image, fmt_time
 from pyspecan.plots.freq import to_psd
 from pyspecan.plots.markers.band import _Band as BandPresets
 from pyspecan.plots.settings import HAVE_RPPS
@@ -3347,3 +3348,287 @@ def test_a_plot_says_what_rbw_it_was_asked_for_and_got():
     p.set("rbw", "37")
     assert p.notes()["rbw"].startswith("asked 37 Hz, got "), p.notes()
     assert "(asked 37 Hz)" in dict(p.rbw_readout())["RBW"]
+
+def test_a_sweep_is_taken_in_turns_between_the_blocks_the_other_plots_draw():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    taken = []
+    def sweep(freqs, count, offset=0.0):
+        taken.append(list(freqs))
+        return [(f, np.ones(count, dtype=np.complex64)) for f in freqs]
+    src.can_sweep = lambda: True # type: ignore
+    src.sweep = sweep            # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=2, frames=1)
+    total = sum(len(t) for t in (lambda j: [j["work"]])(p.start_job()))
+    assert total > 4
+    def block(n):
+        src.seq = n
+        return p.update()
+    frames, n, seen = [], 0, []
+    p.company = False  # alone: the whole sweep at once, on the first block
+    assert block(1) is not None and sum(len(t) for t in taken) == total
+    taken.clear()
+    p.reset()
+    p.company = True   # with other plots: two steps a turn, every other block
+    while not frames and n < 40:
+        n += 1
+        f = block(n)
+        if f is not None and "Progress" in dict(f.readout):
+            seen.append(dict(f.readout)["Progress"])   # how far it has got, after each turn
+        elif f is not None:
+            frames.append(f)
+    assert sum(len(t) for t in taken) == total and all(len(t) <= 2 for t in taken)
+    assert n == 2 * len(taken) - 1   # a turn, a block for the others, a turn...
+    assert seen and seen[0].startswith("2/") and "%" in seen[0]
+    assert any(len(t.y) for t in frames[0].axes[0].traces)  # and the whole sweep's frame has no progress left in it
+    calls = sum(len(t) for t in taken)
+    again = p.update()               # that block drawn again (a marker moved while stopped): a frame, from what it measured
+    assert again is not None and "Progress" not in dict(again.readout) and sum(len(t) for t in taken) == calls
+
+def test_a_sweep_spectrogram_shows_a_spectrogram_while_it_sweeps():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = lambda freqs, count, offset=0.0: [(f, np.ones(count, dtype=np.complex64)) for f in freqs]  # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    p = PLOTS.get("Sweep Spectrogram")(src, start="0", stop="6000", steps=2, frames=1)
+    p.company = True
+    n = 0
+    def block():
+        nonlocal n
+        n += 1
+        src.seq = n
+        return p.update()
+    first = block()
+    ax = first.axes[0]
+    assert dict(first.readout)["Progress"].startswith("2/") and not ax.traces and ax.ylabel == "time"
+    assert ax.image is not None and len(ax.image.data) == 1 and ax.image.partial   # the row so far, a stand-in
+    whole = None
+    while whole is None or "Progress" in dict(whole.readout):
+        whole = block()
+        assert n < 60
+    assert whole.axes[0].image is not None and len(whole.axes[0].image.data) == 1 and not whole.axes[0].image.partial   # the real row, which takes the stand-in's place
+    for _ in range(4): # the next sweep: the history it has, and the row so far on top
+        f = block()
+        if f is not None and "Progress" in dict(f.readout):
+            im = f.axes[0].image
+            assert im is not None and len(im.data) == 1 and im.partial and not im.clear   # one row, on the history
+            f = block()
+            assert f is None or dict(f.readout).get("Progress") is None or f.axes[0].image.partial   # still a stand-in
+            break
+    else:
+        raise AssertionError("no progress frame")
+
+def test_a_sweep_on_another_channel_takes_a_turn_every_block():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    sweeps = []
+    def sweep(freqs, count, offset=0.0, aside=False):
+        sweeps.append(aside)
+        return [(f, np.ones(count, dtype=np.complex64)) for f in freqs]
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = sweep             # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    src.sweep_channel = lambda: None # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=1, frames=1)
+    p.company = True
+    assert "aside" in p.inactive()                         # a radio whose channels share a tuner: greyed, with why
+    src.sweep_channel = lambda: 1    # type: ignore
+    assert "aside" not in p.inactive()
+    for n in range(1, 4):
+        src.seq = n
+        p.update()
+    assert sweeps == [True, True, True]                    # a turn on every block, on the other channel: the stream is not retuned
+    p.set("aside", "streaming channel")
+    p.reset()
+    sweeps.clear()
+    for n in range(10, 14):
+        src.seq = n
+        p.update()
+    assert sweeps == [False, False]                        # on the streaming one: every other block
+
+def test_two_sweeps_take_turns_and_both_show_their_progress():
+    from pyspecan.plots.plotset import PlotSet
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    swept = []
+    def sweep(freqs, count, offset=0.0, aside=False):
+        swept.append(len(freqs))
+        return [(f, np.ones(count, dtype=np.complex64)) for f in freqs]
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = sweep             # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    src.sweep_channel = lambda: None # type: ignore
+    ps = PlotSet(src)
+    a = ps.add("Sweep", start="0", stop="6000", steps=1, frames=1)
+    b = ps.add("Sweep Spectrogram", start="0", stop="6000", steps=1, frames=1)
+    seen = {a: [], b: []}
+    for n in range(1, 9):
+        src.seq = n
+        for pid, frame in ps.update().items():
+            seen[pid].append(dict(frame.readout).get("Progress"))
+    assert all(len(v) >= 3 for v in seen.values()) and all(any(p for p in v) for v in seen.values())   # both draw as they go
+    assert len(swept) == 8                                                                                # one turn a block, not two
+
+def test_a_sweep_keeps_update_every():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    calls = []
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = lambda freqs, count, offset=0.0, aside=False: calls.append(len(freqs)) or [(f, np.ones(count, dtype=np.complex64)) for f in freqs]  # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="3000", frames=1, every=2)
+    got = []
+    for n in range(1, 7):
+        src.seq = n
+        got.append(p.update() is not None)
+    assert got == [True, False, True, False, True, False]   # the heavy plot on every other block, as a plot's "Update every" says
+
+def _swept_source(taken: list):
+    """A source with a radio to sweep, on a fake model: `taken` gets the number of steps of each call"""
+    src = Source(FakeModel(fs=1000.0, nfft=64))
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = lambda freqs, count, offset=0.0, aside=False: taken.append(len(freqs)) or [(f, np.ones(count, dtype=np.complex64)) for f in freqs]  # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    src.sweep_channel = lambda: None # type: ignore
+    return src
+
+def test_a_stopped_sweep_with_company_sweeps_whole():
+    taken: list = []
+    src = _swept_source(taken)
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=1, frames=1)
+    p.company = True
+    src.seq, src.playing = 1, False
+    frame = p.update()
+    assert frame is not None and "Progress" not in dict(frame.readout) and sum(taken) == len(p.start_job()["work"])
+
+def test_two_sweeps_both_sweep_whatever_update_every_says():
+    from pyspecan.plots.plotset import PlotSet
+    src = _swept_source([])
+    ps = PlotSet(src)
+    a = ps.add("Sweep", start="0", stop="3000", frames=1, steps=64, every=2)
+    b = ps.add("Sweep", start="0", stop="3000", frames=1, steps=64, every=2)
+    seen = {a: 0, b: 0}
+    for n in range(1, 17):
+        src.seq = n
+        for pid in ps.update():
+            seen[pid] += 1
+    assert seen[a] == seen[b] == 4   # each half of its own turns
+
+def test_a_stand_in_row_is_replaced_by_the_next_one():
+    from pyspecan.plots.frame import Scroller
+    s = Scroller()
+    def push(v, partial=False, clear=False):
+        return s.apply(Image(np.full((1, 2), v, dtype=np.uint8), scroll=True, rows=3, partial=partial, clear=clear))[:, 0].tolist()
+    assert push(1, clear=True) == [1, 0, 0]
+    assert push(2) == [2, 1, 0]
+    assert push(3, partial=True) == [3, 2, 1]
+    assert push(4, partial=True) == [4, 2, 1]
+    assert push(5) == [5, 2, 1]      # the real row over the stand-in
+    assert push(6) == [6, 5, 2]      # and pushed down as any other
+
+def test_transmit_is_not_part_of_a_saved_setup():
+    from pyspecan.plots.plotset import PlotSet
+    ps = PlotSet(Source(FakeModel(fs=1000.0, nfft=64)))
+    for name in ("Network", "Loopback"):
+        pid = ps.add(name, transmit=True, amplitude=0.05)
+        assert ps.get(pid).transmit
+    saved = repr(ps.to_spec())
+    assert "amplitude" in saved and "transmit" not in saved
+
+def test_a_sweep_in_progress_does_not_repeat_what_the_controller_adds_to_a_readout():
+    from pyspecan.controller.base import Controller
+    taken: list = []
+    src = _swept_source(taken)
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=2, frames=1)
+    p.company = True
+    src.seq, src.playing = 1, False
+    ctrl = Controller.__new__(Controller)
+    ctrl._source, ctrl.playing, ctrl.latest = src, False, {}
+    ctrl._plots = type("Set", (), {"update": lambda self, on_error: {"p1": p.update()}, "plots": {"p1": p}})()
+    ctrl._model = type("M", (), {"sink": type("S", (), {"overload": lambda self: "clipping"})()})()
+    ctrl.report_error = None
+    shown = ctrl.render()["p1"]
+    assert [k for k, _ in shown.readout].count("Input") == 1
+    assert "Input" not in dict(p._shown.readout) # the frame the plot keeps is as it made it
+
+def test_network_does_not_transmit_again_to_redraw_a_stopped_block_and_keeps_a_standard_once():
+    state = {"g": -1.0}
+    p, src = _network(lambda f: state["g"] * np.exp(-2j * np.pi * f * 1e-6), mode="S11 reflection")
+    src.seq = 1
+    p.set("standard", "short")
+    p.update()
+    short = p._cal["short"].copy()
+    state["g"] = 0.3 # the device is connected before Measure is chosen: the short stays what it was
+    src.seq = 2
+    p.update()
+    np.testing.assert_array_equal(p._cal["short"], short)
+    src.playing, sent = False, src.model.sink.sent
+    p.set("standard", "open")
+    assert "step, play or Capture" in dict(p.update().readout)["Standard"] and src.model.sink.sent == sent and "open" not in p._cal
+
+def test_the_counting_plots_count_a_block_once_however_often_it_is_drawn():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    occupancy, meter, counter = PLOTS.get("Channel Occupancy")(src), PLOTS.get("Power Meter")(src, unit="dBFS"), PLOTS.get("Frequency Counter")(src)
+    model.samples = _tone_block(123456.0, noise=0.01)
+    src.tick()
+    first = dict(occupancy.update().readout)["Frames"]
+    for p in (meter, counter):
+        p.update()
+    for _ in range(3):
+        assert dict(occupancy.update().readout)["Frames"] == first
+        meter.update()
+        counter.update()
+    assert len(meter.readings) == len(counter.readings) == 1
+
+def test_an_edge_that_has_to_last_fires_once_it_has():
+    from pyspecan.measure.trigger import held_edges
+    level = np.array([0, 0, 5, 5, 5, 5, 0, 5, 0, 5, 5])
+    hit, crossed, over, run = held_edges(level, 1, need=3, slope="rising")
+    assert np.flatnonzero(hit).tolist() == [4] and crossed == 3 and over and run == 2
+    more, *_ = held_edges(np.array([5, 5]), 1, need=3, slope="rising", last=over, run=run)
+    assert np.flatnonzero(more).tolist() == [0]
+
+def test_a_locked_in_phase_holds_from_block_to_block():
+    model = FakeModel(fs=1e6, nfft=1024)
+    model.sink = type("Sink", (), {"block_index": 0})()
+    src = Source(model)
+    p = PLOTS.get("Lock-in")(src, ref="123457", tc="2m")
+    phases = []
+    n = 20000
+    for i in range(3):
+        model.sink.block_index = i * n
+        model.samples = np.exp(2j * np.pi * 123457 * (np.arange(n) + i * n) / 1e6).astype(np.complex64)
+        src.tick()
+        phases.append(float(dict(p.update().readout)["Phase"].split()[0]))
+    assert phases == pytest.approx([0.0] * 3, abs=0.05)
+
+def test_dragging_one_of_a_plots_own_boxes_moves_only_it():
+    boxes = [Band(lo=lo, hi=lo + 10.0, edit=("lo", "hi"), owner="") for lo in (0.0, 100.0, 200.0)]
+    axis = Axis(bands=boxes)
+    drag = Drag(0, "move", 100.0, 110.0, edit=("lo", "hi"), start=105.0)
+    drag.to(135.0, 30.0)
+    assert [(b.lo, b.hi) for b in preview(axis, drag, 0).bands] == [(0.0, 10.0), (130.0, 140.0), (200.0, 210.0)]
+
+def test_a_sweep_on_the_other_channel_reports_that_channels_calibration():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    shown = {"offset": -10.0, "accuracy": 0.5, "max_input_dbm": 0.0}
+    src.level_calibration = lambda: shown # type: ignore
+    src.sweep_channel = lambda: 1         # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", unit="dBm")
+    p._cals = {0.0: {"offset": -20.0, "accuracy": 1.0, "max_input_dbm": -15.0}, 1.0: {"offset": -21.0, "accuracy": 3.0, "max_input_dbm": -5.0}}
+    assert p.cal_readout() == [("Cal", "radio, ±3 dB")]
+    assert p.readout_calibration()["max_input_dbm"] == -15.0
+    p._cals[2.0] = None # a step without one took the manual Cal
+    assert p.cal_readout()[0] == ("Cal", "manual")
+    p.set("aside", "streaming channel")
+    assert p.readout_calibration() is shown

@@ -29,7 +29,12 @@ def hz_tick(v: float) -> str:
 MARK_TOP_PX = 22 # a point marker's triangle stays this far below the top, so its label shows
 DIVS = 10 # divisions across and up, as an analyzer's screen (and the web view)
 DIV_LINE = (1.0, 1.0, 1.0, 0.22) # the division lines, over the data
+NARROW_PX = 220 # a narrower image keeps its tick labels and gives up its y title and level scale
 
+
+def label_room(*labels: str) -> float:
+    """The px between tick labels that keeps the widest of `labels` clear of the next"""
+    return max(72.0, 8.0 * max(len(s) for s in labels) + 16.0)
 
 def label_step(px: float, room: float) -> int:
     """Label every this many divisions: the first of 1, 2, 5, 10 leaving `room` px between labels"""
@@ -107,10 +112,32 @@ class AxesMixin(Host):
         fig.canvas.mpl_connect("motion_notify_event", self._on_motion)
         fig.canvas.mpl_connect("button_release_event", self._on_release)
         fig.canvas.mpl_connect("figure_leave_event", self._on_leave)
+        fig.canvas.mpl_connect("resize_event", self._on_resize)
         self.drag = self.hover = None
         self.sig = sig
         self.lim = {}
+        self.ticks = {} # (axis, "x" / "y") -> (what sets its ticks, lo, hi), to do again at another size
         self.drawn = {}
+        self._scales_gs = gs
+        self._fit_narrow([i for i, ax in enumerate(frame.axes) if ax.image is not None])
+
+    def _on_resize(self, _event=None):
+        """How many ticks can be labeled depends on how many pixels the axis has"""
+        self._fit_narrow(self.images)
+        for make, lo, hi in self.ticks.values():
+            make(lo, hi)
+
+    def _fit_narrow(self, images):
+        """Too narrow for an image beside its labels (the layout gives up and cuts them off): without the y
+        title and the level scale"""
+        fig = self.plotter.fig # type: ignore[union-attr]
+        wide = fig.get_size_inches()[0] * fig.dpi >= NARROW_PX
+        for i in images:
+            self.plotter.ax(i).ax.yaxis.label.set_visible(wide) # type: ignore[union-attr]
+            if self.plotter.has_ax(("scale", i)): # type: ignore[union-attr]
+                self.plotter.ax(("scale", i)).ax.set_visible(wide) # type: ignore[union-attr]
+        if self._scales_gs is not None:
+            self._scales_gs.set_width_ratios((1, 0.2 if wide else 0.001))
 
     def _set_lim(self, i, name, lo, hi, setter, ticks=None):
         """Change an axis limit only when it changed, every change redraws the whole canvas"""
@@ -120,6 +147,7 @@ class AxesMixin(Host):
         cache[name] = (lo, hi)
         setter(lo, hi)
         if ticks is not None:
+            self.ticks[(i, name)] = (ticks, lo, hi)
             ticks(lo, hi)
 
     def _auto(self, i, name, lo, hi, setter, ticks=None):
@@ -183,7 +211,10 @@ class AxesMixin(Host):
             elif t.kind == "scatter":
                 mpl.scatter(x, t.y, name=name, color=t.color, marker=".", linestyle="none", linewidth=0)
             else:
-                mpl.plot(x, t.y, name=name, color=t.color, linewidth=t.width, alpha=t.alpha)
+                # a faded trace with hundreds of points (a scope's older sweeps) is drawn plain: smoothing its edges
+                # costs a third more and does not show
+                style = dict(linewidth=0.72, antialiased=False) if t.alpha < 1 and len(t.y) > 400 else dict(linewidth=t.width)
+                mpl.plot(x, t.y, name=name, color=t.color, alpha=t.alpha, **style)
         if ax.image is not None:
             names.add("img")
             self._draw_image(i, ax, mpl, xmin, xmax)
@@ -228,8 +259,19 @@ class AxesMixin(Host):
             art.set_height(y1 - y0)
             art.set_facecolor(b.color)
             art.set_alpha(b.alpha)
-            art.set_edgecolor("none")
+            art.set_edgecolor(b.color if b.edit or b.ylo is not None or b.yhi is not None else "none") # one to move, or a box
             names.add(name)
+            if b.label:
+                tname = f"bandt{n}"
+                tr = mpl.ax.get_xaxis_transform() # x in data, y in axes fractions
+                if mpl.art(tname) is None:
+                    mpl.add_artist(tname, mpl.ax.text(b.lo, 0.02, "", fontsize=8, va="bottom", clip_on=True))
+                txt = mpl.art(tname)
+                txt.set_transform(tr)
+                txt.set_position((b.lo, 0.02 + 0.07 * (n % 3))) # neighbours' labels on three lines
+                txt.set_text(b.label)
+                txt.set_color(b.color)
+                names.add(tname)
         for n, m in enumerate(ax.markers):
             if m.kind == "hline":
                 name, tname = f"hl{n}", f"hlt{n}"
@@ -370,7 +412,8 @@ class AxesMixin(Host):
             return lambda lo, hi: mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt_hz(v)))
         if ax.xfmt == "freq":
             return lambda lo, hi: self._freq_ticks(mpl, lo, hi)
-        divs = lambda lo, hi: self._div_ticks(mpl.ax.xaxis, lo, hi, mpl.ax.get_window_extent().width, 72) # noqa: E731
+        divs = lambda lo, hi: self._div_ticks(mpl.ax.xaxis, lo, hi, mpl.ax.get_window_extent().width, # noqa: E731
+                                              label_room(fmt_time(lo, hi - lo), fmt_time(hi, hi - lo)) if ax.xfmt == "time" else 72)
         if ax.xfmt == "time": # one unit for every tick, picked from the span
             return lambda lo, hi: (divs(lo, hi), mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt_time(v, hi - lo))))
         if ax.xlog or (ax.image is not None and ax.xmin is None): # decades where matplotlib puts them; an image's columns
@@ -379,7 +422,7 @@ class AxesMixin(Host):
 
     def _freq_ticks(self, mpl, lo, hi):
         """A tick at every division, labeled (short: 62.5k, -1.2M) where there is room"""
-        self._div_ticks(mpl.ax.xaxis, lo, hi, mpl.ax.get_window_extent().width, 72)
+        self._div_ticks(mpl.ax.xaxis, lo, hi, mpl.ax.get_window_extent().width, label_room(hz_tick(lo), hz_tick(hi)))
         mpl.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: hz_tick(v)))
 
     def _y_ticks(self, ax: Axis, mpl):
@@ -394,7 +437,8 @@ class AxesMixin(Host):
         """Minor ticks at the divisions, major (labeled) ones at every step that leaves `room` px between labels"""
         ticks = np.linspace(lo, hi, DIVS + 1)
         step = label_step(px / DIVS, room)
-        axis.set_major_locator(FixedLocator(ticks[::step]))
+        labeled = ticks[::step] if px >= room else ticks[DIVS // 2:DIVS // 2 + 1] # no room for both ends: the middle
+        axis.set_major_locator(FixedLocator(labeled))
         axis.set_minor_locator(FixedLocator(ticks))
 
     def _draw_image(self, i: int, ax: Axis, mpl, xmin, xmax):

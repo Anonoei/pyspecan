@@ -223,6 +223,15 @@ class PlotPane(AxesMixin, InteractionMixin, MarkerTableMixin):
         self._draw_hover(frame)
         self.plotter.update()
 
+    def _move_hover(self):
+        """The crosshair at the pointer's new place, over the plot as it was drawn: a pointer moves far more often
+        than frames come, and drawing every trace again each time costs many times as much"""
+        frame = self.keep.get("frame")
+        if frame is None or self.plotter is None or self.dirty or _signature(frame) != self.sig:
+            return # a frame waiting to be drawn brings the crosshair with it
+        self._draw_hover(frame)
+        self.plotter.update_overlay()
+
 
 
 

@@ -909,3 +909,84 @@ def test_setup_can_change_a_block_in_place(page):
     page.locator("#setup-chain [data-edit='global::nfft_exp']").press("Enter")
     page.wait_for_function("(n) => state.nfft_exp === n", arg=now)
     page.keyboard.press("Escape")
+
+def test_the_inspector_rows_share_one_value_column(page):
+    stop(page)
+    select(page, "PSD")
+    page.locator("#inspector details.section:not([open]) > summary").evaluate_all("(s) => s.forEach((x) => x.click())")
+    edges = page.evaluate("""() => [...document.querySelectorAll('#inspector details.section:not(.advanced) > .section-body > .control-group')]
+        .map((g) => [...g.querySelectorAll(':scope > input:not([type=checkbox]), :scope > select, :scope > .auto-btn')].pop())
+        .filter((e) => e && e.offsetParent).map((e) => [Math.round(e.getBoundingClientRect().right), e.id || e.className])""")
+    assert len(edges) > 8 and max(e[0] for e in edges) - min(e[0] for e in edges) <= 1, edges   # every value (or its Auto key) ends where the others do
+    # a ? opens what a setting does, under its row, and closes it
+    row = page.locator("#inspector .control-group", has=page.locator("label:text-is('Window')"))
+    row.locator(".opt-help").click()
+    assert row.locator(".opt-doc").is_visible()
+    row.locator(".opt-help").click()
+    assert row.locator(".opt-doc").is_hidden()
+
+def test_a_marker_table_keeps_its_buttons_while_the_values_change(page):
+    # a ✕ rebuilt between the press and the release of a click loses the click: on a live plot the table changes every frame
+    stop(page)
+    select(page, "PSD")
+    psd, insp = plot(page, "PSD"), page.locator("#inspector")
+    insp.locator("[id^=addmk-]").select_option("channel")
+    page.click("#btn-next")
+    btn = psd.locator(".mtable button[title^='remove marker']").first
+    btn.wait_for()
+    btn.evaluate("(b) => { window.__keep = b; }")
+    for _ in range(3):
+        page.click("#btn-next")
+        page.wait_for_timeout(150)
+    assert page.evaluate("window.__keep.isConnected")
+    n = psd.locator(".mtable button[title^='remove marker']").count()
+    btn.click()
+    page.wait_for_function("(n) => document.querySelectorAll('.mtable button[title^=\"remove marker\"]').length < n", arg=n)
+
+def bar(page):
+    return page.locator(".unit-bar").is_visible()
+
+def test_the_unit_keys_follow_the_box_that_is_clicked(page):
+    page.evaluate("setPanel('controls', true)")
+    page.click("#in-cf")
+    page.wait_for_function("document.querySelector('.unit-bar') && !document.querySelector('.unit-bar').hidden")
+    page.click("#in-fs")                                    # another box that takes a unit: its keys
+    assert bar(page)
+    page.click("#in-nfft")                                  # a box that does not: they go away
+    page.wait_for_function("document.querySelector('.unit-bar').hidden")
+    page.click("#in-cf")                                    # and come back when the box is clicked again
+    page.wait_for_function("!document.querySelector('.unit-bar').hidden")
+    page.locator(".unit-bar button:has-text('M')").click()  # a key keeps the box as it was
+    assert bar(page)
+    page.click("#in-nfft")
+    page.wait_for_function("document.querySelector('.unit-bar').hidden")
+    page.click("#in-cf")
+    page.wait_for_function("!document.querySelector('.unit-bar').hidden")
+    page.click("body", position={"x": 5, "y": 5})           # and leave when the page is clicked
+    page.wait_for_function("document.querySelector('.unit-bar').hidden")
+
+def test_the_unit_keys_go_when_their_box_is_rebuilt_and_return_for_the_new_one(page):
+    page.evaluate("setPanel('controls', true)")
+    page.click("#in-cf")
+    page.wait_for_function("document.querySelector('.unit-bar') && !document.querySelector('.unit-bar').hidden")
+    # the panels redraw as the radio changes: the box the keys were for is replaced and never says it lost the focus
+    page.evaluate("() => { const a = document.getElementById('in-cf'); const b = a.cloneNode(true); a.replaceWith(b); }")
+    page.wait_for_function("document.querySelector('.unit-bar').hidden", timeout=2000)
+    page.click("#in-nfft")
+    page.click("#in-fs")
+    page.wait_for_function("!document.querySelector('.unit-bar').hidden")
+    assert page.evaluate("document.activeElement.id") == "in-fs"
+
+def test_an_image_row_can_replace_the_newest_row_instead_of_scrolling(page):
+    # a sweep spectrogram shows the row it is making, again and again, then the real one over it
+    got = page.evaluate("""() => {
+        const rt = {images: {}};
+        const im = (rows, partial, clear = false) => ({data: new Uint8Array(rows.flat()), rows_in: rows.length, cols: 2, cmap: "magma",
+                                                      scroll: true, rows: 3, clear, partial, span: null});
+        applyImage(rt, 0, im([[1, 1]], false, true));   // history: one row
+        applyImage(rt, 0, im([[2, 2]], true));          // the row so far, a stand-in
+        applyImage(rt, 0, im([[3, 3]], true));          // more of it: in its place
+        applyImage(rt, 0, im([[4, 4]], false));         // and whole
+        return Array.from(rt.images[0].buf);
+    }""")
+    assert got == [4, 4, 1, 1, 0, 0]   # newest on top, the history under it once

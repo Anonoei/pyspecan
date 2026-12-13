@@ -94,6 +94,8 @@ class Image:
     rows: int = 0
     clear: bool = False
     span: float | None = None   # scroll: the seconds the `rows` of history span, views label y from 0 (top) to it
+    partial: bool = False       # scroll: the newest row of `data` is a stand-in, shown while it is still being made: the next row pushed takes
+                                # its place instead of pushing it down (so a view that misses frames still has one row for each)
 
 @dataclass
 class Surface:
@@ -217,7 +219,7 @@ def _axis_dict(ax: Axis, digits) -> dict:
         data = np.ascontiguousarray(im.data, dtype=np.uint8)
         d["image"] = {
             "data": base64.b64encode(data.tobytes()).decode(), "rows_in": data.shape[0], "cols": data.shape[1],
-            "cmap": im.cmap, "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span,
+            "cmap": im.cmap, "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span, "partial": im.partial,
         }
     if ax.levels is not None:
         d["levels"] = levels_dict(ax.levels)
@@ -243,6 +245,7 @@ class Scroller:
     """Keeps the history of a scrolling Image for views that draw whole images"""
     def __init__(self):
         self.buf: np.ndarray | None = None
+        self.partial = False # the newest row is a stand-in (`Image.partial`)
 
     def apply(self, im: Image) -> np.ndarray:
         """Push the image's new rows, returns the (rows, cols) history, newest on top"""
@@ -253,9 +256,15 @@ class Scroller:
             return data
         if im.clear or self.buf is None or self.buf.shape != (im.rows, w):
             self.buf = np.zeros((im.rows, w), dtype=np.uint8)
+            self.partial = False
+        if not n:
+            return self.buf
+        if self.partial: # the stand-in row goes, what is under it moves up to meet the new ones
+            self.buf[:-1] = self.buf[1:].copy()
         if n >= im.rows:
             self.buf[:] = data[-im.rows:][::-1]
-        elif n:
+        else:
             self.buf[n:] = self.buf[:-n].copy()
             self.buf[:n] = data[::-1]
+        self.partial = im.partial
         return self.buf

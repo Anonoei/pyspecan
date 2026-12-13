@@ -5,7 +5,7 @@
 const MIN_PANE = 140; // [px] a pane is not dragged smaller than this
 let selected = null;  // the plot the inspector shows
 let maxId = null;     // a plot filling its tab (client only)
-const MOBILE = matchMedia("(max-width: 760px)"); // a phone, or a narrow window: one plot at a time, the panels as sheets from the bottom
+const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (max-width: 900px)"); // a phone, or a narrow window: one plot at a time, the panels as sheets from the bottom
 let autoMax = false;  // maxId was set by the mobile layout, not by the ⤢ button
 let resizing = false; // a gutter is being dragged: sizes from the server wait
 let addPending = false; // a plot was picked from "+ Add plot": the next new one is selected
@@ -308,7 +308,7 @@ function plotBox(id, p) {
         el("span", {className: "right"}, rt.zoomBtn, pause, max, more));
     rt.readout = el("div", {className: "readout", hidden: true});
     rt.table = el("div", {className: "mtable", hidden: true});
-    rt.readoutKey = rt.tableKey = null;
+    rt.readoutKey = rt.tableShape = null;
     const container = el("div", {className: `plot${selected === id ? " selected" : ""}`, id: `plot-${id}`}, header,
         el("div", {className: "canvas-box"}, rt.canvas), rt.readout, el("div", {className: "mk-panel"}, rt.table));
     container.addEventListener("pointerdown", () => select(id), true);
@@ -350,7 +350,8 @@ function openMenu(anchor, groups) {
     menu.replaceChildren(...groups.flatMap(([title, items]) => [
         ...(title ? [el("div", {className: "menu-title", textContent: title})] : [el("div", {className: "menu-sep"})]),
         ...items.map(([label, fn, cls]) => el("button", {className: `menu-item ${cls || ""}`, textContent: label, role: "menuitem",
-            onclick: () => { closeMenu(); fn(); }}))]).slice(1)); // no separator on top
+            onclick: (ev) => { ev.stopPropagation(); closeMenu(); fn(); }}))]).slice(1)); // no separator on top
+    // (the click stops here: an item that opens another menu has replaced this button, which would count as a click outside)
     menu.hidden = false;
     const r = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(r.right - m.width, innerWidth - m.width - 4))}px`;

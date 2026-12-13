@@ -442,11 +442,22 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
     ctx.lineWidth = 1;
     ctx.fillStyle = TEXT;
     // labels outside the plot area now, the division lines over the data after it (drawGrid)
-    const ystep = labelStep(h / DIVS, 20), xstep = labelStep(w / DIVS, 72); // label every division that has room
+    // label every division that has room: an end label hangs inwards, so its neighbour needs half as much again
+    const widest = Math.max(ctx.measureText(fmtX(xmin)).width, ctx.measureText(fmtX(xmax)).width);
+    const ystep = labelStep(h / DIVS, 20), xstep = labelStep(w / DIVS, Math.max(40, 1.5 * widest + 10));
     const span = isImage && axis.ymin == null ? axis.image.span : null; // a scrolling image's rows as time back from the newest
     if (labelY || span) for (let i = 0; i <= DIVS; i += ystep) {
         ctx.textAlign = "right";
         ctx.fillText(span ? fmtTime((i / DIVS) * span, span) : fmtY(ymax - (i / DIVS) * (ymax - ymin)), x0 - 6, y0 + (i / DIVS) * h + 4);
+    }
+    if (axis.ylabel && ctx.measureText(axis.ylabel).width <= h) { // up the left edge, what the axis shows
+        ctx.save();
+        ctx.translate(ox + 11, y0 + h / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#888";
+        ctx.fillText(axis.ylabel, 0, 0);
+        ctx.restore();
     }
     const xlines = [];
     if (xlog) { // a line at every decade (labeled) and its 2..9 (faint)
@@ -732,6 +743,7 @@ function drawBands(ctx, axis, xOf, yOf, x0, y0, w, h) {
     ctx.save();
     ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
     ctx.textAlign = "left";
+    const placed = []; // labels, so one over another moves up a line
     for (const b of axis.bands || []) {
         const a = Math.max(xOf(b.lo), x0), z = Math.min(xOf(b.hi), x0 + w);
         const boxed = yOf && (b.ylo != null || b.yhi != null);
@@ -748,7 +760,13 @@ function drawBands(ctx, axis, xOf, yOf, x0, y0, w, h) {
             else { ctx.beginPath(); ctx.moveTo(a, top); ctx.lineTo(a, btm); ctx.moveTo(z, top); ctx.lineTo(z, btm); ctx.stroke(); }
             ctx.globalAlpha = 1;
         }
-        if (b.label) { ctx.fillStyle = b.color; ctx.fillText(b.label, a + 3, btm - 5); }
+        if (b.label) {
+            const wd = ctx.measureText(b.label).width, lx = a + 3;
+            let ly = btm - 5;
+            for (let k = 0; k < 6 && placed.some((r) => lx < r.x + r.w + 2 && r.x < lx + wd + 2 && Math.abs(r.y - ly) < 12); k++) ly -= 12;
+            placed.push({x: lx, y: ly, w: wd});
+            ctx.fillStyle = b.color; ctx.fillText(b.label, lx, ly);
+        }
     }
     ctx.restore();
 }

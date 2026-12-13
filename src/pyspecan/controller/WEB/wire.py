@@ -138,7 +138,7 @@ def _axis(ax) -> dict:
         im: Image = ax.image
         data = np.asarray(im.data, dtype=np.uint8)
         d["image"] = {"data": data, "rows_in": data.shape[0], "cols": data.shape[1], "cmap": im.cmap,
-                      "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span}
+                      "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span, "partial": im.partial}
     if ax.levels is not None:
         d["levels"] = levels_dict(ax.levels)
     return d

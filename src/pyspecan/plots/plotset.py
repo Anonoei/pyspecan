@@ -20,8 +20,8 @@ WHERE = ("left", "right", "above", "below", "end", "tab")
 
 
 def _changed(settings, values: dict) -> dict:
-    """The values of `settings` that differ from their defaults"""
-    return {s.key: values[s.key] for s in settings if s.key in values and values[s.key] != s.parse(s.default)}
+    """The values of `settings` that differ from their defaults, those a saved setup keeps (`Setting.saved`)"""
+    return {s.key: values[s.key] for s in settings if s.saved and s.key in values and values[s.key] != s.parse(s.default)}
 
 def _marker_spec(m: dict) -> dict:
     from .markers import MARKER_KINDS  # markers import the plots
@@ -38,6 +38,8 @@ class PlotSet(TabsMixin, LinksMixin):
     """
     def __init__(self, source: Source, globals: dict | None = None):
         self.source = source
+        self._block: tuple = ()   # the block the sweeps' turns were last counted at
+        self._turn = 0
         self._globals = default_globals(**(globals or {}))
         self._plots: dict[str, Plot] = {}
         self._tabs: list[Tab] = [Tab("Main")]
@@ -292,13 +294,39 @@ class PlotSet(TabsMixin, LinksMixin):
                 } for pid, plot in self._plots.items()},
             }
 
+    def preview(self, samples, fraction: float, on_error=None) -> dict:
+        """{pid: Frame} of the plots of the active tab that show a block while it is still arriving (see Plot.preview)"""
+        frames = {}
+        with self.lock:
+            for pid in self.visible():
+                try:
+                    frame = self._plots[pid].preview(samples, fraction)
+                except Exception as e:
+                    if on_error:
+                        on_error(f"plot {pid} ({self._plots[pid].NAME})", e)
+                    continue
+                if frame is not None:
+                    frames[pid] = frame
+        return frames
+
     def update(self, on_error=None) -> dict:
         """Run the plots of the active tab on the source's current block, returns {pid: Frame}. A plot that fails is
         skipped, on_error(what, exception) says so (without it the traceback goes to stderr: failures are not silent)"""
         frames = {}
         with self.lock:
-            for pid in self.visible():
+            pids = list(self.visible())
+            company = len(pids) > 1 # anything else on the radio: another plot, or another sweep
+            sweeps = [pid for pid in pids if getattr(self._plots[pid], "RESTS", False)]
+            block = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
+            if block != self._block:
+                self._block = block
+                self._turn += 1
+            for pid in pids:
                 plot = self._plots[pid]
+                if pid in sweeps:
+                    setattr(plot, "company", company)
+                    setattr(plot, "shared", len(sweeps) > 1)
+                    setattr(plot, "mine", len(sweeps) < 2 or self._turn % len(sweeps) == sweeps.index(pid)) # sweeps share the radio in turns
                 t0 = time.perf_counter()
                 try:
                     frame = plot.update()

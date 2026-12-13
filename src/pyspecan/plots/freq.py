@@ -193,12 +193,16 @@ class FreqPlot(Plot):
         note = asked_note(asked, self.bin_rbw(n), fmt_hz) if asked else None
         return {"rbw": note} if note else {}
 
+    def readout_calibration(self) -> dict | None:
+        """The level calibration of what this plot's levels were measured with (see Sink.level_calibration)"""
+        return self.source.level_calibration()
+
     def cal_readout(self) -> list[tuple[str, str]]:
         """Where a calibrated unit's levels come from (the radio's own table or the manual Cal), its accuracy, and a
         warning when the strongest bin is above the unit's `max_input_dbm`. Nothing for the uncalibrated units"""
         if self.unit not in units.LEVEL_OFFSET:
             return []
-        cal = self.source.level_calibration() if self.cal_source == "auto" else None # type: ignore
+        cal = self.readout_calibration() if self.cal_source == "auto" else None # type: ignore
         own = cal is not None and cal["offset"] is not None
         out = [("Cal", "radio" if own else "manual")]
         if self.unit == "dBuV/m":

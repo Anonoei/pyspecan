@@ -33,8 +33,8 @@ class Loopback(Plot):
         cost=1.0,
     )
     SETTINGS = (
-        Setting("transmit", "Transmit", "check", default=False, group="Stimulus",
-                help="allow the radio to transmit the tones (it also needs --allow-tx): the transmitter must be cabled to the receiver through an attenuator"),
+        Setting("transmit", "Transmit", "check", default=False, group="Stimulus", saved=False,
+                help="allow the radio to transmit the tones (it also needs --allow-tx): the transmitter must be cabled to the receiver through an attenuator. Not saved in layouts or presets"),
         Setting("clean", "Clean transmit", "check", default=False, group="Stimulus", advanced=True,
                 help="calibrate the transmitter before sending, where the radio can (its image and LO leakage drop), at the price of a short carrier pulse before the first sample"),
         Setting("test", "Test", "select", default=TESTS[0], options=TESTS, group="Stimulus", reset=True),
@@ -64,7 +64,7 @@ class Loopback(Plot):
         amp, tail = float(self.amplitude), float(self.tail) * 1e-3 # type: ignore
         off = float(self.offset) * fs # type: ignore
         if test == "response":
-            points = [(f, amp) for f in np.linspace(-0.4 * fs, 0.4 * fs, steps)]
+            points = [(f, amp) for f in np.linspace(-0.4 * fs, 0.4 * fs, steps) if abs(f) > 1e-6 * fs] # not at the center: DC and LO leakage are there
         elif test == "linearity":
             points = [(off, amp * 10 ** (-d / 20)) for d in np.linspace(float(self.range), 0.0, steps)] # type: ignore
         else:

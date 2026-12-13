@@ -127,7 +127,13 @@ class View(_View):
             self.main.add(widget)
 
     def draw_tb(self):
-        """Draw toolbar frame"""
+        """Draw toolbar frame: the source and playback, under it the plots and panes, under that the message. One row of
+        them all is wider than most screens"""
+        self.draw_tb_msg(self.tb_fr_msg)
+        self.tb_fr_msg.pack(side=tk.BOTTOM, fill=tk.X)
+        self.tb_fr_add.pack(side=tk.BOTTOM, anchor=tk.W)
+        ttk.Separator(self.fr_tb, orient=tk.HORIZONTAL).pack(side=tk.BOTTOM, fill=tk.X)
+
         self.sink.draw_tb(self.tb_fr_sink)
         self.tb_fr_sink.pack(fill=tk.Y, side=tk.LEFT)
 
@@ -140,15 +146,6 @@ class View(_View):
 
         self.draw_tb_btn(self.tb_fr_btn)
         self.tb_fr_btn.pack(fill=tk.Y, side=tk.LEFT, pady=2)
-
-        ttk.Separator(self.fr_tb, orient=tk.VERTICAL).pack(fill=tk.Y, side=tk.LEFT)
-
-        self.tb_fr_add.pack(fill=tk.Y, side=tk.LEFT)
-
-        ttk.Separator(self.fr_tb, orient=tk.VERTICAL).pack(fill=tk.Y, side=tk.LEFT)
-
-        self.draw_tb_msg(self.tb_fr_msg)
-        self.tb_fr_msg.pack(fill=tk.BOTH, side=tk.RIGHT)
 
     def draw_tb_time(self, parent, col=0):
         ttk.Label(parent, text="Sweep").grid(row=0,column=col)
@@ -178,14 +175,14 @@ class View(_View):
 
     def draw_tb_msg(self, parent, col=0):
         self.tb_lbl_msg = ttk.Label(parent, text="")
-        self.tb_lbl_msg.grid(row=0,column=col, rowspan=2, sticky=tk.E)
+        self.tb_lbl_msg.grid(row=0,column=col, sticky=tk.W, padx=6)
         parent.grid_columnconfigure(col, weight=1)
         col += 1
         self.tb_var_draw_time = tk.StringVar(parent)
         self.tb_lbl_draw_time = ttk.Label(parent, textvariable=self.tb_var_draw_time)
-        ttk.Label(parent, text="Draw time").grid(row=0,column=col, sticky=tk.E)
-        self.tb_lbl_draw_time.grid(row=1,column=col, sticky=tk.E)
-        parent.grid_columnconfigure(col, weight=1)
+        ttk.Label(parent, text="Draw time").grid(row=0,column=col, sticky=tk.E, padx=4)
+        col += 1
+        self.tb_lbl_draw_time.grid(row=0,column=col, sticky=tk.E, padx=(0, 6))
         return col
 
     def draw_cl(self):

@@ -334,6 +334,7 @@ def test_the_sweep_finds_a_carrier_outside_the_tuned_span_and_tunes_back(tone_ra
     c = Recorder(tone_radio, nfft=1024)
     assert "Sweep" in c.plot_types
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.set_plot(pid, "start", "98M")
     c.set_plot(pid, "stop", "104M")
     c.step()
@@ -356,6 +357,7 @@ def test_a_sweep_is_not_offered_for_a_file_and_says_why_without_control(tmp_path
     assert "Sweep" not in Recorder(GetModel(Sink.FILE)(**kw), **kw).plot_types
     c = Recorder(tone_radio, nfft=1024)
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     tone_radio.sink.start_record(tmp_path / "r.sigmf") # a sweep would retune the radio under the recording
     c.step()
     assert "recording" in dict(c.latest[pid].readout)["Sweep"]
@@ -415,6 +417,7 @@ def test_segments_parse_and_say_what_is_wrong():
 def test_a_segmented_sweep_measures_each_range_with_its_own_resolution(tone_radio):
     c = Recorder(tone_radio, nfft=1024)
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.set_plot(pid, "segments", "98M-99M:2k:2;101M-102M:8k:2")
     c.step()
     plot = c.plots.get(pid)
@@ -443,6 +446,7 @@ def test_an_emi_scan_sweeps_cispr_bands_and_measures_its_peaks_with_detectors(to
     c = Recorder(tone_radio, nfft=1024)
     assert "EMI Scan" in c.plot_types
     pid = c.add_plot("EMI Scan")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     for key, value in (("segments", "98M-103M:cispr-cd"), ("unit", "dBuV"), ("dwell", "100"), ("peaks", 2),
                        ("limit", "CISPR 32 B conducted QP"), ("margin", -6.0)):
         c.set_plot(pid, key, value)
@@ -501,6 +505,7 @@ def test_a_sweep_stops_where_the_radio_does(tone_radio):
     c = Recorder(tone_radio, nfft=1024)
     c.setting("cf", "9999M")
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.step()
     plot = c.plots.get(pid)
     assert plot.span() == (9999e6 - 2.5e6, 10e9) # blank ends
@@ -533,6 +538,7 @@ def test_a_retune_asks_the_radio_for_its_gain_again(radio):
 def test_a_sweep_says_which_steps_clipped(tone_radio):
     c = Recorder(tone_radio, nfft=1024)
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.set_plot(pid, "start", "98M")
     c.set_plot(pid, "stop", "104M")
     c.step()
@@ -943,6 +949,7 @@ def test_the_sweep_spectrogram_stacks_sweeps_into_a_waterfall(tone_radio):
     c = Recorder(tone_radio, nfft=1024)
     assert "Sweep Spectrogram" in c.plot_types
     pid = c.add_plot("Sweep Spectrogram")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.set_plot(pid, "start", "98M")
     c.set_plot(pid, "stop", "104M")
     c.set_plot(pid, "cols", 600)
@@ -951,7 +958,7 @@ def test_the_sweep_spectrogram_stacks_sweeps_into_a_waterfall(tone_radio):
     frame = c.latest[pid]
     ax = frame.axes[0]
     assert ax.xmin == 98e6 and ax.xmax == 104e6 and ax.image is not None and ax.image.scroll
-    assert ax.image.data.shape == (1, 600) and dict(frame.readout)["Steps"] == "8"
+    assert ax.image.data.shape == (1, 600) and not ax.image.clear and dict(frame.readout)["Steps"] == "8"
     plot = c.plots.get(pid)
     assert len(plot._rows) == 2 and plot._dt and plot._dt > 0 # a row a sweep, timed on the clock
     peak = 98e6 + (np.argmax(np.asarray(plot._rows[-1], dtype=float)) + 0.5) * 6e6 / 600
@@ -980,3 +987,28 @@ def test_the_sweep_spectrogram_says_why_it_cannot_sweep(tmp_path):
     src.tick()
     f = p.update()
     assert f is not None and "radio" in dict(f.readout)["Sweep"]
+
+def test_radios_that_lose_their_common_start_are_read_again(monkeypatch):
+    m = GetModel(Sink.LIVE)(device="sim", device_b="sim", Fs="1M", cf="100M", nfft=256, arg=[f"air=pyspecan-regroup-{id(object())}"])
+    try:
+        sink = m.sink
+        real, lost = sink.group.read, [True]
+        def read(*a, **k):
+            got = real(*a, **k)
+            return dataclasses.replace(got, ok=False) if lost and lost.pop() else got
+        monkeypatch.setattr(sink.group, "read", read)
+        assert sink.next(4096) and not lost and len(sink.samples) == 4096 # not False, which ends playback
+    finally:
+        m.sink.close()
+
+def test_a_long_block_shows_its_front_as_it_is_read():
+    model = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256)
+    sink = model.sink
+    seen = []
+    try:
+        assert sink.next(500_000, lambda x, share: seen.append((x, x.copy(), share)))
+        assert [round(share, 1) for _, _, share in seen] == [0.2, 0.4, 0.6, 0.8] and len(sink.samples) == 500_000
+        for x, then, share in seen: # each preview the front of the one block, not changed by what came after
+            assert np.shares_memory(x, seen[0][0]) and np.array_equal(x, then) and np.array_equal(x, sink.samples[:len(x)])
+    finally:
+        sink.close()

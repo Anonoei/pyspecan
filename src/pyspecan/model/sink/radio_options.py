@@ -151,6 +151,7 @@ def apply(sink, key: str, value):
     got = _controls.apply(dev, key, value, channel=ch)
     if key == "gain_mode" and sink._headroom is not None and str(text) in TRACKING: # the control set the mode with pysdrlib's headroom
         dev.set_rx_gain_mode(str(text), channel=ch, headroom_db=sink._headroom)
-    if key == "gain" or key.startswith("gain:"):
+    if key == "gain" or key.startswith("gain:") or key == "gain_mode":
         sink.gain_frac = dev.get_rx_gain(channel=ch)
+        sink.forget_gain()
     return got

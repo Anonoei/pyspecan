@@ -723,20 +723,21 @@ def test_console_runs_a_script_and_stops_at_the_first_failure(capture, tmp_path,
         c.cmd_wait(["99999"])
 
 
-def test_marker_to_center_and_to_reference_level(capture):
-    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
-    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+def test_marker_to_center_and_to_reference_level():
+    kw = dict(device="sim", Fs="1M", cf="100M", nfft=256, arg=["tone=200000"])
+    model = GetModel(Sink.LIVE)(**kw)
+    c = Recorder(model, **kw)
     pid = c.plots.visible()[0]
     mid = c.add_marker(pid, "peak")
     with pytest.raises(ValueError, match="no position yet"):
         c.marker_action(pid, mid, "to center")
     c.command("next")
     f, level = c.plots.get(pid).markers.positions[mid]
-    assert abs(f - 1000.0) < 100 # the stronger of the two tones
+    assert abs(f - 100.2e6) < 10e3 # the radio's tone
     c.marker_action(pid, mid, "to ref")
     assert c.plots.get(pid).ref_level == pytest.approx(round(level, 1), abs=0.05)
     c.marker_action(pid, mid, "to center")
-    assert c.model.get_cf() == pytest.approx(f, abs=0.1)
+    assert c.model.get_cf() == pytest.approx(f, abs=1.0)
     pt = c.add_marker(pid, "point")
     assert "to center" in [m for m in c.plots.get(pid).markers.describe() if m["id"] == pt][0]["actions"]
     delta = c.add_marker(pid, "delta")
@@ -845,18 +846,30 @@ def test_the_console_preset_command(capture, tmp_path, monkeypatch, capsys):
     with pytest.raises(ValueError):
         c.cmd_preset(["bogus"])
 
-def test_auto_tune_goes_to_the_strongest_signal(capture, capsys):
+def test_a_recording_is_not_tuned_to_what_it_shows(capture):
+    c = make(capture)
+    c.command("next")
+    mid = c.add_marker(c.plots.visible()[0], "peak")
+    c.command("next")
+    with pytest.raises(ValueError, match="can't be tuned"):
+        c.auto_tune()
+    with pytest.raises(ValueError, match="can't be tuned"):
+        c.marker_action(c.plots.visible()[0], mid, "to center")
+    assert c.model.get_cf() == 0
+
+def test_auto_tune_goes_to_the_strongest_signal(capsys):
     from pyspecan.controller.CUI.base import Controller as Console
     class Both(Recorder):
         cmd_autotune = Console.cmd_autotune
-    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
-    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    kw = dict(device="sim", Fs="1M", cf="100M", nfft=256, arg=["tone=200000"])
+    model = GetModel(Sink.LIVE)(**kw)
+    c = Both(model, **kw)
     with pytest.raises(ValueError, match="no spectrum"):
         c.auto_tune()
     c.command("next")
     msg = c.auto_tune()
     assert msg.startswith("Tuned to")
-    assert abs(c.model.get_cf() - 1000) < 100, c.model.get_cf() # the 1 kHz tone is the strong one
+    assert abs(c.model.get_cf() - 100.2e6) < 10e3, c.model.get_cf()
     c.cmd_autotune([])
     assert "Tuned to" in capsys.readouterr().out
 
@@ -878,10 +891,26 @@ def test_a_preset_is_recalled_at_launch(capture, tmp_path, monkeypatch):
     c.add_plot("PSD")
     n = len(c.plots.visible())
     c.save_preset("two")
-    again = Recorder(GetModel(Sink.FILE)(**kw), preset="two", **kw)
+    again = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    again.start_preset("two")
     assert len(again.plots.visible()) == n
-    missing = Recorder(GetModel(Sink.FILE)(**kw), preset="nope", **kw)
+    missing = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    missing.start_preset("nope")
     assert "nope" in missing.message
+
+@pytest.mark.parametrize("view", ["web", "tk", "cui"])
+def test_a_preset_is_recalled_at_launch_by_every_view(capture, view):
+    """Recalling draws and publishes the state: only once the view's controller has set itself up"""
+    if view == "web":
+        pytest.importorskip("fastapi")
+    if view == "tk":
+        pytest.importorskip("tkinter")
+    from pyspecan.specan import SpecAn
+    s = SpecAn(view, "file", path=str(capture), fmt="cf32", Fs=str(FS), nfft=256, preset="Spectrum", run=False)
+    try:
+        assert not s.controller.message.startswith("preset")
+    finally:
+        s.controller.quit()
 
 def test_factory_layouts_and_numbered_registers(capture, tmp_path, monkeypatch, capsys):
     from pyspecan.controller.CUI.base import Controller as Console
@@ -1004,3 +1033,41 @@ def test_the_setup_blocks_say_what_can_be_changed_in_place(capture):
                 c.setting(e["key"], e["value"])
             elif e["scope"] == "plot":
                 c.set_plot(e["pid"], e["key"], e["value"])
+
+def test_a_slow_block_does_not_starve_a_thread_waiting_for_the_controller():
+    """A block longer than the pace leaves no sleep: the next one took the lock back before a waiting thread could (the page
+    could not stop, or add a plot, while a wide sweep or a heavy plot ran)"""
+    import threading
+    import time
+
+    from pyspecan.controller.playback import PlaybackMixin
+    class Slow(PlaybackMixin):
+        def __init__(self):
+            self.lock = threading.RLock()
+            self.playing = True
+            self.message = ""
+            self.time_show = 50
+            self.sink = type("S", (), {"SEEKABLE": False})()
+            self.log = type("L", (), {"info": lambda *a, **k: None})()
+        def step(self):
+            time.sleep(0.08) # longer than the pace
+            return True
+        def state_changed(self):
+            pass
+    s = Slow()
+    stop = threading.Event()
+    def run():
+        while not stop.is_set() and s.tick():
+            pass
+    t = threading.Thread(target=run)
+    t.start()
+    try:
+        time.sleep(0.2)
+        began = time.monotonic()
+        with s.lock:
+            waited = time.monotonic() - began
+        assert waited < 0.3, waited
+    finally:
+        stop.set()
+        s.playing = False
+        t.join(timeout=2)

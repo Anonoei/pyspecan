@@ -138,8 +138,9 @@ function updateMarkers(id, p) {
         const actions = (m.actions || []).map((a) => el("button", {textContent: ACTION_LABELS[a] || a, title: `${a} peak`,
             onclick: () => plotOp("marker_act", {id, marker: m.id, action: a})}));
         return el("div", {className: "mk-row"},
-            el("div", {className: "mk-title"}, el("b", {textContent: m.id}), el("span", {className: "muted", textContent: m.kind}), ...actions,
+            el("div", {className: "mk-title"}, el("b", {textContent: m.id}), el("span", {className: "muted", textContent: m.kind}),
                 el("button", {textContent: "✕", title: "remove marker", className: "icon", onclick: () => plotOp("marker_del", {id, marker: m.id})})),
+            ...(actions.length ? [el("div", {className: "mk-actions"}, ...actions)] : []),
             ...fields, ...(m.kind === "limit" ? [limitTable(id, m)] : []));
     }));
 }
@@ -204,6 +205,8 @@ function notApplicable(input, na, reason, keepOff = false) {
 function focusControl(target) {
     const e = typeof target === "string" ? $(target) : target;
     if (!e) return;
+    const panel = e.closest("#controls, #inspector"); // closed (always on a small screen): opened, or the click does nothing
+    if (panel) setPanel(panel.id === "inspector" ? "inspector" : "controls", true);
     for (let d = e.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
     if (e.hidden) e.hidden = false;
     e.scrollIntoView({block: "nearest"});
@@ -257,11 +260,11 @@ function renderSetup() {
         if (e.scope === "plot") plotOp("set", {id: e.pid, key: e.key, value});
         else set(e.scope === "radio" ? `radio:${e.key}` : e.key, value);
     };
-    chain.replaceChildren(...(state.setup || []).flatMap(({name, lines, target, title, edit}, i) => [
+    chain.replaceChildren(...(state.setup || []).flatMap(({name, lines, brief, target, title, edit}, i) => [
         ...(i ? [el("span", {className: "chain-arrow", textContent: "→", "aria-hidden": "true"})] : []),
         el("div", {className: "chain-block", title: `${title}: click the name to go to its settings`},
-            el("b", {textContent: name, role: "button", tabIndex: 0, onclick: () => { $("dlg-setup").close(); setTimeout(() => { if (MOBILE.matches) setPanel("controls", true); focusControl(SETUP_TARGETS[target]); }, 0); }}),
-            ...lines.filter(Boolean).map((l) => el("span", {textContent: l})),
+            el("b", {textContent: name, role: "button", tabIndex: 0, onclick: () => { $("dlg-setup").close(); setTimeout(() => { const to = $(SETUP_TARGETS[target]); focusControl(to && !to.hidden ? to : "inspector"); }, 0); }}),
+            ...(brief || lines).filter(Boolean).map((l) => el("span", {textContent: l})),
             ...(edit || []).map((e) => {
                 const input = e.kind === "select" ? el("select", {}, ...e.options.map((o) => new Option(o, o))) : el("input", {size: 8});
                 input.dataset.edit = `${e.scope}:${e.pid || ""}:${e.key}`;
@@ -350,8 +353,17 @@ function section(key, title, dflt, children, cls = "") {
 // a field that takes a quantity with a unit (100M, 2.4 GHz, 10u, 5 ms): unit keys under it while it has the focus (a phone's
 // keyboard has no easy letters), and the arrows or the wheel step it by one in its leading digit (Shift: ten times, Alt: a tenth)
 const UNIT_KEYS = {hz: [["Hz", ""], ["k", "k"], ["M", "M"], ["G", "G"]], time: [["µs", "u"], ["ms", "m"], ["s", "s"]]};
-let unitBar = null;
+let unitBar = null, unitInput = null, unitWatch = null;
+// the keys belong to the box that has the focus: a box that was rebuilt under them (the panels redraw as the radio changes) or
+// left some other way never says it lost the focus, so while they are up the focus is looked at
+function hideUnitBar() {
+    if (unitBar) unitBar.hidden = true;
+    unitInput = null;
+    if (unitWatch) { clearInterval(unitWatch); unitWatch = null; }
+}
 function showUnitBar(input, unit) {
+    unitInput = input;
+    if (!unitWatch) unitWatch = setInterval(() => { if (!unitInput || !unitInput.isConnected || document.activeElement !== unitInput) hideUnitBar(); }, 200);
     if (!unitBar) {
         unitBar = el("div", {className: "unit-bar", role: "toolbar", "aria-label": "units"});
         unitBar.onmousedown = unitBar.onpointerdown = (ev) => ev.preventDefault(); // the field keeps the focus
@@ -380,7 +392,7 @@ function stepQuantity(input, dir, ev) {
 function quantity(input, unit) {
     if (!UNIT_KEYS[unit]) return;
     input.addEventListener("focus", () => showUnitBar(input, unit));
-    input.addEventListener("blur", () => { if (unitBar) setTimeout(() => { if (document.activeElement !== input) unitBar.hidden = true; }, 150); });
+    input.addEventListener("blur", () => setTimeout(() => { if (unitInput === input && document.activeElement !== input) hideUnitBar(); }, 150));
     input.addEventListener("keydown", (ev) => {
         if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && stepQuantity(input, ev.key === "ArrowUp" ? 1 : -1, ev)) ev.preventDefault();
     });
@@ -404,7 +416,15 @@ function fieldInput(inputId, f, send_) {
     input.id = inputId;
     commitOn(input, f, send_);
     const label = el("label", {htmlFor: input.id, textContent: f.label});
-    if (f.help) label.title = f.help;
+    const name = el("div", {className: "opt-name"}, label);
+    const extra = [];
+    if (f.help) { // what it does, readable without a hover (a phone): a ? that opens the sentence under the row
+        label.title = f.help;
+        const doc = el("div", {className: "opt-doc muted", textContent: f.help, hidden: true});
+        name.append(el("button", {type: "button", className: "opt-help", textContent: "?", title: "what this does", "aria-label": `what ${f.label} does`,
+            onclick: () => { doc.hidden = !doc.hidden; }}));
+        extra.push(doc);
+    }
     if (f.auto && f.kind === "text") { // Auto / Manual: on = the plot chooses, off = the value typed
         const btn = el("button", {type: "button", className: "auto-btn", textContent: "Auto", id: `${inputId}-auto`,
             onclick: () => {
@@ -412,9 +432,9 @@ function fieldInput(inputId, f, send_) {
                     if (input.dataset.last) send_(input.dataset.last); else { input.value = ""; input.focus(); }
                 } else send_("auto");
             }});
-        return el("div", {className: "control-group has-auto"}, label, input, btn);
+        return el("div", {className: "control-group has-auto"}, name, input, btn, ...extra);
     }
-    return el("div", {className: "control-group"}, label, input);
+    return el("div", {className: "control-group"}, name, input, ...extra);
 }
 
 function buildField(id, f, p) {
@@ -462,6 +482,7 @@ function applyFrame(data) {
         const rt = runtime[id] || (state && state.plots[id] ? (runtime[id] = newRuntime(id)) : null);
         if (!rt) continue;
         rt.frame = frame;
+        for (const axis of frame.axes) if (axis.surface) axis.surface.bytes = axis.surface.data; // a 3d surface's heights
         if (!rt.container) { // its box is built when it is shown, from this frame
             frame.axes.forEach((axis, i) => { if (axis.image) applyImage(rt, i, axis.image); });
             continue;
@@ -471,7 +492,6 @@ function applyFrame(data) {
         if (pt) pt.textContent = `${frame.title && frame.title !== name ? frame.title + "  " : ""}${(frame.ptime * 1000).toFixed(1)} ms`;
         frame.axes.forEach((axis, i) => {
             if (axis.image) applyImage(rt, i, axis.image);
-            if (axis.surface) axis.surface.bytes = axis.surface.data; // a 3d surface's heights
         });
         applyReadout(rt, frame.readout || []);
         if (id === selected && state) updateMeasBar(state); // the RBW it measured with
@@ -486,30 +506,44 @@ function applyFrame(data) {
 function applyTable(rt, table) {
     const p = state && state.plots[rt.id];
     const marks = new Set(((p && p.markers) || []).map((m) => m.id)); // rows of a marker get its ✕
-    const key = JSON.stringify([table, [...marks]]);
-    if (rt.tableKey === key) return;
-    rt.tableKey = key;
-    rt.table.hidden = !table || !table.rows.length;
-    if (rt.table.hidden) { rt.table.replaceChildren(); rt.tableRows = {}; return; }
+    const hide = () => { rt.table.hidden = true; rt.table.replaceChildren(); rt.tableRows = {}; rt.tableShape = null; };
+    if (!table || !table.rows.length) return hide();
     const groups = [];
     for (const r of table.rows) {
         if (r.id || !groups.length) groups.push({id: r.id, rows: []});
         groups[groups.length - 1].rows.push(r);
     }
+    // a marker just removed leaves at once, not with the plot's next frame (a sweep's is seconds away)
+    if (p && p.markers) for (let i = groups.length - 1; i >= 0; i--) if (groups[i].id && !marks.has(groups[i].id)) groups.splice(i, 1);
+    if (!groups.length) return hide();
     const most = {};
     for (const g of groups) most[g.id] = Math.max(g.rows.length, (rt.tableRows || {})[g.id] || 0);
     rt.tableRows = most;
-    const id = rt.id;
-    const del = (r) => el("td", {className: "mk-del"}, ...(r.id && marks.has(r.id)
-        ? [el("button", {className: "icon", textContent: "✕", title: `remove marker ${r.id}`,
-            onclick: () => plotOp("marker_del", {id, marker: r.id})})] : []));
-    const blank = () => el("tr", {className: "cont"}, el("td"), ...table.columns.map(() => el("td", {textContent: " "})));
-    const rows = groups.flatMap((g) => [
-        ...g.rows.map((r) => el("tr", {className: r.id ? "" : "cont"}, del(r), ...r.cells.map((c) => el("td", {textContent: c})))),
-        ...Array.from({length: most[g.id] - g.rows.length}, blank)]);
-    rt.table.replaceChildren(el("table", {},
-        el("thead", {}, el("tr", {}, el("th"), ...table.columns.map((c) => el("th", {textContent: c})))),
-        el("tbody", {}, ...rows)));
+    const lines = groups.flatMap((g) => [...g.rows.map((r) => ({r, cont: !r.id})),
+        ...Array.from({length: most[g.id] - g.rows.length}, () => ({r: null, cont: true}))]);
+    // the values change every frame, the rows and their ✕ seldom: rebuilding a row under the pointer between the press and the
+    // release of a click loses the click, so only a change of shape rebuilds and the values are written into the cells
+    const shape = JSON.stringify([table.columns, lines.map((l) => [l.r ? l.r.id : null, l.cont]), [...marks]]);
+    if (rt.tableShape !== shape) {
+        rt.tableShape = shape;
+        rt.table.hidden = false;
+        const id = rt.id;
+        const del = (r) => el("td", {className: "mk-del"}, ...(r && r.id && marks.has(r.id)
+            ? [el("button", {className: "icon", textContent: "✕", title: `remove marker ${r.id}`,
+                onclick: () => plotOp("marker_del", {id, marker: r.id})})] : []));
+        const rows = lines.map((l) => el("tr", {className: l.cont ? "cont" : ""}, del(l.r), ...table.columns.map(() => el("td", {textContent: " "}))));
+        rt.table.replaceChildren(el("table", {},
+            el("thead", {}, el("tr", {}, el("th"), ...table.columns.map((c) => el("th", {textContent: c})))),
+            el("tbody", {}, ...rows)));
+    }
+    const trs = rt.table.querySelectorAll("tbody > tr");
+    lines.forEach((l, i) => {
+        const tds = trs[i].querySelectorAll("td");
+        table.columns.forEach((_, c) => {
+            const text = l.r ? l.r.cells[c] : " ";
+            if (tds[c + 1].textContent !== text) tds[c + 1].textContent = text;
+        });
+    });
 }
 
 // the measurement table under the plot, rebuilt only when it changed
@@ -552,9 +586,19 @@ function applyReadout(rt, rows) {
 }
 
 // images arrive either whole, or as the newest rows of a scrolling history (newest on top)
+const MAX_COLS = 4096;
 function applyImage(rt, i, im) {
-    const bytes = im.data;
-    const w = im.cols, n = im.rows_in, h = im.scroll ? im.rows : n;
+    let bytes = im.data, w = im.cols;
+    const n = im.rows_in, h = im.scroll ? im.rows : n;
+    if (w > MAX_COLS) { // a canvas this wide draws nothing (and costs a fortune): the strongest of each few columns
+        const k = Math.ceil(w / MAX_COLS), pw = Math.ceil(w / k), pooled = new Uint8Array(pw * n);
+        for (let r = 0; r < n; r++) for (let c = 0; c < w; c++) {
+            const to = r * pw + Math.floor(c / k), v = bytes[r * w + c];
+            if (v > pooled[to]) pooled[to] = v;
+        }
+        bytes = pooled;
+        w = pw;
+    }
     let st = rt.images[i];
     if (!st || st.w !== w || st.h !== h || (im.scroll && im.clear)) {
         const canvas = document.createElement("canvas");
@@ -564,11 +608,15 @@ function applyImage(rt, i, im) {
     }
     const buf = st.buf;
     if (!im.scroll) buf.set(bytes);
-    else if (n >= h) {
-        for (let r = 0; r < h; r++) buf.set(bytes.subarray((n - 1 - r) * w, (n - r) * w), r * w);
-    } else {
-        buf.copyWithin(n * w, 0, (h - n) * w); // scroll down
-        for (let r = 0; r < n; r++) buf.set(bytes.subarray((n - 1 - r) * w, (n - r) * w), r * w);
+    else if (n) {
+        if (st.partial) buf.copyWithin(0, w); // the stand-in row goes, what is under it moves up to meet the new ones
+        if (n >= h) {
+            for (let r = 0; r < h; r++) buf.set(bytes.subarray((n - 1 - r) * w, (n - r) * w), r * w);
+        } else {
+            buf.copyWithin(n * w, 0, (h - n) * w); // scroll down
+            for (let r = 0; r < n; r++) buf.set(bytes.subarray((n - 1 - r) * w, (n - r) * w), r * w);
+        }
+        st.partial = im.partial;
     }
     const lut = lutFor(im.cmap);
     const data = new ImageData(w, h);

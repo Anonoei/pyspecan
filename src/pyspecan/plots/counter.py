@@ -60,7 +60,7 @@ class FrequencyCounter(Plot):
     def reset(self):
         super().reset()
         self.readings: deque = deque(maxlen=int(self.history))   # type: ignore  # absolute frequencies [Hz]
-        self.key = None
+        self._key = None # the block of the newest reading
 
     def render(self):
         src = self.source
@@ -73,7 +73,12 @@ class FrequencyCounter(Plot):
         if self.readings.maxlen != int(self.history): # type: ignore
             self.readings = deque(self.readings, maxlen=int(self.history)) # type: ignore
         absf = src.cf + c.freq
-        self.readings.append(absf)
+        key = (src.epoch, src.seq)
+        if key == self._key and self.readings: # the block drawn again: its reading, not another
+            self.readings[-1] = absf
+        else:
+            self.readings.append(absf)
+        self._key = key
         ppm = float(self.ppm) if str(self.ppm).strip() else None # type: ignore
         total = counter.absolute(c.sigma, absf, ppm)
         r = np.asarray(self.readings)

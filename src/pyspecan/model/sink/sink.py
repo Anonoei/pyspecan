@@ -91,7 +91,7 @@ class Sink:
     def close(self):
         """Let go of the source (a device); nothing to do by default"""
 
-    def sweep(self, freqs, count: int, offset: float = 0.0):
+    def sweep(self, freqs, count: int, offset: float = 0.0, aside: bool = False):
         """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]. offset: tune this far above each and
         shift the samples back, so the radio's DC spike is `offset` Hz off the middle of the spectrum, not on it"""
         raise NotImplementedError(f"{type(self).__name__} is not a radio")
@@ -121,15 +121,16 @@ class Sink:
         """The part of status() that changes block to block, cheap enough for every frame (None: a file)"""
         return None
 
-    def level_calibration(self) -> dict | None:
+    def level_calibration(self, channel: int | None = None) -> dict | None:
         """What pysdrlib knows of the levels at the antenna: {"offset": dB to add to dBFS for dBm there (None: not known),
         "accuracy": its standard error in dB (None: not known), "max_input_dbm": the strongest input the unit should be
-        given (None: not said)}, or None when it knows nothing (a source without a device, or an uncalibrated one)"""
+        given (None: not said)}, or None when it knows nothing (a source without a device, or an uncalibrated one).
+        channel: another one than the channel shown"""
         dev = getattr(self, "dev", None)
         if dev is None:
             return None
         try:
-            ctx = dev.get_rx_context(self.channel)
+            ctx = dev.get_rx_context(self.channel if channel is None else channel)
             offset, accuracy = ctx.antenna_level_offset, ctx.level_accuracy
             top = dev.caps.station.get("max_input_dbm")
         except Exception: # a device that can't say is one that has nothing to say

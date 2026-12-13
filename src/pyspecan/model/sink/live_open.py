@@ -123,6 +123,8 @@ class OpenRadio:
         self._opts = self._cal = self._reach = None
         self.note = ""
         self.close()
+        self.aside = None
+        self.swept_cals = {}
         self.remote = self.hosted = False
         self.antenna_auto = True # another radio picks its own port until one is chosen
         self._bandwidth = None   # the filter as set here (None: the radio's choice), see front_end
@@ -130,6 +132,7 @@ class OpenRadio:
         self.stalls = self.skipped = self.dropped = 0
         self.lag = self.clip = self.peak = 0.0
         self._next_index = self.hw_time = self.gain_frac = self.gain_db = self._idle = None
+        self.forget_gain()
         self._headroom = None # a control of the radio left
         self._notes.clear()
         if name == "none":

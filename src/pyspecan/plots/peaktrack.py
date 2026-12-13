@@ -58,7 +58,7 @@ class PeakTrack(FreqPlot):
         for i in peaks.find_peaks(y, int(self.peaks), excursion_db=float(self.excursion)): # type: ignore
             frac, level = peaks.interp(y, int(i))
             found.append((float(f[0] + frac * (f[1] - f[0])), float(level)))
-        self._t += len(src.samples) / (src.fs or 1.0)
+        self._t += self.stream_step()
         if self._log.maxlen != int(self.depth): # type: ignore
             self._log = deque(self._log, maxlen=int(self.depth)) # type: ignore
         self._log.append((self._t, found))

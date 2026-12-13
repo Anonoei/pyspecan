@@ -24,11 +24,16 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 
 - PSD: four analyzer traces, each clear/write, average, max hold, min hold, view or blank, a marker trace, detector, a
   stored reference trace and trace math ("store ref" and the `math` setting, live - ref on its own axis), and a gate
-  (`trig_mode` gated, see [below](#gated-spectrum-and-marker-trend)).
+  (`trig_mode` gated, see [below](#gated-spectrum-and-marker-trend)). With a live radio and a sweep time of 0.4 s or more (the
+  block is as long as the FFT size and `max_fft` allow), the clear/write traces are painted from the left as the block arrives.
 - Persistence, FFT, and Cepstrum ([below](#cepstrum-and-modulation)).
 - With a live radio, Sweep: a span wider than the sample rate. The radio is stepped across `start` to `stop`, the
   middle 80% of each step kept and joined into one trace with the PSD's traces and markers, then tuned back. Heavy:
-  raise its "Update every" to keep the rest of a layout live.
+  raise its "Update every" to keep the rest of a layout live. With other plots in the layout a sweep is taken in turns: **Steps a turn** (default: as many as take about 0.3 s) steps, then the other plots draw the next
+  block, then the sweep's next turn, and the sweep's frame comes when its last turn is done. **Alternate** (on) makes it one turn
+  on every other block; alone, it sweeps whole. On a radio with a receive channel that tunes on its own (`Sweep on`: auto), the sweep
+  runs on that channel (its own connector: it needs an antenna too), a turn on every block, and the streaming channel is never retuned. The readout says how far it has got (`Progress`, 23/79 steps), and a Sweep draws the
+  steps measured so far over its last trace.
 - With a live radio, **Sweep Spectrogram** (Time-frequency): a waterfall of sweeps, one row a sweep (the same `start`, `stop`,
   `frames` and `segments` as Sweep), newest on top, so a band wider than the sample rate is watched over time (the whole of
   170 to 800 MHz, for instance: `--plot "sweep spectrogram start=170M stop=800M"`). The row's bins are resampled to `cols` cells,
@@ -229,7 +234,8 @@ quadrature; blank, the readout says the reference is not stated and shows no tot
 average, the peak and minimum through the `Aperture`, the crest factor, and the average against reading. Its uncertainty is
 the scatter of a noise-like signal's average (4.34 / sqrt(bandwidth x time) dB, one sigma) with the sensor's accuracy
 added, from the radio's calibration when it gives one or `Accuracy` stated here. A file, a TCP stream or an uncalibrated radio
-reads in dBFS, and the readout says that is a ratio, not a power at an input.
+has no levels at an input: set `Cal`, or choose dBFS (a ratio to full scale). In dBm with neither, the readout says the numbers are
+not calibrated.
 
 **Lock-in** mixes the block with a reference (`Reference`; blank follows each block's strongest tone) and averages over the time
 constant `Time constant` (a boxcar): the magnitude R in dBFS and the phase, with the noise bandwidth 1 / (2 tc). A signal further
@@ -248,15 +254,15 @@ levels say and checks nothing above that: no checksum, no protocol. A unit is on
 Network is a network analyzer and a time domain reflectometer on the radio's own transmitter and receiver. Each update sends one
 chirp across `span` of the sample rate and receives it back: through a device between the transmit and receive ports (`S21 transfer`:
 gain and delay against frequency, with the coherence that says how much of what came back is the stimulus), or off a device on a
-cable through a coupler (`S11 reflection`): calibrated with a short, an open and a load (choose each in `Standard` with the standard
-connected, then `measure`), and turned into the reflection against distance, so a peak is an impedance change that far down the
+cable through a coupler (`S11 reflection`): calibrated with a short, an open and a load (connect each standard, then choose it in
+`Standard`: the next transmission is kept, and Capture takes it again; then the device and `measure`), and turned into the reflection against distance, so a peak is an impedance change that far down the
 cable from the calibration plane (`vf` is the cable's velocity factor).
 
 The band sets the resolution, `vf c / (2 B)`: a 20 MHz
 radio tells reflections apart at 6 m in a cable of 0.66.
 
 It **transmits**, so it does nothing unless the radio is started with
-`--allow-tx` and its `transmit` setting is on; cable the transmitter to the receiver or a load, keep the amplitude and the transmit
+`--allow-tx` and its `transmit` setting is on (not saved in layouts or presets: turn it on each time); cable the transmitter to the receiver or a load, keep the amplitude and the transmit
 gain low, and stay within what you are licensed for. A radio that times its transmit (`caps.timed_tx`, a USRP) sends the chirp
 at a time of its clock, which is what makes the delay the same every time. `Clean transmit` (also in Loopback) has the radio calibrate
 its transmitter first, where it can (a B2xx): the image and LO leakage drop, at the price of a short carrier pulse before the first sample.

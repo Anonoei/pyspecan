@@ -42,6 +42,7 @@ is on PyPI.
 ### Added
 
 #### Radios
+- A Sweep or Sweep Spectrogram runs on another receive channel of the radio when that channel tunes on its own (`caps.shared["freq"]` is "channel"; most radios' channels share one tuner and do not), so the channel the other plots read is not retuned and nothing waits for it. **Sweep on** (auto, or the streaming channel) says which; the readout says `Swept on: channel 1`. That channel streams from the first sweep on, at the shown channel's gain and antenna choice, with its own level calibration; it has its own connector, which needs an antenna.
 - `-d none` starts without a radio, to be picked in the view; so does finding no radio when `-d` isn't given. `--no-local` lists and opens only the radios of pysdrlib servers.
 - `--browse` (needs `pysdrlib[remote]`): listen for pysdrlib servers announcing themselves, so the radio list has the servers on the network as they come and go. No polling of the network.
 - `--device-b`: a second radio started with the first at one instant of a shared clock (pysdrlib's `RxGroup`), so the Cross Spectrum and Phase Noise cross method work with two radios as with two channels of one. Losing the common start restarts both. Tried on two simulated radios on one air only.
@@ -79,7 +80,7 @@ is on PyPI.
 - Sweep Spectrogram: a waterfall of sweeps across a band wider than the radio's sample rate (`start`, `stop` or `segments`, as Sweep).
 - Bearing: the direction of a signal from the carrier's phase between two antennas (`--pair`, `--device-b`), as a pattern over angle and a waterfall, with a calibrate action for the receivers' own phase and a warning over half a wavelength of spacing.
 - Cross Delay: the delay between two receivers (a pair or `--device-b`) by cross correlation, to a fraction of a sample, as a path difference and, with the antenna spacing, an angle of arrival. The benchmark gives its pair plots a second channel, so Cross Spectrum, Dual Gain and Cross Delay can be timed.
-- Network: a network analyzer and TDR on the radio's transmitter and receiver. S21 gain and delay (also polar), S11 calibrated with a short, open and load, shown against distance and on a Smith chart, with a window choice, a gate (the response of the reflections between two distances) and markers on the distance trace and the Smith chart (the readout's `Reflection 1` ... are numbered like the markers). `Continuous` off and a Capture action take one stimulus for each standard and re-analyse the capture with every setting. **Clean transmit** calibrates the transmitter first, where the radio can. It transmits only with `--allow-tx` and its Transmit setting on; untried on hardware.
+- Network: a network analyzer and TDR on the radio's transmitter and receiver. S21 gain and delay (also polar), S11 calibrated with a short, open and load, shown against distance and on a Smith chart, with a window choice, a gate (the response of the reflections between two distances) and markers on the distance trace and the Smith chart (the readout's `Reflection 1` ... are numbered like the markers). `Continuous` off and a Capture action take one stimulus for each standard and re-analyse the capture with every setting. **Clean transmit** calibrates the transmitter first, where the radio can. It transmits only with `--allow-tx` and its Transmit setting on, which layouts and presets do not save; untried on hardware.
 - Loopback: the radio's own transmitter and receiver as a self test, with a Run action and `--allow-tx`: response (gain against frequency), linearity (gain and SINAD against level, the 1 dB compression point) and image and LO leakage from a tone. Clean transmit as in Network. Not tried on hardware.
 - Frequency Counter (the strongest tone with its Cramer-Rao uncertainty and the reference's ppm), Power Meter (average, peak, crest, scatter and sensor accuracy in a calibrated unit) and Lock-in (R and phase at a reference, with its noise bandwidth).
 - IQ Quality: a receiver's DC offset, gain and phase imbalance and image rejection from noise (blind), or the image and LO leakage of a tone.
@@ -109,6 +110,10 @@ is on PyPI.
 - A radio on a server that wasn't started with `--allow-tx` can't transmit for the Network and Loopback plots: they say so, and the server guide too.
 
 #### Display
+- tk: the crosshair follows the pointer without the plot being drawn again, a scope's older sweeps draw faster, and a very narrow image keeps its tick labels (its y title and level scale make way).
+- On an upright phone **+ Add plot** is a **+**, in the toolbar's first row.
+- A phone on its side and a narrow touch screen (up to 900 px) get the web page's one-plot layout; on its side a phone also gives the measurement bar's and readouts' height to the plot.
+- The web page's plot Inspector and side panels use one layout: the name on the left with a ? that opens what the setting does, every value in one column that ends at the same edge, a value's Auto key inside that column, the trace table on one line a trace, and a marker's actions on their own row.
 - The grid is 10 by 10 divisions, drawn over the data (web and tk views).
 - The web page's side panel follows the signal: Source, Tuning (center, rate, antenna, band), Radio (state chips, how the gain is set: Manual, Track, Track (safe), then Auto once, the gain), Recording and Acquisition. Rarely changed controls are folded under **Expert** in each (also in the tk view and the console's `radio`), and each section stays open or folded as you left it. The calibration, cursor and analysis settings that apply to every plot are under **All plots**, folded to begin with.
 - The web page has a bar under the tabs with what is being measured (center, span, RBW, VBW, sweep, FFT size, reference level, trigger, gain, antenna), each a link to its control, and **Setup** (`o`): the signal chain from input to display, each block going to its settings. Settings the current mode does not use (a trigger's mask under free run) are greyed out with the reason, not hidden. A plot type can be dragged from **+ Add plot** onto the layout. The tk GUI has the same measurement line and a **Setup** button, the console a `setup` command.
@@ -118,7 +123,7 @@ is on PyPI.
 - A spectrum plot's traces are a table in the inspector (a row per trace: color, mode, the one markers read, and a button that starts it over), `traces` in the console.
 - **Limits**: a limit line is edited as a table of points on the web page, a **from trace** action makes a line along the trace (moved by Offset, the margin), and a limit that starts to fail says so: a message and `FAIL` in the tab's title on the web page (and a beep, when asked for in Measure), a message and the bell in tk, `CALCulate:LIMit:FAIL?` over SCPI.
 - **Setup** is editable in place: each block of the chain has its main settings in it (center, rate, FFT size and block time under Capture, each plot's trigger mode, RBW, VBW and window, the gain mode, how long is shown), on the web page and in tk; its name goes to its panel.
-- **Auto tune** (web button and `t`, `autotune` in the console): tune to the strongest signal the plot shows and let its reference level follow. tk has an **Auto tune** button too.
+- **Auto tune** (web button and `t`, `autotune` in the console): tune to the strongest signal the plot shows and let its reference level follow. tk has an **Auto tune** button too. Auto tune and a marker's **to center** are refused on a file, whose center frequency only labels its samples.
 - `--preset NAME` recalls a saved setup at launch.
 - **Measure** section in the web side panel: one-touch channel power, occupied bandwidth, ACPR, emission mask, harmonics, TOI, noise, spurs, peak table and limit line, added to the selected plot.
 - An overloaded input is marked on every plot (`Input OVERLOAD` in its readout), and a plot with limit markers says `Limits PASS` or `FAIL` in its readout and in the measurement bar.
@@ -147,14 +152,24 @@ is on PyPI.
 ### Fixed
 
 - A pysdrlib server on the same machine as pyspecan was listed twice, once by the address it was given (127.0.0.1) and once by the address it announces itself on (`--browse`), with every radio under both. One server of this machine, whichever address names it, and a radio two addresses reach (same driver and serial) is listed once.
+- A Sweep next to a Sweep Spectrogram (no other plot) swept whole, twice a block, and drew no progress. With more than one plot in the layout, sweeps are taken in turns, and several sweeps share the radio a turn a block.
+- A Sweep or Sweep Spectrogram froze every other plot for the whole sweep (about 2 s on a radio). With other plots in the layout it is now taken in turns (**Steps a turn**, about 0.3 s of steps by default), one turn on every other block (**Alternate**), so the other plots keep updating; alone it sweeps whole as before. While it is taken the plot says how far it has got (**Progress**, `23/79 steps (29%)`), a Sweep draws the steps measured so far over its last trace, and a Sweep Spectrogram shows the row so far on top of its history, the cells not swept yet at the floor.
+- With the gain tracked (`gain_mode=track`), the levels moved with every step the gain took, as much as the step: they are now put on the scale of the gain tracking began at, also inside a block.
+
+- The ✕ of a marker's row in the table under a plot did nothing on a live plot (the table was rebuilt every frame, between the press and the release of the click), and a removed marker stayed in it until the plot's next frame. The values are written into the cells, and the marker leaves at once.
+
 #### Display
 - Auto ref level could put the noise floor off screen or leave a peak above the top.
 - VBW smoothing bent the ends of a trace down.
 - Changing a setting or marker while stopped added copies of the last spectrogram row.
 
 #### Radios and web view
+- A wide Sweep or Sweep Spectrogram (a few GHz) made the page crawl: while it was swept each turn sent every bin it had measured (up to a megabyte a frame) and the whole spectrogram history. A Sweep now draws what it has in about two thousand points, and a Sweep Spectrogram sends the row it is making alone, which replaces itself and then the real one.
+- The unit keys (Hz, k, M, G) under a box stayed up when the panel redrew the box (as the radio changes), and went away with a click elsewhere. They follow the box that has the focus.
 - The web page froze when the radio stopped answering.
 - A strong out-of-band signal overloading the converter went unreported behind a DDC (still so over a server).
+- A 3D surface plot that wasn't on screen as its data came stayed blank.
+- A spectrogram of a very large FFT drew blank on the web page.
 - `--list` and the radio picker said 0 Hz for a hosted radio.
 - The console's `trigrec` command always failed.
 

@@ -176,3 +176,22 @@ def test_a_state_with_a_persistence_plot_saves():
         assert "Persistence" in c.save_state() # its drawing helper once hid the traces list a state reads
     finally:
         c.quit()
+
+def test_a_sweep_runs_on_the_other_channel_while_the_one_shown_streams():
+    model = pair()
+    try:
+        sink = model.sink
+        sink.dev.caps.shared["freq"] = "channel" # the sim's channels share a tuner: say each has its own
+        sink.set_option("gain", "0.4")
+        cf = sink.dev.get_rx_freq(channel=0)
+        assert sink.sweep_channel() == 1 and sink.next(4096)
+        out = sink.sweep([cf - 5e6, cf + 5e6], 1024, aside=True)
+        assert [f for f, _ in out] == [cf - 5e6, cf + 5e6] and set(sink.swept_cals) == {cf - 5e6, cf + 5e6}
+        assert sink.dev.rx_channels == (0, 1) and sink.dev.get_rx_freq(channel=0) == cf
+        assert sink.dev.get_rx_gain(channel=1) == pytest.approx(sink.dev.get_rx_gain(channel=0), abs=0.02)
+        dropped = sink.dropped
+        assert sink.next(4096) and len(sink.samples) == 4096 and sink.samples_b is None and sink.dropped == dropped
+        sink.set_pair(1) # chosen to be shown: no longer only for sweeps
+        assert sink.aside is None and sink.dev.rx_channels == (0, 1)
+    finally:
+        model.sink.close()

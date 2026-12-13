@@ -200,11 +200,8 @@ class Plot:
     def reset(self):
         """Drop accumulated state (holds, history)"""
 
-    def update(self) -> Frame | None:
-        """Frame for the source's current block, None while paused, without data, or on a block "Update every" skips.
-        The same block again (a redraw after a change while stopped) always renders"""
-        if not self.enabled:
-            return None
+    def skips_block(self) -> bool:
+        """"Update every" leaves this block out (counted once per block: the same block again is a redraw, which renders)"""
         every = self._cfg.get("every", 1)
         if every > 1:
             seq = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
@@ -213,9 +210,32 @@ class Plot:
                 count = self.__dict__.get("_every_count", 0)
                 self._every_count = count + 1
                 if count % every:
-                    return None
-            # the same block again is a redraw after a change: it renders, skipped or not
+                    return True
+        return False
+
+    def stream_step(self) -> float:
+        """Seconds of the stream since this was last asked: the step of its position where the source says it (blocks not
+        drawn count too: "Update every", another tab, ones skipped to stay live), else a block's length"""
+        src = self.source
+        fs = src.fs or 1.0
+        at = getattr(src, "index", None)
+        last = self.__dict__.get("_step_at")
+        self._step_at = None if at is None else (at, src.epoch)
+        if at is not None and last is not None and last[1] == src.epoch and at > last[0]:
+            return (at - last[0]) / fs
+        return len(src.samples) / fs
+
+    def update(self) -> Frame | None:
+        """Frame for the source's current block, None while paused, without data, or on a block "Update every" skips.
+        The same block again (a redraw after a change while stopped) always renders"""
+        if not self.enabled or self.skips_block():
+            return None
         return self.render()
+
+    def preview(self, samples, fraction: float) -> Frame | None:
+        """A frame while a long block is still arriving: `samples` is the part of it read so far, `fraction` how much that is of
+        the whole (0-1). None (the default): the plot has nothing to show before the block is whole"""
+        return None
 
     def render(self) -> Frame | None:
         raise NotImplementedError()

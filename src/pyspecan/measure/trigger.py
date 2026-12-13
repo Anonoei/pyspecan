@@ -144,3 +144,22 @@ def edge_hits(level: np.ndarray, threshold: float, slope: str = "rising", last: 
     up, down = over & ~prev, ~over & prev
     hit = up if slope == "rising" else down if slope == "falling" else up | down
     return hit, bool(over[-1])
+
+def held_edges(level: np.ndarray, threshold: float, need: int, slope: str = "rising", last: bool | None = None,
+               run: int = 0) -> tuple[np.ndarray, int, bool, int]:
+    """`edge_hits` for crossings that have to last: the frames `need` after whose crossing (that one included) the level is
+    still on the side it crossed to. `run` is how many frames a crossing before the block has lasted (0: none pending).
+    Returns (the frames, how many crossings there were, whether the last frame is over, the run to pass to the next block)"""
+    over = np.asarray(level) >= threshold
+    hit = np.zeros(len(over), dtype=bool)
+    crossed = 0
+    for i, now in enumerate(over.tolist()):
+        if last is not None and now != last:
+            run = 1 if slope == "either" or now == (slope == "rising") else 0
+            crossed += run
+        elif run:
+            run += 1
+        if run >= need:
+            hit[i], run = True, 0
+        last = now
+    return hit, crossed, bool(last), run

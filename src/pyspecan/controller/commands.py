@@ -120,10 +120,17 @@ class CommandMixin(Host):
         if not self.playing:
             self._step("next")
 
+    def _need_tunable(self):
+        """Tuning to what is shown needs a source that moves with it: a file's center frequency is only what its samples are
+        labelled with, so "tuning" one would show the signal somewhere else"""
+        if self.sink.SEEKABLE:
+            raise ValueError("a recording can't be tuned: its center frequency only labels its samples (set Center if it is wrong)")
+
     def auto_tune(self, pid: str | None = None) -> str:
         """One touch: tune to the strongest signal the plot `pid` (else the first frequency plot) shows, and let it choose its
         reference level again. Returns what it did"""
         with self.lock:
+            self._need_tunable()
             for p in ([pid] if pid else list(self.plots.visible())):
                 frame = self.latest.get(p)
                 for axis in (frame.axes if frame else ()):

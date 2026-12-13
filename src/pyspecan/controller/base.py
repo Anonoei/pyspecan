@@ -10,6 +10,7 @@ has to say what it can draw (FEATURES) and what to do with frames (deliver):
 Playback is either threaded (`start_stream`, for event driven views like web / tk) or
 driven by the view calling `tick()` (console).
 """
+import dataclasses
 import pathlib
 import threading
 from typing import TYPE_CHECKING
@@ -120,12 +121,17 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
             self.scpi = scpi.start(self, kwargs["scpi"])
             self.log.info("SCPI on %s:%s", *self.scpi.server_address[:2])
         self.note_factory()
-        if kwargs.get("preset"):
-            try:
-                self.recall_preset(kwargs["preset"])
-            except ValueError as e: # a setting the source would not take, a missing preset: start as asked otherwise
-                self.log.warning("preset %s: %s", kwargs["preset"], e)
-                self.message = f"preset {kwargs['preset']}: {e}"
+
+    def start_preset(self, name: str | None):
+        """Recall `--preset`, once the view's controller is whole (recalling draws, and publishes the state). A setting the
+        source would not take, or a missing preset: it starts as asked otherwise, and says so"""
+        if not name:
+            return
+        try:
+            self.recall_preset(name)
+        except ValueError as e:
+            self.log.warning("preset %s: %s", name, e)
+            self.message = f"preset {name}: {e}"
 
     # what the controller owns is read only: a view changes it through the controller's methods, under `lock`
     @property
@@ -316,16 +322,16 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
 
     def render(self) -> dict:
         """The plots' frames for the current block, kept as each one's latest"""
+        self.source.playing = self.playing
         frames = self.plots.update(self.report_error)
         overload = getattr(self.sink, "overload", None)
-        if callable(overload) and overload(): # on the plots too, where the trace is read
-            for frame in frames.values():
-                frame.readout.append(("Input", "OVERLOAD"))
+        over = [("Input", "OVERLOAD")] if callable(overload) and overload() else [] # on the plots too, where the trace is read
         for pid, frame in frames.items(): # all the plot's limits in one word, where the trace is read
             plot = self.plots.plots.get(pid)
             verdict = plot.markers.overall() if plot is not None and plot.MARKERS else None
-            if verdict:
-                frame.readout.append(("Limits", verdict))
+            added = over + ([("Limits", verdict)] if verdict else [])
+            if added: # on a copy: a plot may keep its frame, to draw over (a sweep's progress)
+                frames[pid] = dataclasses.replace(frame, readout=[*frame.readout, *added])
         self.latest.update(frames)
         for pid in [p for p in self.latest if p not in self.plots.plots]: # removed plots
             del self.latest[pid]
@@ -466,6 +472,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
             raise ValueError(f"{mid} has no position yet: step or play first")
         f, level = markers.positions[mid]
         if action == "to center":
+            self._need_tunable()
             self.setting("cf", f)
         else:
             self.set_plot(pid, "ref_level", f"{level:.1f}")
