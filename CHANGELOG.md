@@ -8,23 +8,24 @@ is on PyPI.
 
 ### Highlights
 
-- Needs pysdrlib 0.10.0. `auto` gain now aims for SNR, and a radio on a server is only watched without `--claim`.
+- Needs pysdrlib 0.11.0. `auto` gain now aims for SNR, and a radio on a server is only watched without `--claim`.
 - Two radios on one clock (`--device-b`) for Cross Spectrum, Phase Noise cross, and the new Bearing and Cross Delay.
 - Network (analyzer and TDR) and Loopback on the radio's own transmitter, and Sweep Spectrogram across a band wider than the sample rate.
 - Time-frequency views (Spectrogram Slices, Delta, Decay, Occupancy Map, Peak Track, Modulation Map, Floor Trend), camera presets for the 3D plots, and Cepstrum.
 - Real-time triggers (periodic, edge, density), settling time and multicarrier ACLR.
 - Spectrogram color levels with a level scale and a time axis, flatness correction, and a better auto ref level.
 - Gapless panning, LO offset, antenna `auto`, starting without a radio, and `--browse` for servers on the network.
+- The radio list keeps itself current: plug a radio in or out and every view shows it.
 - Docker images and compose files in `docker/`.
 
 ### Upgrading
 
-- Install pysdrlib 0.10.0 or later (on a pysdrlib server too) and, for the DSP plots, rpps 0.10.1 or later. `--browse` needs `pysdrlib[remote]`.
+- Install pysdrlib 0.11.0 or later (on a pysdrlib server too) and, for the DSP plots, rpps 0.10.1 or later. `--browse` needs `pysdrlib[remote]`.
 
 ### Breaking
 
 #### Radios
-- pyspecan needs pysdrlib 0.10.0 or newer, on a pysdrlib server too.
+- pyspecan needs pysdrlib 0.11.0 or newer, on a pysdrlib server too.
 - A radio on a pysdrlib server is only watched, not taken, unless you give `--claim` (or press Take control in the web view).
 - A frequency the radio can't tune is refused, not moved to the nearest, at `--cf`, on a retune and in a Sweep or EMI Scan.
 - `--gain auto` (**Auto gain**, the overload badge) is the least gain with about the best SNR. For the highest that
@@ -44,6 +45,7 @@ is on PyPI.
 #### Radios
 - A Sweep or Sweep Spectrogram runs on another receive channel of the radio when that channel tunes on its own (`caps.shared["freq"]` is "channel"; most radios' channels share one tuner and do not), so the channel the other plots read is not retuned and nothing waits for it. **Sweep on** (auto, or the streaming channel) says which; the readout says `Swept on: channel 1`. That channel streams from the first sweep on, at the shown channel's gain and antenna choice, with its own level calibration; it has its own connector, which needs an antenna.
 - `-d none` starts without a radio, to be picked in the view; so does finding no radio when `-d` isn't given. `--no-local` lists and opens only the radios of pysdrlib servers.
+- The radio list keeps itself current (pysdrlib's `RadioBrowser`): a radio plugged in or taken out, here or on a server, shows in the picker without asking, playing or not.
 - `--browse` (needs `pysdrlib[remote]`): listen for pysdrlib servers announcing themselves, so the radio list has the servers on the network as they come and go. No polling of the network.
 - `--device-b`: a second radio started with the first at one instant of a shared clock (pysdrlib's `RxGroup`), so the Cross Spectrum and Phase Noise cross method work with two radios as with two channels of one. Losing the common start restarts both. Tried on two simulated radios on one air only.
 - The radio's own account of itself (clock source, reference and LO locks, temperature, transmitter calibration, from `Device.status`) beside its name in the web view, and in the console's `radio`.

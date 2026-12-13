@@ -300,9 +300,9 @@ function applyRadioLive(r) {
         level.classList.toggle("hot", !!r.overload);
         $("lbl-meter").textContent = `${r.peak_dbfs.toFixed(0)} dBFS`;
     }
-    if (r.servers !== undefined && r.servers !== lastServers) { // a pysdrlib server came or went (--browse): the radio list is asked for, once
-        const first = lastServers === null;
-        lastServers = r.servers;
+    if (r.radios_seen !== undefined && r.radios_seen !== lastRadios) { // a radio or a server came, went or changed: the list is asked for, once
+        const first = lastRadios === null;
+        lastRadios = r.radios_seen;
         if (!first) loadRadios();
     }
     if (r.gain_db != null) lastGainDb = r.gain_db;
@@ -325,7 +325,7 @@ function healthChips(r) {
     if (r.lag > 0.1) chips.push(chip(`${Math.round(r.lag * 1000)} ms behind`, "warn", "how far behind the radio the display is"));
     return chips;
 }
-let lastServers = null; // the sink's count of changes to the servers on the network
+let lastRadios = null; // the sink's count of changes to the servers on the network
 async function loadRadios() {
     try {
         const res = await fetch("/api/radios");

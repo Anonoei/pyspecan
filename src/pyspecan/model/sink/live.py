@@ -1,5 +1,5 @@
 import atexit
-import dataclasses
+import threading
 import time
 from collections import deque
 from typing import TYPE_CHECKING, cast
@@ -8,13 +8,12 @@ import numpy as np
 import pysdrlib
 from pysdrlib import err as _err
 from pysdrlib import options as _options
-from pysdrlib.base.gain import CLIP_LEVEL
 
 from .live_capture import RadioCapture
 from .live_group import GroupEvents
 from .live_open import OpenRadio
 from .live_status import RadioStatus
-from .radios import SERVERS_ENV, browse, parse_servers
+from .radios import SERVERS_ENV, parse_servers
 from .sink import Sink
 
 if TYPE_CHECKING:
@@ -41,7 +40,7 @@ def args_live(sink):
     sink.add_argument("--serial-b", default=None, metavar="SERIAL", help="the serial of --device-b, when there are several of its kind")
     sink.add_argument("--group-clock", default=None, metavar="SOURCE", help="the clock source both radios of --device-b are set to (external: a shared reference); left as it is by default")
     sink.add_argument("--group-hardware", action="store_true", help="let --device-b start real radios together (pysdrlib's group refuses hardware otherwise): their clocks must be shared (reference and PPS) or the start fails")
-    sink.add_argument("--browse", action="store_true", help="listen for pysdrlib servers announcing themselves on the network (needs pysdrlib[remote], zeroconf) and keep the radio list's servers current as they come and go: nothing asks the network again and again. Also lists the ones given with --servers")
+    sink.add_argument("--browse", action="store_true", help="also list the radios of pysdrlib servers that announce themselves on the network (needs pysdrlib[remote], zeroconf), beside those of --servers")
     sink.add_argument("--claim", action="store_true", help="take control of a radio on a server (tune it, start it): of a hosted one that is free, and keep one opened through it; without it you only watch")
     sink.add_argument("--no-local", action="store_true", help="don't look for radios attached to this machine (USB discovery): --list, the radio picker and a start with no -d have the servers' only; -d naming one still opens it")
     sink.add_argument("--servers", default=None, help=f"known pysdrlib servers, comma separated (radiohost, host:5556, tcp://host:port): with no -d and no radio attached here the first usable one is picked, --list and the radio picker show theirs (default: ${SERVERS_ENV}, else $PYSDRLIB_SERVERS)")
@@ -50,12 +49,13 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "antenna_auto", "changed", "swept_clipped", "swept_cals", "channel", "pair", "aside", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_gain_ref", "_gain_now", "_gain_tracks", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_headroom", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "browse", "_browser", "advertised", "servers_seen"
+        "changed", "swept_clipped", "swept_cals", "channel", "pair", "aside", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_gain_ref", "_gain_tracks", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "browse", "_radio_watch", "_radio_watch_of", "_radio_watch_lock"
     )
     EVENTS_KEEP = 50  # events kept for the views
     EVENT_KINDS = frozenset({"loss", "overload", "stall", "locked", "unlocked"}) # what `on_event` is asked for: the setting kinds come with the blocks (RxMeta.events)
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
+    RADIOS_WAIT = 10.0 # [s] most waited for a look at the radios and servers
     OPTIONS_TTL = 2.0 # [s] a radio on a server answers each control with a round trip: asked again only when this old
     GAPLESS_READ_S = 0.5 # [s] most samples read at once when gapless (what is queued beyond waits for the next read)
     def __init__(self, model, **kwargs):
@@ -78,7 +78,6 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self.peak = 0.0       # its largest I or Q, a fraction of full scale
         self.gain_db = None   # the radio's total gain at the last block
         self.forget_gain()
-        self._headroom: float | None = None # dB the gain tracking stays under the gain found (None: pysdrlib's, 6 dB where the signal comes and goes)
         self._notes: dict[str, str] = {} # control -> what it was asked for against what the radio chose, while they differ
         self._opts = None     # (time, options) of the radio's controls: asked of the radio at most every OPTIONS_TTL s, and after a change
         self._cal = None      # what pysdrlib says of the levels at the antenna, until the tuning or a control changes it
@@ -99,11 +98,9 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         if self.device_b and (self.channel != 0 or self.pair is not None):
             raise ValueError("--device-b takes channel 0 of each radio: not with --channel or --pair")
         self.browse = bool(kwargs.get("browse", False))
-        self.advertised: list[str] = [] # servers heard announcing themselves (`--browse`)
-        self.servers_seen = 0 # how often that list changed: a view that sees it move asks for the radios
-        self._browser = browse(self._advertised) if self.browse else None
-        if self._browser is not None:
-            atexit.register(self._stop_browse)
+        self._radio_watch = None # pysdrlib's RadioBrowser (see `_watching_radios`): from the start with --browse, else once asked
+        self._radio_watch_of = None # the servers it was last given
+        self._radio_watch_lock = threading.Lock()
         self.events: deque = deque(maxlen=self.EVENTS_KEEP) # what the radios told us: (time, kind, detail), the newest last
         self.unlocked: dict[int, str] = {} # radio (id) -> what it says is not locked (a reference clock, the synthesizers), until it is again
         self.overloads = 0    # blocks the converter reached full scale in, as the radio reported them
@@ -112,7 +109,6 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self.lag = 0.0        # [s] how far behind the radio the last block was
         self.skipped = 0      # samples skipped to show the newest (queued while busy, or from before a retune)
         self.retuned = False  # the radio was tuned elsewhere and this sink followed
-        self.antenna_auto = True # the frequency picks the antenna port (pysdrlib's "auto"), until a port is chosen here
         self.changed = False  # the radio switched its antenna port or gain by itself: the views show the new one
         self.swept_clipped: list[tuple[float, float]] = [] # [(frequency, share at full scale)] of the steps of the last sweep() that clipped
         self.swept_cals: dict[float, dict | None] = {}     # the other channel's level calibration at each step of an aside sweep
@@ -129,6 +125,9 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self._starting = True # what the command line asks for is an error when the radio cannot do it
         self.set_device(device) # type: ignore
         self._starting = False
+        if self.browse: # listening from the start: a server is in the list by the time it is asked for
+            self._watching_radios(block=False)
+            atexit.register(self._stop_watching_radios)
 
     def show(self, ind=2):
         print(" "*ind + self.name)
@@ -181,6 +180,11 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         return self.dev.is_controller if self.dev is not None else not self.remote
 
     def close(self):
+        """Stop looking for radios and let go of the device"""
+        self._stop_watching_radios()
+        self._close_device()
+
+    def _close_device(self):
         """Let go of the device. A radio a server already hosted is detached from, so it stays open there for others"""
         self.stop_record()
         self._unlisten()
@@ -191,12 +195,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         try:
             if self.remote and self.hosted:
                 cast("RemoteDevice", dev).detach() # gives up control, which stops what this program started
-            else:
-                if self.remote and not self.controlling: # one we opened, closing it takes its control back
-                    try:
-                        cast("RemoteDevice", dev).claim()
-                    except Exception as e: # somebody else's now: still disconnected from below
-                        self.log.warning("closing the device: %s", e)
+            else: # one we opened: closing it takes its control back, if it was released
                 if dev.state["rx"] and self.controlling:
                     dev.stop_rx()
                 dev.close()
@@ -243,9 +242,6 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             return fs # kept for the radio chosen next
         self._need_control()
         got = self.dev.set_rx_sample_rate(fs, channel=self.channel, flush=True)
-        if abs(self.dev.get_rx_freq(channel=self.channel) - self._cf) > 1.0: # panned further than the DDC reaches at this rate
-            self.dev.set_rx_freq(self._cf, channel=self.channel, flush=True)
-            self.adopt(cf=self.dev.get_rx_freq(channel=self.channel))
         self._reread()
         self._reach = None
         self._regroup()
@@ -256,16 +252,14 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         if self.dev is None:
             return cf
         self._need_control()
-        got = self._pan(cf)
-        if got is None:
-            got = self.dev.set_rx_freq(cf, channel=self.channel, flush=True)
+        got = float(self.dev.tune_rx(cf, channel=self.channel)) # the DDC where the captured band reaches (no gap), else a retune
         self._reread() # the level offset, and on some radios the gain ranges, depend on where it is tuned
         self._regroup()
         return got
 
     def forget_gain(self):
         """The gain was set (not by tracking): the scale tracked blocks are put on starts again at the gain it is now"""
-        self._gain_ref = self._gain_now = self._gain_tracks = None
+        self._gain_ref = self._gain_tracks = None
 
     def _tracks_gain(self) -> bool:
         """The radio is tracking the gain (it changes it between blocks, and inside one): levels are then put on one scale"""
@@ -276,60 +270,27 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
                 self._gain_tracks = False
         return self._gain_tracks
 
-    def _on_one_gain(self, x, events, shown: int):
-        """What the radio received at the gain it had, scaled to the gain tracking began at: a signal that stays does not move
-        the trace as the gain follows it. `events`: what the block says changed (a gain event: the total gain from its offset on,
-        which is in the block as read, `shown` samples of it were dropped)"""
+    def _on_one_gain(self, block, meta, shown: int):
+        """The block as received (`meta` its RxMeta), its first `shown` samples dropped, scaled to the gain tracking began at: a
+        signal that stays does not move the trace as the gain follows it (pysdrlib's `put_on_gain`). A copy where anything is
+        scaled: `block` stays as received, for the peak, the clipping and a recording"""
         if not self._tracks_gain():
-            self._gain_ref = self._gain_now = None
-            return x
+            self._gain_ref = None
+            return block[shown:]
         if self._cal is None:
             self._cal = self.level_calibration() or {}
-        if self._cal.get("offset") is not None: # a radio that knows its levels at the antenna says them for the gain it has now
-            self._gain_ref = self._gain_now = None
-            return x
-        if self._gain_now is None:
-            self._gain_now = self._gain_ref = float(cast("float", self.dev.get_rx_gain_db(channel=self.channel)))
-        changes = sorted((int(ev.offset or 0), float(cast("float", ev.value))) for ev in events
-                         if ev.kind == "gain" and ev.channel == self.channel and isinstance(ev.value, (int, float)))
-        ref, now = cast("float", self._gain_ref), cast("float", self._gain_now)
-        if not changes and now == ref:
-            return x
-        out = np.array(x, copy=True)
-        at, gain = 0, now
-        for offset, new in [*changes, (shown + len(x), now)]:
-            end = max(0, min(len(x), offset - shown))
-            if end > at:
-                if gain != ref:
-                    out[at:end] *= np.float32(10 ** ((ref - gain) / 20))
-                at = end
-            gain = new
-        self._gain_now = changes[-1][1] if changes else now
-        return out
+        if self._cal.get("offset") is not None or meta.gain_start_db is None: # a radio that knows its levels at the antenna says them for the gain it has now
+            self._gain_ref = None
+            return block[shown:]
+        if self._gain_ref is None:
+            self._gain_ref = meta.gain_end_db
+        return self.dev.put_on_gain(block, meta, self._gain_ref)[shown:]
 
     def _reread(self):
         """The radio's gain or tuning moved: its controls, levels and gain are asked of it again"""
         self._opts = self._cal = None
         self._gain_tracks = None
         self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
-
-    def _pan(self, cf) -> float | None:
-        """Move the centre to `cf` with the DDC where the captured band reaches it: no retune, so no synthesizer wait and
-        no gap in the samples. None: out of its reach, no DDC to do it, or the LO is kept off the center (`lo_offset`,
-        which panning would undo): the caller retunes the radio"""
-        try:
-            span = self.dev.get_rx_offset_range(channel=self.channel)
-            if not span or self.dev.get_rx_lo_offset(channel=self.channel):
-                return None
-            offset = self.dev.get_rx_offset(channel=self.channel) + cf - self.dev.get_rx_freq(channel=self.channel)
-            if not span[0] <= offset <= span[1]:
-                return None
-            self.dev.set_rx_offset(offset, channel=self.channel, flush=True)
-        except _err.NotSupported:
-            return None
-        if self.antenna_auto and len(self.dev.rx_antennas(self.channel)) > 1: # only a retune picks a port by itself
-            self.dev.set_rx_antenna("auto", channel=self.channel)
-        return float(self.dev.get_rx_freq(channel=self.channel))
 
     PART_MIN = 0.4  # [s] a block this long is read in parts, each shown as it comes (a sweep time of a second, say)
     PART_S = 0.1    # [s] one part
@@ -347,15 +308,11 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             if block is None:
                 block = np.empty(count, dtype=x.dtype) # filled as the parts come, a preview is the front of it
             block[done:done + len(x)] = x
-            metas.append((done, meta))
+            metas.append(meta)
             done += len(x)
             if done < count:
                 part(block[:done], done / count)
-        first = metas[0][1]
-        gaps = tuple((at + off, n) for off, m_ in metas for at, n in m_.gaps)
-        events = tuple(dataclasses.replace(ev, offset=ev.offset + off) for off, m_ in metas for ev in m_.events)
-        over = [m_.overload for _, m_ in metas if m_.overload is not None]
-        return block[:done], dataclasses.replace(first, count=done, gaps=gaps, events=events, overload=max(over) if over else None)
+        return block[:done], pysdrlib.RxMeta.join(metas)
 
     def next(self, count: int, part=None):
         """Read one block: the newest `count` samples at the radio's current settings (pysdrlib's read(latest=True)
@@ -369,7 +326,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             n = max(count, min(self.dev.wait_available(0, channel=self.channel), int((self.GAPLESS_READ_S if self.gapless else self.RECORD_READ_S) * fs))) if drain else count
             try:
                 if self.group is not None:
-                    got = self._read_group(count, timeout)
+                    got = self._read_group(count, timeout, latest=not drain)
                     if got is None: # both were started again: read from there (False would end playback, as a file's end does)
                         if attempt < 3:
                             continue
@@ -419,7 +376,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
                     continue
             self.lag = max(0.0, time.monotonic() - meta.time - n/fs) if meta.time else 0.0
             shown = 0 if self.gapless else n - count # the newest `count` are shown (gapless: all of it, so every frame is seen)
-            x = x[shown:]
+            block, x = x, x[shown:]
             if xb is not None and meta_b is not None:
                 xb = xb[shown:]
                 self.gain_offset_b = self._gain_offset(meta.gain_db, meta_b.gain_db)
@@ -427,8 +384,8 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
                 self.gain_offset_b = None
             floats = x.view(np.float32) # I and Q alike: the largest of either, with no temporary arrays
             self.peak = float(max(floats.max(), -floats.min())) if len(x) else 0.0
-            clip = float(pysdrlib.clip_fraction(x)) if self.peak >= CLIP_LEVEL else 0.0 # nothing can clip under it
-            x = self._on_one_gain(x, events, shown)
+            clip = float(pysdrlib.clip_fraction(x)) if self.peak >= pysdrlib.CLIP_LEVEL else 0.0 # nothing can clip under it
+            x = self._on_one_gain(block, meta, shown)
             # behind a DDC the output hides a strong out-of-band signal that overloads the converter: meta.overload sees it
             self.clip = max(clip, meta.overload or 0.0)
             self.gain_db = meta.gain_db
@@ -473,15 +430,9 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self.channel, self.pair, self.aside = channel, pair, None
         try:
             if running:
-                self.dev.stop_rx()
-                self.dev.start_rx(channels=self._streamed())
+                self.dev.set_rx_channels(self._streamed()) # puts the stream back as it was if the radio refuses
         except Exception:
             self.channel, self.pair, self.aside = old
-            if running:
-                try:
-                    self.dev.start_rx(channels=self._streamed())
-                except Exception as e: # nothing more can be done: reading says so
-                    self.log.warning("the stream could not be started again: %s", e)
             raise
 
     def set_channel(self, channel: int):
@@ -519,9 +470,15 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         port = "auto" if port in (None, "", "auto") else port
         self.log.debug("set_rx_antenna(%s)", port)
         self.dev.set_rx_antenna(port, channel=self.channel)
-        self.antenna_auto = port == "auto"
         self.adopt(cf=self.dev.get_rx_freq(self.channel))
         self._opts = self._cal = self._reach = None
+    @property
+    def antenna_auto(self) -> bool:
+        """The frequency picks the antenna port (the default, "auto"), until a port is chosen"""
+        try:
+            return self.dev is None or bool(self.dev.is_rx_antenna_auto(self.channel))
+        except Exception:
+            return True
     def take_changed(self) -> bool:
         """Did the radio change a setting the views show by itself (the antenna port, the gain)"""
         r, self.changed = self.changed, False

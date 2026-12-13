@@ -28,7 +28,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 keywords = ["sdr", "spectrum-analyzer", "signal-analysis", "specan", "hackrf", "rtl-sdr", "usrp", "scpi"]
-dependencies = ["numpy>=2.0", "pysdrlib>=0.10.0"]
+dependencies = ["numpy>=2.0", "pysdrlib>=0.11.0"]
 
 [project.optional-dependencies]
 tk = ["matplotlib"]

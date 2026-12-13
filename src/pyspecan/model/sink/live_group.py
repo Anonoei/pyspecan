@@ -1,12 +1,15 @@
 """The second radio of a group and what radios report: `SinkLive`'s mixin for `--device-b` (two radios started at one instant of
 their shared clock, read together) and for the radio's events (`on_event`: losses, overloads, a stalled stream, a lock lost or
-regained, heard as they happen rather than asked for) and the servers a `--browse` hears come and go. It uses what `SinkLive` holds
+regained, heard as they happen rather than asked for), and the radios and servers there are (pysdrlib's
+`RadioBrowser`). It uses what `SinkLive` holds
 (`dev`, `dev_b`, `group`, `events`, ...); nothing here is used on its own."""
 import time
 from typing import TYPE_CHECKING, Any
 
 import pysdrlib
 from pysdrlib import devices as _devices
+
+from .radios import addresses
 
 
 class GroupEvents:
@@ -17,6 +20,13 @@ class GroupEvents:
         @property
         def name(self) -> str: ...  # type: ignore[empty-body]
         dc_block: bool
+        local: bool
+        browse: bool
+        server: Any
+        servers: list[str]
+        _radio_watch: Any
+        _radio_watch_of: Any
+        _radio_watch_lock: Any
         open_args: Any
         device_b: Any
         serial_b: Any
@@ -70,24 +80,36 @@ class GroupEvents:
         """The first radio was tuned: the second follows and both start again together"""
         if self.group is None or self.dev_b is None:
             return
-        self.group.stop()
-        self.dev_b.set_rx_sample_rate(self.dev.get_rx_sample_rate(channel=0), channel=0, flush=True)
-        self.dev_b.set_rx_freq(self.dev.get_rx_freq(channel=0), channel=0, flush=True)
-        self.group.start(lead=self.GROUP_LEAD)
+        self.group.tune(freq=self.dev.get_rx_freq(channel=0), rate=self.dev.get_rx_sample_rate(channel=0), lead=self.GROUP_LEAD)
         self._next_index = None
 
-    def _advertised(self, found: list[str]):
-        """The servers on the network changed (on the browser's thread)"""
-        self.advertised = list(found)
-        self.servers_seen += 1
+    def _watching_radios(self, block: bool = True):
+        """pysdrlib's `RadioBrowser` on the radios here (unless --no-local), the servers known and, with --browse, those that
+        announce themselves. It keeps the list, and its `revision` moves when a radio or a server comes, goes or changes.
+        block False: don't wait for the first look"""
+        servers = addresses(self.server, self.servers)
+        with self._radio_watch_lock:
+            watch = self._radio_watch
+            if watch is None:
+                watch = self._radio_watch = pysdrlib.RadioBrowser(servers=servers, local=self.local, announced=self.browse, block=block)
+            elif servers != self._radio_watch_of: # a radio was opened on a server not known before, or left
+                watch.set_servers(servers)
+            self._radio_watch_of = servers
+        if block:
+            watch.wait(self.RADIOS_WAIT)
+        return watch
 
-    def _stop_browse(self):
-        browser, self._browser = self._browser, None
-        if browser is not None:
-            try:
-                browser.close()
-            except Exception as e:
-                self.log.debug("closing the server browser: %s", e)
+    @property
+    def radios_seen(self) -> int:
+        """Moves when the list of radios and servers does: a view that sees it move asks for the radios"""
+        watch = self._radio_watch
+        return 0 if watch is None else watch.revision
+
+    def _stop_watching_radios(self):
+        with self._radio_watch_lock:
+            watch, self._radio_watch = self._radio_watch, None
+            if watch is not None:
+                watch.close()
 
     def _listen(self, dev):
         """Hear what the radio reports (losses, overloads, a stalled stream, a lock lost or regained) as it happens, in the thread that reads it:
@@ -123,17 +145,14 @@ class GroupEvents:
             self.note = f"the stream stalled: {ev.detail}"
             self.log.warning(self.note)
 
-    def _read_group(self, count: int, timeout: float):
-        """The next `count` samples of both radios of a group, aligned: ((x, xb), (meta, meta_b)). What queued up beyond a
-        second is read from both and left out (the same amount, so they stay aligned), the show goes on from the newest. None
+    def _read_group(self, count: int, timeout: float, latest: bool = True):
+        """The next `count` samples of both radios of a group, aligned: ((x, xb), (meta, meta_b)). latest: the newest, what
+        queued up is left out of both by the same time, so they stay aligned. None
         when they lost their alignment: both are started again (the block is not shown)"""
-        group, fs, dev_b = self.group, float(self._Fs), self.dev_b
-        assert group is not None and dev_b is not None
-        ahead = min(self.dev.wait_available(0, channel=0), dev_b.wait_available(0, channel=0)) - count
-        if ahead > fs:
-            group.read(int(ahead - 0.1 * fs), timeout=timeout)
-            self.skipped += int(ahead - 0.1 * fs)
-        got = group.read(count, timeout=timeout)
+        group = self.group
+        assert group is not None
+        got = group.read(count, timeout=timeout, latest=latest)
+        self.skipped += got.skipped[0] if got.skipped else 0
         if not got.ok:
             self.dropped += sum(len(m.gaps) for m in got.meta)
             self.note = "the two radios lost their common start: both are started again"

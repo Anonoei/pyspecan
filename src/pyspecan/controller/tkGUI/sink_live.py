@@ -14,7 +14,7 @@ class SinkLive(Sink):
         self.choices: dict[str, str | None] = {} # label -> what set_device takes
         self.antennas: dict[str, str] = {} # label -> antenna port
         self.option_keys: list = [] # what the option rows were built for
-        self.servers_seen = None # the sink's count of changes to the servers on the network: the list is made again when it moves
+        self.radios_seen = None # the sink's count of changes to the radios and servers there are: the list is made again when it moves
         self.option_shown: dict = {} # key -> what the row says, so only a change is sent
         self.fetched: list | None = None # what the background listing found, taken by the next draw (the window's thread)
         self.fetching = False
@@ -58,11 +58,11 @@ class SinkLive(Sink):
     def draw_cl(self):
         v = self.ctrl.view
         radio = self.ctrl.sink.status() or {}
-        servers = radio.get("servers")
-        if servers != self.servers_seen:
-            first, self.servers_seen = self.servers_seen is None, servers
+        seen = radio.get("radios_seen")
+        if seen != self.radios_seen:
+            first, self.radios_seen = self.radios_seen is None, seen
             if not first:
-                self.list_radios_later() # a pysdrlib server came or went (--browse)
+                self.list_radios_later() # a radio or a server came, went or changed
         if self.fetched is not None:
             radios, self.fetched = self.fetched, None
             self.show_radios(radios)

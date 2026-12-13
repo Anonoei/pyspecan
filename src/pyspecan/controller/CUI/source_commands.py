@@ -55,7 +55,7 @@ class SourceCommands(Host):
 
     def cmd_radios(self, args):
         live = self.sink.live_status() if hasattr(self.sink, "live_status") else None
-        self.servers_listed = live.get("servers") if live else None # what the status line said changed is now listed
+        self.radios_listed = live.get("radios_seen") if live else None # what the status line said changed is now listed
         for r in self.radios():
             print(f"  {r['label']:<70} device {r['target']}" if r["target"] else f"  {r['label']}")
 

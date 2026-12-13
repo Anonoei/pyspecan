@@ -144,6 +144,7 @@ def test_auto_is_the_first_antenna_and_the_default(radio, monkeypatch):
     monkeypatch.setattr(live_status_mod, "radio_antennas", lambda dev, channel=0: [dict(a) for a in ports])
     picked = []
     monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
+    monkeypatch.setattr(sink.dev, "is_rx_antenna_auto", lambda channel=0: not picked or picked[-1] == "auto")
     first, *rest = sink.antennas()
     assert first["port"] == "auto" and first["selected"] and first["label"] == "auto (RX2)" and not any(a["selected"] for a in rest)
     sink.set_antenna("TX/RX")
@@ -568,25 +569,6 @@ def test_a_rate_change_keeps_the_center_panned_to(monkeypatch):
     finally:
         sink.close()
 
-def test_a_pan_lets_auto_pick_the_antenna_again(radio, monkeypatch):
-    sink, picked = radio.sink, []
-    offset = [0.0]
-    monkeypatch.setattr(sink.dev, "get_rx_offset_range", lambda channel=0: (-1e6, 1e6))
-    monkeypatch.setattr(sink.dev, "get_rx_offset", lambda channel=0: offset[0])
-    monkeypatch.setattr(sink.dev, "set_rx_offset", lambda hz, channel=0, flush=False: offset.__setitem__(0, hz))
-    monkeypatch.setattr(sink.dev, "rx_antennas", lambda channel=0: ["A", "B"])
-    monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
-    sink.set_cf(100.2e6)
-    assert picked == ["auto"]
-    sink.antenna_auto = False # a port chosen stays
-    sink.set_cf(100.3e6)
-    assert picked == ["auto"]
-
-def test_another_radio_starts_on_antenna_auto(radio):
-    radio.sink.antenna_auto = False
-    radio.sink.set_device("sim")
-    assert radio.sink.antenna_auto
-
 def test_a_watched_radio_somebody_else_took_is_still_closed(radio, monkeypatch):
     sink, closed = radio.sink, []
     class Taken:
@@ -630,101 +612,49 @@ def test_not_gapless_reads_the_newest(radio):
     sink.dev.read = read
     assert sink.next(1000) and got == [True] and not sink.gapless
 
-class _TxDev:
-    """What `stimulate` calls on a radio that transmits, recorded"""
-    def __init__(self, timed):
-        from types import SimpleNamespace
-        self.caps = SimpleNamespace(channels={"rx": 1, "tx": 1}, timed_tx=timed, timed_start=timed)
-        self.state = {"rx": True, "tx": False}
-        self.calls = []
-        self.is_controller = True
-        self.quality = "quiet"
-    def close(self):
-        pass
-    def get_tx_quality(self):
-        return self.quality
-    def set_tx_quality(self, quality):
-        self.calls.append(("set_tx_quality", quality)); self.quality = quality
-    def get_tx_sample_rate(self, ch=0):
-        return 1e6
-    def get_time(self):
-        return 10.0
-    def stop_rx(self):
-        self.calls.append("stop_rx"); self.state["rx"] = False
-    def start_rx(self, at=None, channels=None):
-        self.calls.append(("start_rx", at)); self.state["rx"] = True
-    def start_tx(self, at=None):
-        self.calls.append(("start_tx", at)); self.state["tx"] = True
-    def write(self, x, timeout=None):
-        self.calls.append(("write", len(x)))
-    def stop_tx(self, drain=False):
-        self.calls.append(("stop_tx", drain)); self.state["tx"] = False
-    def read(self, count, timeout=None, meta=False, channel=None, **kw):
-        self.calls.append(("read", count))
-        return np.zeros(count, np.complex64), RxMeta(index=0, count=count, freq=100e6, rate=1e6)
-
-@pytest.mark.parametrize("timed", [True, False])
-def test_stimulate_transmits_once_and_restarts_the_receive_stream(radio, timed):
-    sink = radio.sink
-    sink.dev = _TxDev(timed)
+def test_a_stimulus_is_pysdrlibs_and_only_with_allow_tx(radio, monkeypatch):
+    """pysdrlib times the burst and restarts the stream: pyspecan says whether it may transmit, and on which channel"""
+    sink, asked = radio.sink, []
+    def stimulate(burst, **kwargs):
+        asked.append(kwargs)
+        return np.zeros(len(burst) + 10, np.complex64), RxMeta(index=0, count=len(burst) + 10, freq=100e6, rate=1e6)
+    monkeypatch.setattr(sink.dev, "stimulate", stimulate)
+    monkeypatch.setitem(sink.dev.caps.channels, "tx", 1)
     with pytest.raises(ValueError, match="--allow-tx"):
         sink.stimulate(np.ones(1000, np.complex64))
-    sink.allow_tx = True
+    assert not asked
+    sink.allow_tx, sink._next_index = True, 5
     assert sink.can_transmit()
-    x, meta = sink.stimulate(np.ones(1000, np.complex64))
-    calls = sink.dev.calls
-    assert len(x) == meta.count > 1000 and sink.dev.state == {"rx": True, "tx": False}
-    assert calls[0] == "stop_rx" and calls[-1][0] == "start_rx" and ("write", 1000) in calls and ("stop_tx", True) in calls
-    starts = [c for c in calls if c[0] in ("start_rx", "start_tx")]
-    if timed: # both at times of the radio's clock, the transmit after the receive
-        assert [c[0] for c in starts[:2]] == ["start_rx", "start_tx"] and starts[0][1] is not None and starts[1][1] > starts[0][1]
-    else:
-        assert all(c[1] is None for c in starts)
+    x, meta = sink.stimulate(np.ones(1000, np.complex64), clean=True)
+    assert len(x) == meta.count and asked == [{"tail": 0.01, "timeout": None, "clean": True, "channel": sink.channel}]
     assert sink._next_index is None
-
-def test_a_clean_stimulus_asks_the_radio_to_calibrate_its_transmitter_first(radio):
-    sink = radio.sink
-    sink.dev, sink.allow_tx = _TxDev(True), True
-    sink.stimulate(np.ones(100, np.complex64))
-    assert ("set_tx_quality", "clean") not in sink.dev.calls and sink.dev.quality == "quiet"
-    sink.dev.calls.clear()
-    sink.stimulate(np.ones(100, np.complex64), clean=True)
-    calls = sink.dev.calls
-    assert sink.dev.quality == "clean" and calls.index(("set_tx_quality", "clean")) < [c[0] if isinstance(c, tuple) else c for c in calls].index("start_tx")
-    sink.stimulate(np.ones(100, np.complex64))
-    assert sink.dev.quality == "quiet"
 
 def test_a_rate_the_radio_cannot_keep_up_with_is_warned_of(radio, caplog):
     sink = radio.sink
     assert sink.max_rate() == sink.dev.caps.max_rate(1) and not sink.rate_warning()
     sink.dev.caps.reliable_rate = 500e3 # (what an RTL-SDR declares: it loses samples above)
-    assert sink.max_rate() == 500e3 and "expect lost samples" in sink.rate_warning()
+    assert sink.max_rate() == 500e3 and "expected to lose samples" in sink.rate_warning()
     assert sink.live_status()["rate_warning"] == sink.rate_warning()
     with caplog.at_level("WARNING"):
         sink.set_fs(400e3)
         assert not sink.rate_warning() and not caplog.records
         sink.set_fs(1e6)
-    assert "expect lost samples" in caplog.text
+    assert "expected to lose samples" in caplog.text
 
 def test_the_radios_own_account_of_itself_is_in_its_status(radio):
     status = radio.sink.status()
     assert status["hardware"]["rx_freq"] == 100e6 and "reference locked" in status["hardware_text"]
     assert status["max_rate"] == radio.sink.dev.caps.max_rate(1)
 
-def test_an_internal_clock_is_not_called_unlocked():
-    from pyspecan.model.sink.live_status import hardware_text
-    assert hardware_text({"clock_source": "internal", "ref_locked": False, "lo_locked": True, "temperature": 38.2}) == "clock internal · LO locked · 38 °C"
-    assert "reference NOT LOCKED" in hardware_text({"clock_source": "external", "ref_locked": False})
-
 def test_tracking_headroom_is_kept_across_gain_modes(radio):
     sink = radio.sink
     assert any(o["key"] == "headroom_db" for o in sink.options())
     sink.set_option("headroom_db", "3")
-    assert sink._headroom == 3.0
+    assert sink.dev.get_rx_gain_headroom(0) == 3.0
     sink.set_option("gain_mode", "track")
     assert sink.dev.get_rx_gain_mode(0) == "track" and sink.dev._trackers[0].headroom_db == 3.0
     sink.set_option("headroom_db", "")
-    assert sink._headroom is None and sink.dev._trackers[0].headroom_db is None
+    assert sink.dev.get_rx_gain_headroom(0) is None and sink.dev._trackers[0].headroom_db is None
 
 def test_the_network_plot_through_a_simulated_radio_on_the_air():
     """pysdrlib's air: the sim transmits into it and hears itself, so the whole path (stimulus, capture, alignment, transfer)
@@ -913,36 +843,46 @@ def test_the_sink_hears_the_radios_events_instead_of_asking(monkeypatch):
         sink.close()
     assert sink._listening == []
 
-def test_servers_that_announce_themselves_reach_the_radio_list_without_asking(monkeypatch):
-    import pyspecan.model.sink.live as live
-    import pyspecan.model.sink.live_status as live_status
-    seen = {}
-    def fake_browse(on_change):
-        seen["notify"] = on_change
-        return type("B", (), {"close": lambda self: seen.setdefault("closed", True)})()
-    monkeypatch.setattr(live, "browse", fake_browse)
-    m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, browse=True)
-    sink = m.sink
+def test_servers_that_announce_themselves_reach_the_radio_list(monkeypatch):
+    from pysdrlib.remote import discovery
+    from pysdrlib.targets import Radio
+    heard, asked, closed = [], [], []
+    class Announcing: # zeroconf's stand-in: says what `heard` holds
+        def __init__(self, on_change=None):
+            pass
+        def servers(self, all_versions=False, errors=None):
+            return [{"address": a} for a in heard]
+        def close(self):
+            closed.append(True)
+    def discover(servers=(), **kwargs):
+        asked[:] = servers
+        return [Radio("A radio", f"{s}/sim", "new", "sim", "1", s) for s in servers]
+    monkeypatch.setattr(discovery, "Browser", Announcing)
+    monkeypatch.setattr(pysdrlib.targets, "discover", discover)
+    sink = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, browse=True, no_local=True).sink
     try:
-        before = sink.live_status()["servers"]
-        seen["notify"](["tcp://10.0.0.5:5555"]) # a server announced itself
-        assert sink.advertised == ["tcp://10.0.0.5:5555"] and sink.live_status()["servers"] == before + 1
-        monkeypatch.setattr(live_status, "radio_choices", lambda servers, here, local: [{"label": s, "target": s} for s in servers])
-        assert any("10.0.0.5" in r["label"] for r in sink.radios())
+        assert sink._radio_watch.wait(5) and sink.radios()[:-1] == [] # listening before anyone asks; none yet
+        before = sink.live_status()["radios_seen"]
+        heard.append("tcp://10.0.0.5:5555")
+        sink._radio_watch.refresh()
+        assert sink.live_status()["radios_seen"] > before
+        assert [r["target"] for r in sink.radios()[:-1]] == ["tcp://10.0.0.5:5555/sim"]
+        sink.servers = ["tcp://10.0.0.6:5555"] # the servers known changed: the same browser asks them too
+        watch = sink._radio_watch
+        assert len(sink.radios()[:-1]) == 2 and sink._radio_watch is watch
     finally:
         sink.close()
-        sink._stop_browse()
-    assert seen["closed"]
+    assert closed and sink._radio_watch is None
 
-def test_the_console_says_when_the_servers_changed_until_radios_lists_them(radio):
+def test_the_console_says_when_the_servers_changed_until_radios_lists_them(radio, monkeypatch):
     c = Recorder(radio, nfft=256)
     sink = c.sink
-    assert "servers changed" not in " ".join(c.console_parts()) # what there was at the start is not news
-    sink._advertised(["tcp://10.0.0.7:5555"])
-    assert "servers changed" in " ".join(c.console_parts())
+    assert "radios changed" not in " ".join(c.console_parts()) # what there was at the start is not news
+    monkeypatch.setattr(type(sink), "radios_seen", property(lambda self: 1)) # a server came
+    assert "radios changed" in " ".join(c.console_parts())
     from pyspecan.controller.CUI.source_commands import SourceCommands
     SourceCommands.cmd_radios(c, []) # the console's own command
-    assert "servers changed" not in " ".join(c.console_parts())
+    assert "radios changed" not in " ".join(c.console_parts())
 
 
 def test_the_sweep_spectrogram_stacks_sweeps_into_a_waterfall(tone_radio):

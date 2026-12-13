@@ -5,12 +5,9 @@ import math
 import time
 from typing import TYPE_CHECKING, Any
 
-from pysdrlib import units as _units
-
-from ...utils.notes import asked_note
 from ...utils.when import inactive
 from . import radio_options
-from .radios import addresses, radio_antennas, radio_choices
+from .radios import radio_antennas, radio_choices
 
 
 class RadioStatus:
@@ -48,10 +45,11 @@ class RadioStatus:
         ports = radio_antennas(self.dev, self.channel)
         if len(ports) < 2:
             return ports
+        picked = self.antenna_auto
         now = next((a["port"] for a in ports if a["selected"]), None)
-        auto = {"port": "auto", "antenna": "", "selected": self.antenna_auto, "inverted": False,
+        auto = {"port": "auto", "antenna": "", "selected": picked, "inverted": False,
                 "label": "auto" + (f" ({now})" if now else "")}
-        return [auto, *({**a, "selected": a["selected"] and not self.antenna_auto} for a in ports)]
+        return [auto, *({**a, "selected": a["selected"] and not picked} for a in ports)]
 
     def status(self) -> dict:
         """What the views show about the radio"""
@@ -63,7 +61,7 @@ class RadioStatus:
             **self.live_status(),
             "can_claim": self.remote and not self.controlling, "inverted": self.inverted(),
             "antennas": self.antennas(), "antenna": self.get_antenna(), "antenna_auto": self.antenna_auto,
-            "max_rate": self.max_rate(), "hardware": (hw := self.hardware()), "hardware_text": hardware_text(hw),
+            "max_rate": self.max_rate(), "hardware": (hw := self.hardware()), "hardware_text": self.dev.describe_status(hw) if hw and self.dev is not None else "",
             "options": self.options(),
         }
 
@@ -80,14 +78,16 @@ class RadioStatus:
             return None
 
     def rate_warning(self, fs: float | None = None) -> str:
-        """What the radio cannot do at the rate shown, or at `fs` (empty: nothing). Past `max_rate` it loses samples: an RTL-SDR over 2.56 MS/s,
-        a B210 with two channels streaming over half its rate"""
-        top, fs = self.max_rate(), self.get_fs() if fs is None else fs
-        if top is None or fs is None or fs <= top * (1 + 1e-9):
+        """What the radio cannot do at the rate shown, or at `fs` (empty: nothing), in pysdrlib's words: past `max_rate` it loses
+        samples (an RTL-SDR over 2.56 MS/s, a B210 with two channels streaming over half its rate)"""
+        fs = self.get_fs() if fs is None else fs
+        if self.dev is None or fs is None:
             return ""
-        channels = len(self._streamed())
-        return (f"{_units.format(fs, 'Hz')} is over the {_units.format(top, 'Hz')} {self.name} can keep up with"
-                + (f" streaming {channels} channels" if channels > 1 else "") + ": expect lost samples")
+        try:
+            return self.dev.rate_warning(fs, len(self._streamed()))
+        except Exception as e: # a radio that cannot say has no limit to warn of
+            self.log.debug("rate_warning: %s", e)
+            return ""
 
     def hardware(self) -> dict | None:
         """The radio's own account of itself (`Device.status`): its clock source, locks, temperature, time, when its transmitter
@@ -107,13 +107,13 @@ class RadioStatus:
                 "clip": round(self.clip, 6), "peak_dbfs": None if self.peak <= 0 else round(20 * math.log10(self.peak), 1),
                 "channel": self.channel, "gain_db": self.gain_db, "overload": self.overload(), "idle": bool(self._idle),
                 "recording": self.recording(), "record_error": self.record_error, "gapless": self.gapless,
-                "unlocked": "; ".join(self.unlocked.values()), "rate_warning": self.rate_warning(), "overloads": self.overloads, "servers": self.servers_seen,
+                "unlocked": "; ".join(self.unlocked.values()), "rate_warning": self.rate_warning(), "overloads": self.overloads, "radios_seen": self.radios_seen,
                 "events": [{"time": t, "kind": k, "detail": d} for t, k, d in list(self.events)[-5:]]}
 
     def radios(self, here: str = "this machine") -> list[dict]:
         """Radios that can be chosen: [{label, target}], those attached here (`here`: what a view calls where pyspecan runs)
         and the servers'. With one open, "none" is last: close it and use none"""
-        found = radio_choices(addresses(self.server, self.servers, self.advertised), here, self.local)
+        found = radio_choices(self._watching_radios(), here)
         if self.dev is not None:
             found.append({"label": "none (close the radio)", "target": "none"})
         return found
@@ -122,7 +122,7 @@ class RadioStatus:
         """The radio's controls for a view (`radio_options.options`), as of at most OPTIONS_TTL s ago, or since the last change made here"""
         now = time.monotonic()
         if self._opts is None or now - self._opts[0] > self.OPTIONS_TTL:
-            found = [{**o.json(), **radio_options.placement(o.key)} for o in radio_options.options(self)]
+            found = [_control_json(o) for o in radio_options.options(self)]
             values = {o["key"]: o["value"] for o in found}
             labels = {o["key"]: o["label"] for o in found}
             for o in found:
@@ -139,11 +139,6 @@ class RadioStatus:
         """Set one of the radio's controls (`radio_options`): returns what the radio chose. A change of tuning follows it"""
         try:
             got = radio_options.apply(self, key, value)
-            note = asked_note(_number(value), got, lambda v: f"{v:.6g}") if isinstance(got, (int, float)) and not isinstance(got, bool) else None
-            if note:
-                self._notes[key] = note
-            else:
-                self._notes.pop(key, None)
             if key == "bandwidth":
                 self._bandwidth = str(value).strip() or None
         finally:
@@ -152,31 +147,10 @@ class RadioStatus:
         return got
 
 
-def _number(value):
-    """A value as given (a number, `30`, `3k`, `2.4 GHz`) as a float, None for what is not one"""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        try:
-            return float(_units.parse_hz(value))
-        except Exception:
-            return None
-
-
-def hardware_text(hw: dict | None) -> str:
-    """One line of what `Device.status` says about the radio: the clock, whether the reference and the LO are locked, the temperature
-    and when the transmitter was calibrated (what it has no meaning for is left out)"""
-    if not hw:
-        return ""
-    parts = []
-    if hw.get("clock_source"):
-        parts.append(f"clock {hw['clock_source']}")
-    for key, label in (("ref_locked", "reference"), ("lo_locked", "LO")):
-        if hw.get(key) is None or (key == "ref_locked" and hw.get("clock_source") == "internal"): # an internal clock has no reference to lock to
-            continue
-        parts.append(f"{label} {'locked' if hw[key] else 'NOT LOCKED'}")
-    if hw.get("temperature") is not None:
-        parts.append(f"{hw['temperature']:.0f} °C")
-    if hw.get("tx_calibrated") is not None:
-        parts.append(f"transmitter calibrated at {_units.format(hw['tx_calibrated'], 'Hz')}")
-    return " · ".join(parts)
+def _control_json(control) -> dict:
+    """A `pysdrlib.controls.Control` as a view takes it: plain strings and lists (its group and `when` come as enums and a tuple)"""
+    out = control.json()
+    out["group"] = str(out["group"])
+    if out.get("when"):
+        out["when"] = [v if isinstance(v, bool) else str(v) for v in out["when"]]
+    return out

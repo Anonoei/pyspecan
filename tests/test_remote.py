@@ -195,18 +195,20 @@ def test_a_remote_radio_is_named_by_its_id_and_resume_forgets_the_pause(server):
     finally:
         sink.close()
 
-def test_a_server_address_alone_picks_a_radio(server, empty_server):
-    from pyspecan.model.sink.radios import pick_remote
-    assert pick_remote(server) == "sim-0"             # the one it hosts, to watch
-    assert pick_remote(server, claim=True) == "sim-0" # free, so claimable
-    assert pick_remote(empty_server) is None          # hosts none: the server chooses a new radio to open
-    c = make(server, claim=True).sink                 # now it has a controller
+def test_a_server_address_alone_picks_a_radio(server):
+    """pysdrlib's `open("server/", watch=True)`: the radio it hosts, to watch, and with --claim one nobody controls"""
+    first = make(server, claim=True).sink             # free, so claimed
     try:
-        assert pick_remote(server) == "sim-0"         # still the one to watch
+        assert first.dev.id == "sim-0" and first.controlling and first.hosted
+        watcher = make(server).sink                   # it has a controller: still the one to watch
+        try:
+            assert watcher.dev.id == "sim-0" and watcher.hosted and not watcher.controlling
+        finally:
+            watcher.close()
         with pytest.raises(pysdrlib.err.Busy):
-            pick_remote(server, claim=True)           # nothing free to take
+            make(server, claim=True)                  # nothing free to take
     finally:
-        c.close()
+        first.close()
 
 def test_launching_with_just_the_server_address_connects(server, capsys):
     sink = GetModel(Sink.LIVE)(device=server, claim=True, nfft=256).sink
@@ -435,7 +437,7 @@ def test_tk_shows_who_controls_the_radio_and_disables_tuning_while_watching(serv
     assert not errors, errors
 
 
-def test_tk_lists_the_radios_in_a_thread_when_the_servers_change(server):
+def test_tk_lists_the_radios_in_a_thread_when_the_servers_change(server, monkeypatch):
     tk = pytest.importorskip("tkinter")
     pytest.importorskip("matplotlib")
     import threading
@@ -459,7 +461,7 @@ def test_tk_lists_the_radios_in_a_thread_when_the_servers_change(server):
             gate.wait(5)
             return [{"label": "new server: radio", "target": "newhost/sim"}]
         ui.ctrl.radios = slow
-        model.sink.servers_seen += 1 # a server came (--browse)
+        monkeypatch.setattr(type(model.sink), "radios_seen", property(lambda self: 1000)) # a server came (--browse)
         ui.draw_cl() # the draw does not wait for the listing
         assert ui.fetching and "new server: radio" not in ui.choices
         gate.set()
@@ -647,7 +649,7 @@ def test_a_radio_on_a_server_has_its_status_rate_limit_and_headroom(server):
         assert not sink.rate_warning()
         sink.set_option("headroom_db", "4")
         sink.set_option("gain_mode", "track")
-        assert sink.dev.get_rx_gain_mode(0) == "track" and sink._headroom == 4.0
+        assert sink.dev.get_rx_gain_mode(0) == "track" and sink.dev.get_rx_gain_headroom(0) == 4.0
         sink.dev.set_tx_quality("clean")
         assert sink.dev.get_tx_quality() == "clean"
     finally:
@@ -655,18 +657,9 @@ def test_a_radio_on_a_server_has_its_status_rate_limit_and_headroom(server):
 
 def test_a_server_of_this_machine_is_one_server_whichever_address_names_it(monkeypatch):
     from pyspecan.model.sink import radios
-    monkeypatch.setattr(radios, "_own_hosts", lambda: {"localhost", "127.0.0.1", "198.51.100.7", "thishost"})
+    monkeypatch.setattr(pysdrlib.targets, "_own_hosts", lambda: {"localhost", "127.0.0.1", "198.51.100.7", "thishost"})
     # given as loopback, then heard announcing itself on an interface address or by name: one server
     assert radios.addresses("127.0.0.1", ["198.51.100.7", "thishost"]) == ["tcp://127.0.0.1:5555"]
     assert radios.addresses(["198.51.100.7"], "127.0.0.1") == ["tcp://198.51.100.7:5555"] # the first name given is kept
     # a server on another machine, or on another port of this one, is another server
     assert len(radios.addresses("127.0.0.1", "192.0.2.10", "tcp://127.0.0.1:5556")) == 3
-
-def test_a_radio_that_two_addresses_reach_is_listed_once():
-    from pysdrlib.targets import Radio
-    mk = lambda server, state="attached", serial="X1": Radio("UHD B210", f"{server}/b210@{serial}", state, "b210", serial, server)  # noqa: E731
-    from pyspecan.model.sink import radios
-    found = [mk("tcp://127.0.0.1:5555"), mk("tcp://198.51.100.7:5555"), mk("tcp://127.0.0.1:5555", serial="X2")]
-    assert [r.server for r in radios.distinct(found)] == ["tcp://127.0.0.1:5555", "tcp://127.0.0.1:5555"]
-    sims = [mk("tcp://a:5555", "openable", None), mk("tcp://b:5555", "openable", None)] # simulators have no serial: each server has its own
-    assert len(radios.distinct(sims)) == 2

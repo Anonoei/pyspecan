@@ -11,7 +11,7 @@ from pysdrlib import targets as _targets
 from pysdrlib.options import parse_setting
 
 from . import radio_options
-from .radios import PROBE_TIMEOUT, choose, discover, pick_remote, remote_target
+from .radios import PROBE_TIMEOUT, choose, discover, remote_target
 
 if TYPE_CHECKING:
     from pysdrlib.remote.client import RemoteDevice
@@ -36,28 +36,18 @@ class OpenRadio:
         self.granted = None
         if self.init or self.open_args:
             raise ValueError("--init and --arg open a radio on this machine: not one on a server")
-        if device is None:
-            device = pick_remote(address, self.claim)
-            if device is not None:
-                print(f"using {device} on {where}", flush=True)
-        if device is None: # nothing hosted to use: the server chooses the radio to open, for what was asked
-            try:
-                dev = pysdrlib.open(_targets.format_target(address, None), program=PROGRAM, label=self.label or None,
-                                    **self._wanted())
-            except _err.NoDevice as e: # it chooses among the radios attached to it: with none attached, open the first type it has
-                types = [r.driver for r in discover([address], local=False, raise_errors=True) if r.state == "openable"]
-                if not types or e.reason != "none_attached": # attached radios that do not fit are an answer
-                    raise
-                dev = pysdrlib.open(_targets.format_target(address, types[0]), program=PROGRAM)
-            dev = cast("RemoteDevice", dev) # a server's target
-            self.granted = dev.granted
+        if device is None: # "server/": a radio it hosts, to watch (with --claim one nobody controls), else one it chooses for what was asked
+            dev = cast("RemoteDevice", pysdrlib.open(_targets.format_target(address, None), program=PROGRAM, label=self.label or None,
+                                                     watch=True, claim=self.claim, **self._wanted()))
+            if not dev.attached:
+                self.granted = dev.granted
             print(f"using {dev.id} on {where}" + self._granted_note(), flush=True)
         else: # hosted (attach), a driver (open a new one), or driver@serial (one attached to it)
             dev = cast("RemoteDevice", pysdrlib.open(_targets.format_target(address, device, serial), program=PROGRAM,
                                                      **({} if serial else {"claim": self.claim})))
         self.remote = True
         # attaching to a hosted id gives the device with that id, naming a driver opens a new one (hackrf-N) that is ours to close
-        self.hosted = dev.id == device and not serial
+        self.hosted = dev.attached if device is None else dev.id == device and not serial
         atexit.register(self.close)
         return dev
 
@@ -122,18 +112,16 @@ class OpenRadio:
         self.log.debug("set_device(%s)", name)
         self._opts = self._cal = self._reach = None
         self.note = ""
-        self.close()
+        self._close_device()
         self.aside = None
         self.swept_cals = {}
         self.remote = self.hosted = False
-        self.antenna_auto = True # another radio picks its own port until one is chosen
         self._bandwidth = None   # the filter as set here (None: the radio's choice), see front_end
         self.target = name
         self.stalls = self.skipped = self.dropped = 0
         self.lag = self.clip = self.peak = 0.0
         self._next_index = self.hw_time = self.gain_frac = self.gain_db = self._idle = None
         self.forget_gain()
-        self._headroom = None # a control of the radio left
         self._notes.clear()
         if name == "none":
             return
@@ -152,7 +140,7 @@ class OpenRadio:
         try:
             self._open_and_start(name)
         except BaseException: # a radio that refused what it was given is not left open, not streaming, as the one in use
-            self.close()
+            self._close_device()
             raise
 
     def _adopt_tuning(self):

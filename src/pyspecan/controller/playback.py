@@ -186,6 +186,7 @@ class PlaybackMixin(Host):
         paused = False
         while self.running:
             self.watch_idle()
+            self.watch_radios()
             if not self.playing or not self.can_stream():
                 paused = True
                 if self.console is not None:
@@ -197,6 +198,14 @@ class PlaybackMixin(Host):
                 with self.lock:
                     self.sink.resume()
             self.tick()
+
+    _radios_told = 0 # the sink's count of changes to the radios there are, as the views were last told of it
+    def watch_radios(self):
+        """A radio or a server came, went or changed: the views are told, playing or not (with no radio open, nothing else would)"""
+        seen = getattr(self.sink, "radios_seen", 0)
+        if seen != self._radios_told:
+            self._radios_told = seen
+            self.state_changed()
 
     def can_stream(self) -> bool:
         """Views with nobody to show frames to (no browser connected) pause playback"""
@@ -215,10 +224,10 @@ class PlaybackMixin(Host):
                 parts.append("NOT LOCKED")
             if live.get("rate_warning"):
                 parts.append("RATE TOO HIGH")
-            if not hasattr(self, "servers_listed"):
-                self.servers_listed = live.get("servers") # what there was when it began is not news
-            if live.get("servers") != self.servers_listed:
-                parts.append("servers changed: `radios` lists them") # until it does
+            if not hasattr(self, "radios_listed"):
+                self.radios_listed = live.get("radios_seen") # what there was when it began is not news
+            if live.get("radios_seen") != self.radios_listed:
+                parts.append("radios changed: `radios` lists them") # until it does
             if live["dropped"] or live["skipped"]:
                 parts.append(f"lost {units.format(live['dropped'], '')}, skipped {units.format(live['skipped'], '')}")
             if live["recording"]:

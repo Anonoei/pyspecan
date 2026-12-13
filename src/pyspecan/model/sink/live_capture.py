@@ -4,9 +4,6 @@ nothing here is used on its own."""
 import time
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-import pysdrlib
-
 
 class RadioCapture:
     __slots__ = ()
@@ -63,7 +60,7 @@ class RadioCapture:
             try:
                 ranges = self.dev.get_rx_freq_range(self.channel) # sorted
                 lo, hi = float(ranges[0].lo), float(ranges[-1].hi)
-                got = (lo, hi) if hi > lo else None
+                got = None if self.dev.caps.fixed else (lo, hi) # one frequency only (a shared memory stream): no range to tune over
             except Exception: # a device that can't say holds nothing back
                 got = None
             self._reach = (now, got)
@@ -88,26 +85,12 @@ class RadioCapture:
             return
         old, self.aside = self.aside, channel
         try:
-            self.dev.stop_rx()
-            self.dev.start_rx(channels=self._streamed())
+            self.dev.set_rx_channels(self._streamed())
         except Exception:
             self.aside = old
-            if not self.dev.state["rx"]:
-                self.dev.start_rx(channels=self._streamed())
             raise
         finally:
             self._next_index = None
-
-    def _set_up(self, channel: int) -> float | None:
-        """Ready the channel a sweep borrows: the antenna chosen as on the channel shown ("auto", or the port of the same
-        name), and the gain to sweep at (the shown channel's, None: the radio can't say)"""
-        dev = self.dev
-        ports = dev.rx_antennas(channel)
-        if len(ports) > 1:
-            port = "auto" if self.antenna_auto else dev.get_rx_antenna(channel=self.channel)
-            if port == "auto" or port in ports:
-                dev.set_rx_antenna(port, channel=channel)
-        return dev.get_rx_gain(channel=self.channel)
 
     def sweep(self, freqs, count: int, offset: float = 0.0, aside: bool = False):
         """Tune to each of `freqs` in turn and take `count` samples there, each received after the retune settled:
@@ -125,17 +108,15 @@ class RadioCapture:
         self.swept_clipped, self.swept_cals = [], {}
         timeout = max(2.0, 4*count/float(self._Fs))
         try:
-            gain = None
-            if aside:
+            gain = like = None
+            if aside: # as the channel shown is received: its antenna choice, at its gain (not a search at each step)
                 self._carry(channel)
-                gain = self._set_up(channel)
-            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset, channel=channel, gain=gain): # type: ignore
+                gain, like = self.dev.get_rx_gain(channel=self.channel), self.channel
+            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset, channel=channel, gain=gain, like=like): # type: ignore
                 if aside:
                     self.swept_cals[float(freq)] = self.level_calibration(channel)
                 self.dropped += meta.dropped
-                # shifted back by an offset, a sample at full scale is no longer in I or Q alone: its magnitude still is
-                level = np.abs(x) if offset else x
-                clip = max(float(pysdrlib.clip_fraction(level)), meta.overload or 0.0)
+                clip = max(meta.clip or 0.0, meta.overload or 0.0) # clip: of the samples as read, before an offset's shift
                 if clip > self.CLIP_WARN:
                     self.swept_clipped.append((float(freq), clip))
                 out.append((float(freq), x))
@@ -171,34 +152,9 @@ class RadioCapture:
             raise ValueError(f"{self.name} can't transmit" + (" (a pysdrlib server hosts radios that only receive unless it was started with --allow-tx)" if self.remote else ""))
         if dev.state["tx"]:
             raise ValueError("the radio is already transmitting")
-        fs, burst = float(self._Fs), np.ascontiguousarray(burst, dtype=np.complex64)
-        timeout = timeout or max(2.0, 4 * (len(burst) / fs + tail))
-        timed = bool(getattr(caps, "timed_tx", False) and getattr(caps, "timed_start", False))
-        lead = 0.02 if timed else 0.05 # [s] the receiver runs before the burst leaves, untimed: for the start to land inside it
-        if abs(float(dev.get_tx_sample_rate(0)) - fs) > 1e-6 * fs:
-            dev.set_tx_sample_rate(fs, 0)
-        quality = "clean" if clean else "quiet"
-        if dev.get_tx_quality() != quality:
-            dev.set_tx_quality(quality)
-        dev.stop_rx()
         try:
-            if timed:
-                start_rx = dev.get_time() + 0.05
-                dev.start_rx(at=start_rx, channels=self._streamed())
-                dev.start_tx(at=start_rx + lead)
-            else:
-                dev.start_rx(channels=self._streamed())
-                dev.start_tx()
-            dev.write(burst, timeout=timeout)
-            dev.stop_tx(drain=True)
-            count = int((lead + tail) * fs) + len(burst) + int(0.01 * fs)
-            out = dev.read(count, timeout=timeout, meta=True, channel=self.channel)
+            out = dev.stimulate(burst, tail=tail, timeout=timeout, clean=clean, channel=self.channel)
         finally:
-            if dev.state["tx"]:
-                dev.stop_tx()
-            if dev.state["rx"]:
-                dev.stop_rx()
-            dev.start_rx(channels=self._streamed())
             self._next_index = None # the blocks after it are not those before
         self.dropped += out[1].dropped
         return out
