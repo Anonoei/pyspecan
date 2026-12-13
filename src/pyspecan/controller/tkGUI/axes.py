@@ -145,10 +145,10 @@ class AxesMixin(Host):
         if cache.get(name) == (lo, hi):
             return
         cache[name] = (lo, hi)
-        setter(lo, hi)
-        if ticks is not None:
+        if ticks is not None: # before the limit: setting it draws the background, ticks and all
             self.ticks[(i, name)] = (ticks, lo, hi)
             ticks(lo, hi)
+        setter(lo, hi)
 
     def _auto(self, i, name, lo, hi, setter, ticks=None):
         """Limits for an axis the plot leaves to autorange: grow to fit, never shrink"""

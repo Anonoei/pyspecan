@@ -162,6 +162,7 @@ is on PyPI.
 - The ✕ of a marker's row in the table under a plot did nothing on a live plot (the table was rebuilt every frame, between the press and the release of the click), and a removed marker stayed in it until the plot's next frame. The values are written into the cells, and the marker leaves at once.
 
 #### Display
+- tk: axis ticks no longer keep their old values after a limit (the reference level, say) changes.
 - Auto ref level could put the noise floor off screen or leave a peak above the top.
 - VBW smoothing bent the ends of a trace down.
 - Changing a setting or marker while stopped added copies of the last spectrogram row.
