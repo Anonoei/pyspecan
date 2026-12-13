@@ -56,12 +56,12 @@ Full picture: the `pyspecan` and `pyspecan.plots` docstrings.
 | Path | What |
 |---|---|
 | `src/pyspecan/<pkg>/__init__.py` | **the package's documentation** (its docstring), rendered in the API reference |
-| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py` with `live_group.py` (a second radio, radio events, browsing), `tcpiq.py`; `radios.py` lists and picks radios, `radio_options.py` the receive controls: `pysdrlib.controls` and the channel ones) |
-| `src/pyspecan/plots/` | every plot (`psd`, `spg`, `pst`, `fft`, `iq`, `scope`, `measure`, `analog`, `timefreq`, `sweep`, `emi`, `zerospan`, `pulse`, `noise`, `stability`, `counter`, `powermeter`, `lockin`, `logic`, `network`, `loopback`, `tfmaps`, `peaktrack`, `cepstrum`, `iqquality`, `chanoccupancy`, `floortrend`, `modmap`, `spurs`), `markers/` (one module per kind family), `settings`, `layout`, `export` |
+| `src/pyspecan/model/` | `Model`, sinks (`sink/file.py`, `live.py` with `live_open.py` (finding, connecting, control), `live_capture.py` (recording, sweep, stimulus), `live_status.py` (status, antennas, controls) and `live_group.py` (a second radio, radio events, browsing), `tcpiq.py`; `radios.py` lists and picks radios, `radio_options.py` the receive controls: `pysdrlib.controls` and the channel ones) |
+| `src/pyspecan/plots/` | every plot (`psd`, `spg`, `pst`, `fft`, `iq`, `scope`, `measure`, `analog`, `timefreq`, `sweep`, `emi`, `zerospan`, `pulse`, `noise`, `stability`, `counter`, `powermeter`, `lockin`, `logic`, `network`, `loopback`, `tfmaps`, `peaktrack`, `cepstrum`, `iqquality`, `chanoccupancy`, `floortrend`, `modmap`, `spurs`, `kurtosis`, `dual`, `delay`, `bearing`), `markers/` (one module per kind family), `settings`, `layout`, `export` |
 | `src/pyspecan/plots/dsp/` | plots on rpps: `analyzer` (shared search and lock), `common` (`DSPPlot`, the background `Job`), `signals`, `analog`, `demod`, `quality`, `channel`, `identify`, `structure/`, `decode` |
 | `src/pyspecan/measure/` | numpy-only measurement math |
 | `src/pyspecan/verify/` | verification: self-checks, checks on readings, the pass / fail / inconclusive rule, reports (`python -m pyspecan selftest`); imports `measure` only |
-| `src/pyspecan/controller/`, `view/` | `base.py` + `state`, `commands` (the command and setting tables), `playback`, `console` (the terminal status line) mixins; `CUI`, `WEB` (`wire.py`: binary frame messages; `static/app.js`: the page), `tkGUI` |
+| `src/pyspecan/controller/`, `view/` | `base.py` + `state`, `commands` (the command and setting tables), `playback`, `console` (the terminal status line) mixins; `CUI`, `WEB` (`wire.py`: binary frame messages; `static/app-*.js`: the page), `tkGUI` |
 | `src/pyspecan/utils/` | argument helpers, `fft` (the one windowed, centered frame FFT), `units` (`parse_ms`), `notify` (systemd), registries, `vbw` |
 | `examples/` | self-checking scripts; the guides embed them; `tests/test_examples.py` runs them |
 | `docs/` | the site: guides (`docs/guide/`), gallery, examples index, contributing; `docs/api/` and `docs/llms*.txt` are generated |

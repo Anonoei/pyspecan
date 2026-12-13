@@ -774,3 +774,233 @@ def test_a_console_line_keeps_the_backslashes_of_a_windows_path():
     assert split_line(r'report a\ b "c d"', windows=False) == ["report", "a b", "c d"]
     with pytest.raises(ValueError):
         split_line('report "unclosed', windows=True)
+
+def test_a_plot_dropped_on_another_lands_beside_it(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    first = c.plots.visible()[0]
+    pid = c.add_plot("PSD", target=first, where="right")
+    assert pid in c.plots.visible()
+    assert c.plots.tab_of(pid) == c.plots.tab_of(first)
+    end = c.add_plot("PSD", where="end")
+    assert end in c.plots.visible()
+    with pytest.raises(ValueError):
+        c.add_plot("PSD", target=first, where="sideways")
+
+def test_the_setup_chain_and_the_measurement_line_through_state_and_console(capture, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    from pyspecan.controller.setup import measurement
+    class Both(Recorder):
+        cmd_setup = Console.cmd_setup
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    names = [b["name"] for b in c.get_state()["setup"]]
+    assert names == ["Input", "Front end", "Capture", "Trigger", "Analysis", "Display"], names
+    got = [m["name"] for m in measurement(c, pid)]
+    assert got[:2] == ["Center", "Span"] and "FFT" in got
+    c.cmd_setup([])
+    out = capsys.readouterr().out
+    assert "measuring" in out and "1. Input" in out and "6. Display" in out
+
+def test_presets_save_recall_delete_and_go_back_to_the_start(capture, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    assert c.presets() == [] and c.get_state()["presets"] == []
+    c.add_plot("PSD")
+    two = len(c.plots.visible())
+    assert c.save_preset("two plots") == "two plots"
+    assert c.get_state()["presets"] == ["two plots"]
+    c.preset_default()
+    assert len(c.plots.visible()) == two - 1
+    c.recall_preset("two plots")
+    assert len(c.plots.visible()) == two
+    c.delete_preset("two plots")
+    assert c.presets() == []
+    for bad in ("../x", "", "a/b"):
+        with pytest.raises(ValueError, match="preset name"):
+            c.save_preset(bad)
+    with pytest.raises(ValueError, match="no preset"):
+        c.recall_preset("nope")
+
+def test_the_console_preset_command(capture, tmp_path, monkeypatch, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    class Both(Recorder):
+        cmd_preset = Console.cmd_preset
+        cmd_plots = lambda self, args: None
+        _need = Console._need
+        frames: dict = {}
+        scrollers: dict = {}
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    c.cmd_preset(["save", "mine"])
+    c.cmd_preset([])
+    out = capsys.readouterr().out
+    assert "saved preset mine" in out and "mine" in out
+    c.cmd_preset(["load", "mine"])
+    c.cmd_preset(["default"])
+    c.cmd_preset(["del", "mine"])
+    with pytest.raises(ValueError):
+        c.cmd_preset(["bogus"])
+
+def test_auto_tune_goes_to_the_strongest_signal(capture, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder):
+        cmd_autotune = Console.cmd_autotune
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    with pytest.raises(ValueError, match="no spectrum"):
+        c.auto_tune()
+    c.command("next")
+    msg = c.auto_tune()
+    assert msg.startswith("Tuned to")
+    assert abs(c.model.get_cf() - 1000) < 100, c.model.get_cf() # the 1 kHz tone is the strong one
+    c.cmd_autotune([])
+    assert "Tuned to" in capsys.readouterr().out
+
+def test_every_plot_says_whether_its_limits_pass(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.command("next")
+    assert "Limits" not in dict(c.render()[pid].readout)
+    mid = c.add_marker(pid, "limit", level=100.0, freq="0", span="5k")
+    assert dict(c.render()[pid].readout)["Limits"] == "PASS"
+    c.set_marker(pid, mid, "level", -200.0)
+    assert dict(c.render()[pid].readout)["Limits"] == "FAIL"
+
+def test_a_preset_is_recalled_at_launch(capture, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    c.add_plot("PSD")
+    n = len(c.plots.visible())
+    c.save_preset("two")
+    again = Recorder(GetModel(Sink.FILE)(**kw), preset="two", **kw)
+    assert len(again.plots.visible()) == n
+    missing = Recorder(GetModel(Sink.FILE)(**kw), preset="nope", **kw)
+    assert "nope" in missing.message
+
+def test_factory_layouts_and_numbered_registers(capture, tmp_path, monkeypatch, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    from pyspecan.controller.presets import FACTORY
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    class Both(Recorder):
+        cmd_register = Console.cmd_register
+        cmd_preset = Console.cmd_preset
+        cmd_plots = lambda self, args: None
+        _need = Console._need
+        frames: dict = {}
+        scrollers: dict = {}
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    assert c.get_state()["factory_presets"] == list(FACTORY) and c.get_state()["registers"] == []
+    for name in FACTORY: # each one loads
+        c.recall_preset(name)
+        assert c.plots.visible()
+    c.recall_preset("Spectrum and waterfall")
+    assert len(c.plots.visible()) == 2
+    with pytest.raises(ValueError, match="factory preset"):
+        c.save_preset("Spectrum")
+    c.save_register(3)
+    assert c.registers() == [3] and c.get_state()["registers"] == [3]
+    c.recall_preset("Spectrum")
+    assert len(c.plots.visible()) == 1
+    c.recall_register(3)
+    assert len(c.plots.visible()) == 2
+    for bad in (0, 11, "x"):
+        with pytest.raises(ValueError, match="1 to 10"):
+            c.save_register(bad)
+    with pytest.raises(ValueError, match="empty"):
+        c.recall_register(4)
+    c.cmd_register(["list"])
+    c.cmd_preset(["list"])
+    out = capsys.readouterr().out
+    assert "3" in out and "factory: Spectrum" in out
+    c.delete_register(3)
+    assert c.registers() == []
+
+def test_auto_couple_hands_the_sweep_time_rbw_vbw_and_ref_level_back(capture, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder):
+        cmd_autocouple = Console.cmd_autocouple
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    assert c.plots.get(pid).settings()["vbw"] == "auto" and not c.model.sweep_auto
+    manual = c.get_state()["sweep"]
+    c.set_plot(pid, "rbw", "50")
+    c.set_plot(pid, "vbw", "3")
+    c.set_plot(pid, "ref_level", "-10")
+    c.setting("sweep", "20")
+    assert c.get_state()["sweep"] != manual and not c.get_state()["sweep_auto"]
+    msg = c.auto_couple(pid)
+    s = c.plots.get(pid).settings()
+    assert (s["rbw"], s["vbw"], s["ref_level"]) == ("auto", "auto", "auto") and c.get_state()["sweep_auto"]
+    assert "sweep time" in msg and "rbw" in msg
+    # auto sweep: eight frames of the FFT size, so it follows the FFT size
+    before = c.model.get_sweep_samples()
+    c.setting("nfft_exp", 9)
+    assert c.model.get_sweep_samples() > before
+    c.setting("sweep", "20") # a time set by hand ends it
+    assert not c.get_state()["sweep_auto"]
+    c.cmd_autocouple([])
+    assert "Auto coupled" in capsys.readouterr().out
+    assert c.plots.get(pid).vbw_bins() == 10.0 # auto smoothing is what the plot always had
+
+def test_traces_through_the_controller_and_console(capture, capsys):
+    from pyspecan.controller.CUI.base import Controller as Console
+    class Both(Recorder):
+        cmd_traces = Console.cmd_traces
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Both(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    info = c.get_state()["plots"][pid]
+    assert len(info["trace_colors"]) == 4
+    c.set_plot(pid, "t2_mode", "max hold")
+    for _ in range(3):
+        c.command("next")
+    plot = c.plots.get(pid)
+    old = plot._traces[1]
+    assert old.data is not None
+    c.restart_trace(pid, 1)
+    assert plot._traces[1] is not old
+    with pytest.raises(ValueError, match="1 to 4"):
+        c.restart_trace(pid, 7)
+    c.cmd_traces([pid, "1", "restart"])
+    out = capsys.readouterr().out
+    assert "trace 1" in out and "max hold" in out and "* the trace markers read" in out
+
+def test_a_limit_line_is_made_from_the_trace_and_its_points_are_editable(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    pid = c.plots.visible()[0]
+    c.command("next")
+    mid = c.add_marker(pid, "limit", level=-200.0) # far under the trace: FAIL
+    assert dict(c.render()[pid].readout)["Limits"] == "FAIL"
+    c.set_marker(pid, mid, "offset", 3.0) # 3 dB over the trace
+    c.marker_action(pid, mid, "from trace")
+    params = c.plots.get(pid).markers.items[mid]["params"]
+    assert params["points"].count(":") >= 24
+    assert dict(c.render()[pid].readout)["Limits"] == "PASS"
+    c.set_marker(pid, mid, "points", "0:-300, 1000:-300") # an edited line, far under the tones
+    assert dict(c.render()[pid].readout)["Limits"] == "FAIL"
+
+def test_the_setup_blocks_say_what_can_be_changed_in_place(capture):
+    kw = dict(path=str(capture), fmt="cf32", Fs=str(FS), nfft=256)
+    c = Recorder(GetModel(Sink.FILE)(**kw), **kw)
+    blocks = {b["name"]: b for b in c.get_state()["setup"]}
+    cap = {e["key"]: e for e in blocks["Capture"]["edit"]}
+    assert set(cap) == {"cf", "fs", "nfft_exp", "sweep"} and cap["nfft_exp"]["value"] == "8"
+    trig = blocks["Trigger"]["edit"][0]
+    assert trig["scope"] == "plot" and trig["kind"] == "select" and "free run" in trig["options"]
+    assert {e["key"] for e in blocks["Analysis"]["edit"]} >= {"rbw", "vbw", "window"}
+    assert blocks["Display"]["edit"][0]["key"] == "show" and not blocks["Input"].get("edit")
+    for b in blocks.values(): # every edit is something the controller takes
+        for e in b.get("edit", []):
+            if e["scope"] == "global":
+                c.setting(e["key"], e["value"])
+            elif e["scope"] == "plot":
+                c.set_plot(e["pid"], e["key"], e["value"])

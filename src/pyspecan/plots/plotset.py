@@ -13,6 +13,7 @@ from .links import Link, LinksMixin
 from .settings import GLOBAL_SETTINGS, by_key
 from .source import Source
 from .tabs import Tab, TabsMixin
+from .traces import TRACE_COLORS
 
 WHERE = ("left", "right", "above", "below", "end", "tab")
 
@@ -284,8 +285,9 @@ class PlotSet(TabsMixin, LinksMixin):
                 "globals": {"fields": [s.to_dict() for s in GLOBAL_SETTINGS], "settings": dict(self._globals)},
                 "plots": {pid: {
                     "name": plot.NAME, "title": plot.TITLE,
-                    "fields": plot.fields(), "settings": plot.settings(), "actions": list(plot.ACTIONS),
+                    "fields": plot.fields(), "settings": plot.settings(), "inactive": plot.inactive(), "notes": plot.notes(), "actions": list(plot.ACTIONS),
                     "link": plot.link.id if plot.link is not None else None, "linkable": self.linkable(pid),
+                    **({"trace_colors": list(TRACE_COLORS)} if hasattr(plot, "restart_trace") else {}),
                     **({"markers": plot.markers.describe(), "marker_kinds": plot.markers.kinds()} if plot.MARKERS else {}),
                 } for pid, plot in self._plots.items()},
             }

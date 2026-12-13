@@ -1,41 +1,25 @@
 import atexit
-import math
 import time
 from collections import deque
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pysdrlib
-from pysdrlib import devices as _devices
 from pysdrlib import err as _err
 from pysdrlib import options as _options
-from pysdrlib import targets as _targets
-from pysdrlib import units as _units
 from pysdrlib.base.gain import CLIP_LEVEL
-from pysdrlib.options import parse_setting
 
-from . import radio_options
+from .live_capture import RadioCapture
 from .live_group import GroupEvents
-from .radios import (
-    PROBE_TIMEOUT,
-    SERVERS_ENV,
-    addresses,
-    browse,
-    choose,
-    discover,
-    parse_servers,
-    pick_remote,
-    radio_antennas,
-    radio_choices,
-    remote_target,
-)
+from .live_open import OpenRadio
+from .live_status import RadioStatus
+from .radios import SERVERS_ENV, browse, parse_servers
 from .sink import Sink
 
 if TYPE_CHECKING:
     from pysdrlib import FileSink
     from pysdrlib.remote.client import RemoteDevice
 
-PROGRAM = "pyspecan" # what a pysdrlib server shows next to a radio this program holds
 DEVICE_HELP = ("radio to use, as --list shows: a driver (uhd, hackrf@<serial>), 'auto' or nothing for the first one found, or "
                "one on a pysdrlib server: radiohost/ (it picks), radiohost/hackrf-0 (one it hosts), radiohost/hackrf (open a "
                "new one), radiohost:5556/hackrf@<serial> (one attached to it); tcp://host:port works too; 'none' opens nothing, "
@@ -61,16 +45,17 @@ def args_live(sink):
     sink.add_argument("--no-local", action="store_true", help="don't look for radios attached to this machine (USB discovery): --list, the radio picker and a start with no -d have the servers' only; -d naming one still opens it")
     sink.add_argument("--servers", default=None, help=f"known pysdrlib servers, comma separated (radiohost, host:5556, tcp://host:port): with no -d and no radio attached here the first usable one is picked, --list and the radio picker show theirs (default: ${SERVERS_ENV}, else $PYSDRLIB_SERVERS)")
 
-class SinkLive(GroupEvents, Sink):
+class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "antenna_auto", "changed", "swept_clipped", "channel", "pair", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "servers", "dropped", "hw_time", "recorder", "record_error", "_headroom", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "browse", "_browser", "advertised", "servers_seen"
+        "antenna_auto", "changed", "swept_clipped", "channel", "pair", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_headroom", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "browse", "_browser", "advertised", "servers_seen"
     )
     EVENTS_KEEP = 50  # events kept for the views
     EVENT_KINDS = frozenset({"loss", "overload", "stall", "locked", "unlocked"}) # what `on_event` is asked for: the setting kinds come with the blocks (RxMeta.events)
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
+    OPTIONS_TTL = 2.0 # [s] a radio on a server answers each control with a round trip: asked again only when this old
     GAPLESS_READ_S = 0.5 # [s] most samples read at once when gapless (what is queued beyond waits for the next read)
     def __init__(self, model, **kwargs):
         self.dev: pysdrlib.Device = None # type: ignore
@@ -91,6 +76,7 @@ class SinkLive(GroupEvents, Sink):
         self.peak = 0.0       # its largest I or Q, a fraction of full scale
         self.gain_db = None   # the radio's total gain at the last block
         self._headroom: float | None = None # dB the gain tracking stays under the gain found (None: pysdrlib's, 6 dB where the signal comes and goes)
+        self._notes: dict[str, str] = {} # control -> what it was asked for against what the radio chose, while they differ
         self._opts = None     # (time, options) of the radio's controls: asked of the radio at most every OPTIONS_TTL s, and after a change
         self._cal = None      # what pysdrlib says of the levels at the antenna, until the tuning or a control changes it
         self.claim = bool(kwargs.get("claim", False)) # remote: take control of a free hosted radio
@@ -213,232 +199,6 @@ class SinkLive(GroupEvents, Sink):
         except Exception as e: # the server may be gone, there is nothing left to release
             self.log.warning("closing the device: %s", e)
 
-    @property
-    def _remote_dev(self) -> "RemoteDevice":
-        """The device, one on a pysdrlib server (`remote`): what pysdrlib.open gives for a server's target"""
-        return cast("RemoteDevice", self.dev)
-
-    def _connect_remote(self, target) -> "RemoteDevice":
-        """A radio on a pysdrlib server, from its pysdrlib Target"""
-        address, device = target.server, target.device
-        serial = target.serial if target.serial is not None else self.serial
-        where = _targets.short(address)
-        self.granted = None
-        if self.init or self.open_args:
-            raise ValueError("--init and --arg open a radio on this machine: not one on a server")
-        if device is None:
-            device = pick_remote(address, self.claim)
-            if device is not None:
-                print(f"using {device} on {where}", flush=True)
-        if device is None: # nothing hosted to use: the server chooses the radio to open, for what was asked
-            try:
-                dev = pysdrlib.open(_targets.format_target(address, None), program=PROGRAM, label=self.label or None,
-                                    **self._wanted())
-            except _err.NoDevice as e: # it chooses among the radios attached to it: with none attached, open the first type it has
-                types = [r.driver for r in discover([address], local=False, raise_errors=True) if r.state == "openable"]
-                if not types or e.reason != "none_attached": # attached radios that do not fit are an answer
-                    raise
-                dev = pysdrlib.open(_targets.format_target(address, types[0]), program=PROGRAM)
-            dev = cast("RemoteDevice", dev) # a server's target
-            self.granted = dev.granted
-            print(f"using {dev.id} on {where}" + self._granted_note(), flush=True)
-        else: # hosted (attach), a driver (open a new one), or driver@serial (one attached to it)
-            dev = cast("RemoteDevice", pysdrlib.open(_targets.format_target(address, device, serial), program=PROGRAM,
-                                                     **({} if serial else {"claim": self.claim})))
-        self.remote = True
-        # attaching to a hosted id gives the device with that id, naming a driver opens a new one (hackrf-N) that is ours to close
-        self.hosted = dev.id == device and not serial
-        atexit.register(self.close)
-        return dev
-
-    def _granted_note(self) -> str:
-        g = self.granted or {}
-        bits = []
-        if g.get("antenna"):
-            bits.append(f"antenna {g['antenna']}")
-        if g.get("inverted"):
-            bits.append("spectrum mirrored, corrected")
-        return f" ({', '.join(bits)})" if bits else ""
-
-    def _wanted(self) -> dict:
-        """The need/want a server picks a radio by: what was asked for is a need, the defaults only a wish"""
-        need = {}
-        if self.asked["cf"]:
-            need["freq"] = self._cf
-        if self.asked["Fs"]:
-            need["rate"] = self._Fs
-        return {"need": need, "want": {"freq": self._cf, "rate": self._Fs}}
-
-    def _pick_server(self) -> str:
-        """No radio attached here: the first known server with one to use, as a -d target. Servers that do not
-        answer, or have nothing usable (every radio controlled, with --claim), are skipped"""
-        errors = []
-        found = discover(self.servers, local=False, timeout=PROBE_TIMEOUT, errors=errors)
-        down = dict(errors)
-        tried = []
-        for address in self.servers:
-            if address in down:
-                tried.append(f"{_targets.short(address)} ({down[address]})")
-                continue
-            try:
-                device = choose([r for r in found if r.server == address], address, self.claim)
-            except Exception as e: # busy, or hosting nothing it can open
-                self.log.warning("skipping %s: %s", address, e)
-                tried.append(f"{_targets.short(address)} ({e})")
-                continue
-            return _targets.format_target(address, device)
-        raise _err.NoDevice("no radios found on this machine, and none to use on the known servers: " + "; ".join(tried)
-                            + " (--list shows what there is)")
-
-    def _find(self) -> list:
-        """The radios attached to this machine, none with --no-local"""
-        return pysdrlib.find() if self.local else []
-
-    def _open_local(self, name: str | None):
-        """An opened radio attached to this machine: a driver by name, or the first one found"""
-        if name in (None, "", "auto"):
-            found = self._find()
-            if not found:
-                raise _err.NoDevice("no radios found on this machine, name a driver with -d, or a server with -d radiohost/ (--list shows what there is)")
-            info = found[0]
-            print(f"using {info.label}" + (f" ({len(found) - 1} more, see --list)" if len(found) > 1 else ""), flush=True)
-            return info.open()
-        if self.label or self.init or self.open_args: # chosen by label, or opened with arguments of its own
-            return _devices.open_here(None if name in (None, "", "auto") else name, self.serial, label=self.label,
-                                      init=self.init, open_args=self.open_args)
-        return pysdrlib.open(name, serial=self.serial) if self.serial else pysdrlib.open(name)
-
-    def set_device(self, name: str | None):
-        self.log.debug("set_device(%s)", name)
-        self._opts = self._cal = self._reach = None
-        self.note = ""
-        self.close()
-        self.remote = self.hosted = False
-        self.antenna_auto = True # another radio picks its own port until one is chosen
-        self._bandwidth = None   # the filter as set here (None: the radio's choice), see front_end
-        self.target = name
-        self.stalls = self.skipped = self.dropped = 0
-        self.lag = self.clip = self.peak = 0.0
-        self._next_index = self.hw_time = self.gain_frac = self.gain_db = self._idle = None
-        self._headroom = None # a control of the radio left
-        if name == "none":
-            return
-        try:
-            if name in (None, "", "auto") and not self._find():
-                if self.servers:
-                    name = self._pick_server()
-                elif self._starting:
-                    self._open_local(name) # raises, saying what to do
-        except _err.NoDevice as e:
-            if not self._starting:
-                raise
-            self.note = str(e) # nothing to open is not a failed start: the view lists what there is, as it appears
-            print(f"{e}\nstarting without a radio", flush=True)
-            return
-        try:
-            self._open_and_start(name)
-        except BaseException: # a radio that refused what it was given is not left open, not streaming, as the one in use
-            self.close()
-            raise
-
-    def _adopt_tuning(self):
-        """Take the radio's rate and frequency on the channel shown as the sink's"""
-        self.adopt(fs=self.dev.get_rx_sample_rate(self.channel), cf=self.dev.get_rx_freq(self.channel))
-
-    def _valid_channel(self, n, what: str = "channel"):
-        count = self.channels()
-        if not 0 <= int(n) < count:
-            raise ValueError(f"{what} {n}: the radio has receive channels 0-{count - 1}")
-
-    def _check_channels(self):
-        """--channel and --pair name receive channels the radio has, two different ones"""
-        self._valid_channel(self.channel, "--channel")
-        if self.pair is not None:
-            self._valid_channel(self.pair, "--pair")
-
-    def _tune_asked(self) -> bool:
-        """Tune to the frequency asked for. A radio opened at the start that can't reach --cf is an error; one chosen later
-        (the frequency was the last radio's) is left where it is, and `note` says so: False"""
-        try:
-            self.dev.set_rx_freq(self._cf, channel=self.channel)
-        except _err.InvalidValue as e:
-            if self._starting:
-                raise ValueError(f"--cf: {e}") from None
-            self.note = f"{self.name} keeps its own center frequency: {e}"
-            self.log.warning(self.note)
-            return False
-        return True
-
-    def _open_and_start(self, name):
-        target = remote_target(name)
-        if target is not None:
-            self.server = target.server
-            self.dev = self._connect_remote(target)
-            self._check_channels()
-            self._corrections()
-            if self.controlling:
-                if self.asked["cf"]: # only what was asked for, a hosted radio keeps its gain
-                    self._tune_asked()
-                if self.asked["Fs"]:
-                    self.dev.set_rx_sample_rate(self._Fs, channel=self.channel)
-            self._adopt_tuning()
-            self._listen(self.dev)
-            self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
-            if self.controlling:
-                self._apply_startup()
-            if self.controlling and not self.claim: # opened here (a driver, a serial): set up as asked, then watched like a hosted one
-                self.release_control()
-                print(f"watching {self.name}: claim it to start it (--claim, or the Claim control)", flush=True)
-            elif self.controlling and not self.dev.state["rx"]:
-                self.dev.start_rx(channels=self._streamed())
-            elif not self.controlling:
-                self.log.warning("watching %s: it is controlled elsewhere (or nobody), use --claim to take it", name)
-            return
-        self.dev = self._open_local(name)
-        self._check_channels()
-        self._corrections()
-        Fs = None if not self.asked["Fs"] else self._Fs
-        if not (self.asked["cf"] and self._tune_asked()):
-            self.dev.set_rx_freq(None, channel=self.channel) # the device's default
-        self.dev.set_rx_sample_rate(Fs, channel=self.channel)
-        self._adopt_tuning()
-        self.gain_frac = self.dev.set_rx_gain(None, channel=self.channel) # the device's defaults
-        self._apply_startup()
-        self._listen(self.dev)
-        if self.device_b:
-            self._start_group()
-        else:
-            self.dev.start_rx(channels=self._streamed())
-
-    def _corrections(self):
-        """What pysdrlib's read does to the samples here: remove the DC offset (unless --no-dc-block), and conjugate a
-        mirrored spectrum (a converter with its LO above the signal) so it reads the right way round, in the plots and in
-        recordings, which say it was put right. On a server's radio both are done on this machine"""
-        self.dev.dc_correction = self.dc_block
-        self.dev.spectrum_inversion = True
-
-    @staticmethod
-    def _startup_options(kwargs) -> list[tuple[str, object]]:
-        """What --lo-offset, --gain and --option ask for, as [(key, value)]. Raises ValueError saying which is wrong"""
-        found = [("lo_offset", kwargs["lo_offset"])] if kwargs.get("lo_offset") is not None else [] # first: gain auto searches with it
-        if kwargs.get("gain") is not None:
-            found.append(("gain", kwargs["gain"]))
-        for item in kwargs.get("option") or ():
-            try:
-                found.append(parse_setting(item))
-            except ValueError as e:
-                raise ValueError(f"--option: {e}") from None
-        return found
-
-    def _apply_startup(self):
-        """Give a radio that was just opened what --lo-offset, --gain and --option say (it refuses what it cannot do: that stops the start)"""
-        for key, value in self.startup:
-            try:
-                radio_options.apply(self, key, value)
-            except Exception as e:
-                raise ValueError(f"{key}={value}: {e}") from None
-        if self.startup:
-            self._adopt_tuning()
 
     OFFSET_TTL = 2.0 # [s] the gain difference of a pair is asked of the radio at most this often (when its blocks do not say)
 
@@ -600,141 +360,6 @@ class SinkLive(GroupEvents, Sink):
         return True
 
 
-    # --- recording --- #
-    def start_record(self, path, note: str | None = None) -> str:
-        """Write every sample received from now on to `path`: a SigMF recording (format cf32), or the samples in the format
-        its extension names (.cfile, .cs16, .cu8...) with their SigMF metadata beside them (cap.cu8.sigmf-meta). It keeps
-        how the radio received (pysdrlib's `get_rx_context`). `note` is what the recording says it is. Returns the path of
-        the samples"""
-        from pysdrlib import FileSink
-        self._need_device()
-        if self.recorder is not None:
-            raise ValueError(f"already recording to {self.recorder.path}")
-        sink = FileSink(str(path), scale=True, clip=True, rate=self._Fs, freq=self._cf, hw=self.dev.id or self.name,
-                        context=self.dev.get_rx_context(self.channel), description=note)
-        sink.open()
-        self.recorder, self.record_error = sink, ""
-        self._next_index = None # what was queued is read whole: the display starts over
-        return str(sink.path)
-
-    def stop_record(self):
-        """Close the recording (its SigMF metadata is written)"""
-        rec, self.recorder = self.recorder, None
-        if rec is not None:
-            rec.close()
-
-    def _record(self, x, meta):
-        try:
-            if self.recorder is not None:
-                self.recorder.write(x, meta=meta)
-        except Exception as e: # a full disk must not stop the display: the recording ends, and says why
-            self.record_error = f"recording stopped: {type(e).__name__}: {e}"
-            self.log.error(self.record_error)
-            try:
-                self.stop_record()
-            except Exception:
-                self.recorder = None
-
-    def recording(self) -> dict | None:
-        """{path, seconds} of the recording in progress, None when not recording"""
-        rec = self.recorder
-        if rec is None:
-            return None
-        return {"path": str(rec.path), "seconds": round(rec.count / float(self._Fs), 3)}
-
-    # --- sweeping --- #
-    def tune_range(self) -> tuple[float, float] | None:
-        """The lowest and highest frequency over the air the radio tunes (pysdrlib's `get_rx_freq_range`), as of at most
-        OPTIONS_TTL s ago; None when it does not say, or has just the one (a shared memory stream is its publisher's)"""
-        now = time.monotonic()
-        if self._reach is None or now - self._reach[0] > self.OPTIONS_TTL:
-            try:
-                ranges = self.dev.get_rx_freq_range(self.channel) # sorted
-                lo, hi = float(ranges[0].lo), float(ranges[-1].hi)
-                got = (lo, hi) if hi > lo else None
-            except Exception: # a device that can't say holds nothing back
-                got = None
-            self._reach = (now, got)
-        return self._reach[1]
-
-    def sweep(self, freqs, count: int, offset: float = 0.0):
-        """Tune to each of `freqs` in turn and take `count` samples there, each received after the retune settled:
-        [(frequency, samples)], mirrored and DC offset corrected as blocks are. offset: pysdrlib's, the radio's DC spike lands
-        that far off the middle. The radio is tuned back after. `swept_clipped` says which steps clipped"""
-        self._need_control()
-        if self.recorder is not None:
-            raise ValueError("not while recording: a sweep retunes the radio")
-        out = []
-        self.swept_clipped = []
-        timeout = max(2.0, 4*count/float(self._Fs))
-        try:
-            for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset, channel=self.channel): # type: ignore
-                self.dropped += meta.dropped
-                # shifted back by an offset, a sample at full scale is no longer in I or Q alone: its magnitude still is
-                level = np.abs(x) if offset else x
-                clip = max(float(pysdrlib.clip_fraction(level)), meta.overload or 0.0)
-                if clip > self.CLIP_WARN:
-                    self.swept_clipped.append((float(freq), clip))
-                out.append((float(freq), x))
-        finally:
-            self.dev.set_rx_freq(self._cf, channel=self.channel, flush=True)
-            self._next_index = None # the blocks after it are not those before
-        return out
-
-    def can_transmit(self) -> bool:
-        """This program may transmit (--allow-tx) and the radio can"""
-        caps = getattr(self.dev, "caps", None)
-        return bool(self.allow_tx and caps is not None and caps.channels.get("tx"))
-
-    def stimulate(self, burst, tail: float = 0.01, timeout: float | None = None, clean: bool = False):
-        """Transmit `burst` once, at the radio's sample rate and its transmit gain, and receive what comes back: (samples,
-        meta) of a read that began before the burst left and ends `tail` seconds after it (the radio's own latency and the
-        device under test's delay are inside it). `clean`: the transmitter is calibrated first where the radio can (`set_tx_quality`), at the price of a carrier pulse before the burst. The burst goes out at a time of the radio's clock where it keeps one
-        (`caps.timed_tx`), so the delay is the same every time; the receive stream is restarted after. Only with --allow-tx:
-        a transmission is the operator's to allow, and the transmitter must be cabled to what it should reach (the amplitude
-        and transmit gain are the caller's, and the radio's own `tx` controls)"""
-        self._need_control()
-        if not self.allow_tx:
-            raise ValueError("transmitting is off: start with --allow-tx, with the transmitter cabled to the receiver (or a load)")
-        if self.recorder is not None:
-            raise ValueError("not while recording: a stimulus restarts the receive stream")
-        dev, caps = self.dev, self.dev.caps
-        if not caps.channels.get("tx"):
-            raise ValueError(f"{self.name} can't transmit" + (" (a pysdrlib server hosts radios that only receive unless it was started with --allow-tx)" if self.remote else ""))
-        if dev.state["tx"]:
-            raise ValueError("the radio is already transmitting")
-        fs, burst = float(self._Fs), np.ascontiguousarray(burst, dtype=np.complex64)
-        timeout = timeout or max(2.0, 4 * (len(burst) / fs + tail))
-        timed = bool(getattr(caps, "timed_tx", False) and getattr(caps, "timed_start", False))
-        lead = 0.02 if timed else 0.05 # [s] the receiver runs before the burst leaves, untimed: for the start to land inside it
-        if abs(float(dev.get_tx_sample_rate(0)) - fs) > 1e-6 * fs:
-            dev.set_tx_sample_rate(fs, 0)
-        quality = "clean" if clean else "quiet"
-        if dev.get_tx_quality() != quality:
-            dev.set_tx_quality(quality)
-        dev.stop_rx()
-        try:
-            if timed:
-                start_rx = dev.get_time() + 0.05
-                dev.start_rx(at=start_rx, channels=self._streamed())
-                dev.start_tx(at=start_rx + lead)
-            else:
-                dev.start_rx(channels=self._streamed())
-                dev.start_tx()
-            dev.write(burst, timeout=timeout)
-            dev.stop_tx(drain=True)
-            count = int((lead + tail) * fs) + len(burst) + int(0.01 * fs)
-            out = dev.read(count, timeout=timeout, meta=True, channel=self.channel)
-        finally:
-            if dev.state["tx"]:
-                dev.stop_tx()
-            if dev.state["rx"]:
-                dev.stop_rx()
-            dev.start_rx(channels=self._streamed())
-            self._next_index = None # the blocks after it are not those before
-        self.dropped += out[1].dropped
-        return out
-
     def _follow(self, freq, rate):
         """A radio controlled elsewhere changed: show what it is now"""
         self.adopt(fs=rate, cf=freq)
@@ -748,41 +373,6 @@ class SinkLive(GroupEvents, Sink):
 
     CLIP_WARN = 1e-4 # share of samples at full scale that is called clipping (pysdrlib's find_gain allows the same)
 
-    def overload(self) -> str | None:
-        """Why the input is too strong (None: it is not): samples at full scale, or more than the unit should be given"""
-        if self.clip > self.CLIP_WARN:
-            return f"input clipping: {self.clip * 100:.2g}% of the samples are at full scale, lower the gain"
-        if self.peak > 0:
-            if self._cal is None:
-                self._cal = self.level_calibration() or {}
-            top, offset = self._cal.get("max_input_dbm"), self._cal.get("offset")
-            if top is not None and offset is not None:
-                dbm = 20 * math.log10(self.peak) + offset
-                if dbm > top:
-                    return f"input about {dbm:.0f} dBm, above the {top:g} dBm this unit should be given"
-        return None
-
-    def inverted(self) -> bool:
-        """The radio's spectrum comes mirrored on the port in use (a converter with its LO above the signal), and pysdrlib's
-        read puts it right (`spectrum_inversion`, unless turned off)"""
-        try:
-            return bool(self.dev.get_rx_inverted(self.channel)) and bool(self.dev.spectrum_inversion)
-        except Exception:
-            return False
-
-    # --- antennas --- #
-    def antennas(self) -> list[dict]:
-        """The receive antenna ports the radio has: [{port, antenna, label, selected, inverted}]. `antenna` says what is fitted
-        on the port when the operator described it (pysdrlib server --frontends), [] when the radio has just the one. With
-        several ports "auto" comes first (the default: the port best at each frequency, the one in use in its label), and is
-        the one selected until a port is chosen"""
-        ports = radio_antennas(self.dev, self.channel)
-        if len(ports) < 2:
-            return ports
-        now = next((a["port"] for a in ports if a["selected"]), None)
-        auto = {"port": "auto", "antenna": "", "selected": self.antenna_auto, "inverted": False,
-                "label": "auto" + (f" ({now})" if now else "")}
-        return [auto, *({**a, "selected": a["selected"] and not self.antenna_auto} for a in ports)]
     # --- channels --- #
     def channels(self) -> int:
         """How many receive channels the radio has"""
@@ -857,122 +447,6 @@ class SinkLive(GroupEvents, Sink):
         except Exception:
             return None
 
-    # --- who controls the radio --- #
-    def claim_control(self):
-        """Take control of a hosted radio that is free: tune it, start it"""
-        self._need_device()
-        if not self.remote:
-            raise ValueError("a radio attached here is always yours")
-        if self.controlling:
-            return
-        self._remote_dev.claim() # pysdrlib raises Busy when somebody has it
-        self._remote_dev.refresh()
-        if not self.dev.state["rx"]:
-            self.dev.start_rx(channels=self._streamed())
-        self._sync()
-    def release_control(self):
-        """Give the radio up (it stops receiving), and keep watching"""
-        self._need_device()
-        if not self.remote or not self.controlling:
-            raise ValueError("you are not controlling a hosted radio")
-        self._remote_dev.release()
-        self._remote_dev.refresh()
-
-    def _sync(self):
-        self._adopt_tuning()
-        self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
-        self._cal = None
-        self.retuned = True
-
-    def reconnect(self):
-        """Connect again to what was asked for at the start or last chosen (a server that went away and came back)"""
-        self.set_device(self.target)
-
-    def status(self) -> dict:
-        """What the views show about the radio"""
-        control = "local" if not self.remote else ("controlling" if self.controlling else "watching")
-        if self.dev is None:
-            control = "none"
-        return {
-            "control": control, "device": self.name, "server": self.server, "id": self.dev.id if self.dev is not None else None,
-            **self.live_status(),
-            "can_claim": self.remote and not self.controlling, "inverted": self.inverted(),
-            "antennas": self.antennas(), "antenna": self.get_antenna(), "antenna_auto": self.antenna_auto,
-            "max_rate": self.max_rate(), "hardware": (hw := self.hardware()), "hardware_text": hardware_text(hw),
-            "options": self.options(),
-        }
-
-    def max_rate(self) -> float | None:
-        """The highest sample rate to count on from the radio with the channels it streams now (`caps.max_rate`), None when it is
-        not known or there is no radio"""
-        caps = getattr(self.dev, "caps", None)
-        if caps is None:
-            return None
-        try:
-            return caps.max_rate(len(self._streamed()))
-        except Exception as e: # a radio that cannot say has no limit to warn of
-            self.log.debug("max_rate: %s", e)
-            return None
-
-    def rate_warning(self, fs: float | None = None) -> str:
-        """What the radio cannot do at the rate shown, or at `fs` (empty: nothing). Past `max_rate` it loses samples: an RTL-SDR over 2.56 MS/s,
-        a B210 with two channels streaming over half its rate"""
-        top, fs = self.max_rate(), self.get_fs() if fs is None else fs
-        if top is None or fs is None or fs <= top * (1 + 1e-9):
-            return ""
-        channels = len(self._streamed())
-        return (f"{_units.format(fs, 'Hz')} is over the {_units.format(top, 'Hz')} {self.name} can keep up with"
-                + (f" streaming {channels} channels" if channels > 1 else "") + ": expect lost samples")
-
-    def hardware(self) -> dict | None:
-        """The radio's own account of itself (`Device.status`): its clock source, locks, temperature, time, when its transmitter
-        was calibrated and its settings; None without a radio, or one that cannot say"""
-        if self.dev is None:
-            return None
-        try:
-            return self.dev.status()
-        except Exception as e:
-            self.log.debug("status: %s", e)
-            return None
-
-    def live_status(self) -> dict:
-        """What changes block to block: how far behind, samples lost (by the radio) and skipped (to show the newest), the radio's
-        clock at the last block (radios that keep one), the recording"""
-        return {"lag": round(self.lag, 3), "skipped": self.skipped, "dropped": self.dropped, "hw_time": self.hw_time,
-                "clip": round(self.clip, 6), "peak_dbfs": None if self.peak <= 0 else round(20 * math.log10(self.peak), 1),
-                "channel": self.channel, "gain_db": self.gain_db, "overload": self.overload(), "idle": bool(self._idle),
-                "recording": self.recording(), "record_error": self.record_error, "gapless": self.gapless,
-                "unlocked": "; ".join(self.unlocked.values()), "rate_warning": self.rate_warning(), "overloads": self.overloads, "servers": self.servers_seen,
-                "events": [{"time": t, "kind": k, "detail": d} for t, k, d in list(self.events)[-5:]]}
-
-    def radios(self, here: str = "this machine") -> list[dict]:
-        """Radios that can be chosen: [{label, target}], those attached here (`here`: what a view calls where pyspecan runs)
-        and the servers'. With one open, "none" is last: close it and use none"""
-        found = radio_choices(addresses(self.server, self.servers, self.advertised), here, self.local)
-        if self.dev is not None:
-            found.append({"label": "none (close the radio)", "target": "none"})
-        return found
-
-    OPTIONS_TTL = 2.0 # [s] a radio on a server answers each control with a round trip: asked again only when this old
-
-    def options(self) -> list[dict]:
-        """The radio's controls for a view (`radio_options.options`), as of at most OPTIONS_TTL s ago, or since the last change made here"""
-        now = time.monotonic()
-        if self._opts is None or now - self._opts[0] > self.OPTIONS_TTL:
-            self._opts = (now, [o.json() for o in radio_options.options(self)])
-        return self._opts[1]
-
-    def set_option(self, key: str, value):
-        """Set one of the radio's controls (`radio_options`): returns what the radio chose. A change of tuning follows it"""
-        try:
-            got = radio_options.apply(self, key, value)
-            if key == "bandwidth":
-                self._bandwidth = str(value).strip() or None
-        finally:
-            self._opts = self._cal = self._offset = None
-        self._adopt_tuning() # a reference error or clock moves what it is tuned to
-        return got
-
     def get_rx(self):
         return self.gain_frac
 
@@ -991,25 +465,3 @@ class SinkLive(GroupEvents, Sink):
     def stop_rx(self):
         self.log.debug("stop_rx()")
         self.dev.stop_rx()
-
-
-def hardware_text(hw: dict | None) -> str:
-    """One line of what `Device.status` says about the radio: the clock, whether the reference and the LO are locked, the temperature
-    and when the transmitter was calibrated (what it has no meaning for is left out)"""
-    if not hw:
-        return ""
-    parts = []
-    if hw.get("clock_source"):
-        parts.append(f"clock {hw['clock_source']}")
-    for key, label in (("ref_locked", "reference"), ("lo_locked", "LO")):
-        if hw.get(key) is None or (key == "ref_locked" and hw.get("clock_source") == "internal"): # an internal clock has no reference to lock to
-            continue
-        parts.append(f"{label} {'locked' if hw[key] else 'NOT LOCKED'}")
-    if hw.get("temperature") is not None:
-        parts.append(f"{hw['temperature']:.0f} °C")
-    if hw.get("tx_calibrated") is not None:
-        parts.append(f"transmitter calibrated at {_units.format(hw['tx_calibrated'], 'Hz')}")
-    return " · ".join(parts)
-
-
-# --- antennas --- #

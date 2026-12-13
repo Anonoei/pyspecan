@@ -130,7 +130,7 @@ class Occupancy(FreqPlot):
         cost=0.49,
     )
     MARKERS = False # the % axis is not a level
-    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (
+    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": "auto", "auto": 0.0}) + (
         Setting("threshold", "Threshold", "text", default="auto", coerce=ref_level, hint="auto", reset=True, group="Measurement",
                 help="level a bin must pass to count as occupied ('auto': 10 dB over the median of the first block)"),
         Setting("points", "Points", "int", default=1001, min=0, max=65536, step=100, hint="0 = all bins", group="Display", advanced=True,

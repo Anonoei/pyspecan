@@ -20,6 +20,9 @@ Web: spectrogram slices, a decaying spectrogram, the occupancy map, a peak track
 Web: IQ quality (imbalance and image rejection), channel occupancy, floor trend, the modulation map, the spur finder and spectral kurtosis
 ![web quality](https://raw.githubusercontent.com/Anonoei/pyspecan/main/media/web_quality.png)
 
+Web: the instruments on one capture: Frequency Counter (with its Cramer-Rao uncertainty), Power Meter, Lock-in, Frequency Stability, Phase Noise and Spectral Kurtosis
+![web meters](https://raw.githubusercontent.com/Anonoei/pyspecan/main/media/web_meters.png)
+
 Web: the 3D spectrogram's cameras (waterfall with the peak ridge, side, front with a level plane) and a surface spectrogram seen from above
 ![web cameras](https://raw.githubusercontent.com/Anonoei/pyspecan/main/media/web_cameras.png)
 

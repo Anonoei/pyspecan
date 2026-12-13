@@ -1,6 +1,6 @@
 """The inspector: the selected plot's settings, markers, link and export in one column beside the plots
 
-One collapsible section per settings group (rarely used ones folded under "Advanced"), then the markers (which act on
+One collapsible section per settings group (rarely used ones folded under "Expert"), then the markers (which act on
 the row selected in the plot's marker table), the link and the plot's actions. Section open states are kept per plot.
 """
 import tkinter as tk
@@ -35,6 +35,9 @@ class Inspector:
         v = self.view
         v.clear()
         self.vars = {}
+        self.autos = {} # key -> BooleanVar of its Auto switch
+        self.labels = {} # key -> (its label widget, the label without a note)
+        self.gated = {} # key -> its widget, for the settings with a `when`
         if self.pid is None or self.pid not in self.ctrl.plots.plots:
             self.pid = None
             v.title.config(text="Inspector")
@@ -57,7 +60,7 @@ class Inspector:
             for row, f in enumerate(basic):
                 self._field(body, row, f, values, linked)
             if adv:
-                more = self._section(body, f"{name} advanced", text="Advanced", row=len(basic), default=False)
+                more = self._section(body, f"{name} advanced", text="Expert", row=len(basic), default=False)
                 for row, f in enumerate(adv):
                     self._field(more, row, f, values, linked)
         if plot.MARKERS:
@@ -98,7 +101,9 @@ class Inspector:
     def _field(self, parent, row: int, f: dict, values: dict, linked: bool):
         key, kind = f["key"], f["kind"]
         label = f["label"] + (" 🔗" if linked and f["scope"] == "link" else "")
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky=tk.W)
+        lbl = ttk.Label(parent, text=label)
+        lbl.grid(row=row, column=0, sticky=tk.W)
+        self.labels[key] = (lbl, label)
         if kind == "check":
             var = tk.BooleanVar(parent, bool(values[key]))
             w = ttk.Checkbutton(parent, variable=var, command=lambda k=key: self.commit(k))
@@ -113,6 +118,44 @@ class Inspector:
             w.bind("<FocusOut>", lambda e, k=key: self.commit_if_changed(k)) # leaving the field keeps what was typed
         self.vars[key] = var
         w.grid(row=row, column=1, sticky=tk.E)
+        if f.get("auto") and kind == "text":
+            self._auto_switch(parent, row, key, var, values[key])
+        if f.get("when"):
+            self.gated[key] = w
+            self._apply_when()
+        self._apply_notes()
+
+    def _auto_switch(self, parent, row: int, key: str, var, now):
+        """Auto / manual beside a setting that takes a value or "auto": ticked, the plot chooses"""
+        last = [str(now)] if str(now) != "auto" else []
+        on = tk.BooleanVar(parent, str(now) == "auto")
+        def toggle():
+            if on.get():
+                if var.get() != "auto":
+                    last[:] = [var.get()]
+                var.set("auto")
+            else:
+                var.set(last[0] if last else "")
+            if var.get():
+                self.commit(key)
+        ttk.Checkbutton(parent, text="Auto", variable=on, command=toggle).grid(row=row, column=2, sticky=tk.W)
+        self.autos[key] = on
+
+    def _apply_notes(self):
+        """What a setting was asked for against what it got (`Plot.notes`) under its label"""
+        if self.pid is None or self.pid not in self.ctrl.plots.plots:
+            return
+        notes = self.ctrl.plots.get(self.pid).notes()
+        for key, (lbl, base) in self.labels.items():
+            lbl.config(text=f"{base}\n{notes[key]}" if key in notes else base)
+
+    def _apply_when(self):
+        """Grey out (not hide) the fields the plot's current mode does not use, the plot says which (`Plot.inactive`)"""
+        if self.pid is None or self.pid not in self.ctrl.plots.plots:
+            return
+        off = self.ctrl.plots.get(self.pid).inactive()
+        for key, w in self.gated.items():
+            w.state(["disabled" if key in off else "!disabled"])
 
     def _type_picker(self, parent, plot):
         fr = ttk.Frame(parent, padding=(8, 2, 0, 2))
@@ -228,3 +271,7 @@ class Inspector:
         for key, var in self.vars.items():
             if key in values:
                 var.set(values[key])
+        for key, on in self.autos.items():
+            on.set(str(values.get(key)) == "auto")
+        self._apply_when()
+        self._apply_notes()

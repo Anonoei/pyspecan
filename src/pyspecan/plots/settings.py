@@ -33,7 +33,9 @@ class Setting:
     help: str = ""
     group: str = "General"         # section views show it in
     scope: str = "plot"            # see SCOPES
-    advanced: bool = False         # folded away under the section's "Advanced"
+    advanced: bool = False         # folded away under the section's "Expert"
+    when: tuple = ()               # (key, value, ...): shown only while the plot's setting `key` is one of the values
+    auto: Any = None               # a text setting that also takes "auto": the number it then stands for (None: it does not mean a number)
     unit: str = ""                 # "hz" or "time": a quantity written with a unit (100M, 2m), views help type and step it
 
     def __post_init__(self):
@@ -81,6 +83,10 @@ class Setting:
                 d[k] = v
         if self.unit:
             d["unit"] = self.unit
+        if self.when:
+            d["when"] = list(self.when)
+        if self.kind == "text" and (self.default == "auto" or self.auto is not None):
+            d["auto"] = True # a value or "auto": a view offers an Auto / Manual switch
         if self.kind == "select":
             d["options"] = list(self.options)
         return d
@@ -172,18 +178,18 @@ GLOBAL_SETTINGS = (
     Setting("cal_db", "Cal (dBm @ 0 dBFS)", "number", default=0.0, step=1, reset=True, flags=("--cal_db",), scope="global", group="Calibration",
             help="dBm reading of a full scale tone, for the dBm units"),
     Setting("cal_source", "Cal source", "select", default="auto", options=("auto", "manual"), reset=True, flags=("--cal_source",),
-            scope="global", group="Calibration",
+            scope="global", group="Calibration", advanced=True,
             help="auto: the radio's own level calibration (pysdrlib) when it has one, else Cal; manual: always Cal"),
-    Setting("ext_gain", "Ext gain (dB)", "number", default=0.0, step=1, reset=True, flags=("--ext_gain",), scope="global", group="Calibration",
+    Setting("ext_gain", "Ext gain (dB)", "number", default=0.0, step=1, reset=True, flags=("--ext_gain",), scope="global", group="Calibration", advanced=True,
             help="gain ahead of the receiver, removed from dBm readings"),
     Setting("transducer", "Transducer", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--transducer",), scope="global",
-            group="Calibration", help="a CSV of 'frequency, dB' points added to every calibrated level (dBm, dBmV, dBuV, dBuV/m): a cable's "
+            group="Calibration", advanced=True, help="a CSV of 'frequency, dB' points added to every calibrated level (dBm, dBmV, dBuV, dBuV/m): a cable's "
             "loss as a positive number, a preamp's gain as a negative one; interpolated, held at its ends"),
     Setting("antenna", "Antenna factor", "text", default="", coerce=antenna_text, hint="CSV file", flags=("--antenna",), scope="global",
-            group="Calibration", help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
+            group="Calibration", advanced=True, help="a CSV of 'frequency, dB' points (an antenna factor in dB/m) that the dBuV/m unit adds to dBuV, "
             "interpolated between points"),
     SETTING_CURSOR,
-    Setting("flat_corr", "Flatness correction", "check", default=True, flags=("--flat_corr",), scope="global", group="Calibration",
+    Setting("flat_corr", "Flatness correction", "check", default=True, flags=("--flat_corr",), scope="global", group="Calibration", advanced=True,
             help="take the receiver's response across its band (stored with a PSD's 'store flat') out of the spectrum plots, so "
             "the edges do not roll off"),
 ) + (ANALYSIS_SETTINGS if HAVE_RPPS else ())

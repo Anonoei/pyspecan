@@ -25,6 +25,7 @@ from ..utils.units import parse_ms
 from .commands import CommandMixin
 from .keeper import Keeper
 from .playback import PlaybackMixin
+from .presets import PresetMixin
 from .state import StateMixin
 
 if TYPE_CHECKING:
@@ -51,12 +52,13 @@ def args_controller(parser):
     ctrl.add_argument("--hislip", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
                       help="serve the SCPI commands over HiSLIP too (VISA's TCPIP::host::hislip0::INSTR), 127.0.0.1:4880 unless given (no login, like --scpi), see pyspecan.controller.hislip")
     ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
+    ctrl.add_argument("--preset", default=None, metavar="NAME", help="recall this saved setup at launch (the Presets menu, `preset save` in the console)")
     ctrl.add_argument("--keep", default=0.0, metavar="SECONDS", type=float,
                       help="keep the last SECONDS of samples shown in memory, so `savebuffer` (web: Save last) can write an event to a SigMF file after it happened (0: off; 64 million samples at most)")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
 
-class Controller(StateMixin, CommandMixin, PlaybackMixin):
+class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
     """Parent controller class
 
     The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_radio`, `add_plot`...)
@@ -93,6 +95,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""
+        self.tuning_notes: dict[str, str] = {} # fs / cf -> asked against got, while the radio could not do what was asked
         self.time_show = float(kwargs.get("show", ControllerConfig.show))
         idle = kwargs.get("idle_release")
         self.idle_after: float | None = float(idle) / 1000.0 if idle else None # [s] nobody watching before the radio is given up, None: never
@@ -116,6 +119,13 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             from . import scpi
             self.scpi = scpi.start(self, kwargs["scpi"])
             self.log.info("SCPI on %s:%s", *self.scpi.server_address[:2])
+        self.note_factory()
+        if kwargs.get("preset"):
+            try:
+                self.recall_preset(kwargs["preset"])
+            except ValueError as e: # a setting the source would not take, a missing preset: start as asked otherwise
+                self.log.warning("preset %s: %s", kwargs["preset"], e)
+                self.message = f"preset {kwargs['preset']}: {e}"
 
     # what the controller owns is read only: a view changes it through the controller's methods, under `lock`
     @property
@@ -140,9 +150,12 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         if name not in self.plot_types:
             raise ValueError(f"unknown plot {name!r}")
 
-    def add_plot(self, name: str, tab: int | None = None) -> str:
-        """Add a plot under the others of tab `tab` (the shown one when None)"""
+    def add_plot(self, name: str, tab: int | None = None, target: str | None = None, where: str | None = None) -> str:
+        """Add a plot under the others of tab `tab` (the shown one when None), or docked on a side of `target` ("left",
+        "right", "above", "below": a type dragged onto the layout)"""
         self._check_type(name)
+        if where and where != "end":
+            return self.plots.add(name, target=target, where=where)
         return self.plots.add(name, tab=tab)
 
     def del_plot(self, pid: str):
@@ -304,6 +317,15 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
     def render(self) -> dict:
         """The plots' frames for the current block, kept as each one's latest"""
         frames = self.plots.update(self.report_error)
+        overload = getattr(self.sink, "overload", None)
+        if callable(overload) and overload(): # on the plots too, where the trace is read
+            for frame in frames.values():
+                frame.readout.append(("Input", "OVERLOAD"))
+        for pid, frame in frames.items(): # all the plot's limits in one word, where the trace is read
+            plot = self.plots.plots.get(pid)
+            verdict = plot.markers.overall() if plot is not None and plot.MARKERS else None
+            if verdict:
+                frame.readout.append(("Limits", verdict))
         self.latest.update(frames)
         for pid in [p for p in self.latest if p not in self.plots.plots]: # removed plots
             del self.latest[pid]

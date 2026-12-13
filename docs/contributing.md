@@ -42,7 +42,7 @@ Branch from `dev`, merge back into it; `main` is released.
 | Path | What |
 |---|---|
 | `src/pyspecan/` | the package; each package's `__init__.py` docstring is its documentation |
-| `src/pyspecan/view/WEB/static/`, `templates/` | the web page: `app.js` draws frames on canvases |
+| `src/pyspecan/view/WEB/static/`, `templates/` | the web page: `app-*.js` draw frames on canvases |
 | `src/build.spec` | the pyinstaller spec of the standalone executable |
 | `docker/` | the release image, one built from the checkout, compose files ([Docker](guide/docker.md)) |
 | `examples/` | one self-checking script per recommended usage; the guides embed them |

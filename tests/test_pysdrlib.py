@@ -12,6 +12,7 @@ from pyspecan.config import Sink
 from pyspecan.controller.base import Controller
 from pyspecan.model.model import GetModel
 from pyspecan.model.sink import live as live_mod
+from pyspecan.model.sink import live_status as live_status_mod
 from pyspecan.plots.sweep import plan
 
 
@@ -140,7 +141,7 @@ def test_auto_is_the_first_antenna_and_the_default(radio, monkeypatch):
     sink = radio.sink
     ports = [{"port": "TX/RX", "antenna": "", "selected": False, "inverted": False, "label": "TX/RX"},
              {"port": "RX2", "antenna": "", "selected": True, "inverted": False, "label": "RX2"}]
-    monkeypatch.setattr(live_mod, "radio_antennas", lambda dev, channel=0: [dict(a) for a in ports])
+    monkeypatch.setattr(live_status_mod, "radio_antennas", lambda dev, channel=0: [dict(a) for a in ports])
     picked = []
     monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
     first, *rest = sink.antennas()
@@ -705,7 +706,7 @@ def test_the_radios_own_account_of_itself_is_in_its_status(radio):
     assert status["max_rate"] == radio.sink.dev.caps.max_rate(1)
 
 def test_an_internal_clock_is_not_called_unlocked():
-    from pyspecan.model.sink.live import hardware_text
+    from pyspecan.model.sink.live_status import hardware_text
     assert hardware_text({"clock_source": "internal", "ref_locked": False, "lo_locked": True, "temperature": 38.2}) == "clock internal · LO locked · 38 °C"
     assert "reference NOT LOCKED" in hardware_text({"clock_source": "external", "ref_locked": False})
 
@@ -908,6 +909,7 @@ def test_the_sink_hears_the_radios_events_instead_of_asking(monkeypatch):
 
 def test_servers_that_announce_themselves_reach_the_radio_list_without_asking(monkeypatch):
     import pyspecan.model.sink.live as live
+    import pyspecan.model.sink.live_status as live_status
     seen = {}
     def fake_browse(on_change):
         seen["notify"] = on_change
@@ -919,7 +921,7 @@ def test_servers_that_announce_themselves_reach_the_radio_list_without_asking(mo
         before = sink.live_status()["servers"]
         seen["notify"](["tcp://10.0.0.5:5555"]) # a server announced itself
         assert sink.advertised == ["tcp://10.0.0.5:5555"] and sink.live_status()["servers"] == before + 1
-        monkeypatch.setattr(live, "radio_choices", lambda servers, here, local: [{"label": s, "target": s} for s in servers])
+        monkeypatch.setattr(live_status, "radio_choices", lambda servers, here, local: [{"label": s, "target": s} for s in servers])
         assert any("10.0.0.5" in r["label"] for r in sink.radios())
     finally:
         sink.close()

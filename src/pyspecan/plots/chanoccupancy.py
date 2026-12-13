@@ -27,7 +27,7 @@ class ChannelOccupancy(FreqPlot):
         cost=1.1,
     )
     MARKERS = False
-    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (
+    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": "auto", "auto": 0.0}) + (
         Setting("channel_width", "Channel width", "text", default="", coerce=freq_text, hint="span / 16", reset=True, group="Measurement",
                 help="width of every channel; blank cuts the band in 16"),
         Setting("threshold", "Threshold", "text", default="auto", coerce=ref_level, hint="auto", reset=True, group="Measurement",

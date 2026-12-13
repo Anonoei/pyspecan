@@ -9,6 +9,7 @@ from ..model.sink.file import FORMATS, SinkFile
 from ..model.sink.live import SinkLive
 from ..plots import CATEGORIES, PLOTS
 from ..utils.time import strfmt_td
+from . import setup
 
 if TYPE_CHECKING:
     from .host import Host
@@ -54,6 +55,13 @@ class StateMixin(Host):
         return [(c, [n for n in self.plot_types if info[n]["category"] == c]) for c in CATEGORIES
                 if any(info[n]["category"] == c for n in self.plot_types)]
 
+    def derived(self) -> str:
+        """What the sample rate and FFT size give, for a view to show under them: `Bin 9.766 kHz, block 21.0 ms`"""
+        fs, nfft = self.sink.get_fs(), self.model.get_nfft()
+        if not fs or not nfft:
+            return ""
+        return f"Bin {units.format(float(f'{fs / nfft:.4g}'), 'Hz')}, block {1000 * self.model.get_block_size() / fs:.1f} ms"
+
     def get_state(self, radio: bool = True) -> dict:
         """Everything a view shows. `radio` False: the radio's state as it was last asked for (it takes calls to the
         device, and a plot edit does not change it)"""
@@ -63,6 +71,10 @@ class StateMixin(Host):
                 **self.get_status(),
                 "sink": type(sink).__name__,
                 "record_note": self.record_note,
+                "notes": dict(self.tuning_notes),
+                "presets": self.presets(),
+                "factory_presets": self.factory_presets(),
+                "registers": self.registers(),
                 "keep": None if self.keeper is None else self.keeper.seconds,
                 "ready": bool(sink.ready()), # a file chosen, a radio open, a stream connected: else a view says how to get one
                 "fs": units.format(sink.get_fs(), "Hz"),
@@ -71,7 +83,9 @@ class StateMixin(Host):
                 "nfft_exp": self.model.get_nfft().bit_length() - 1,
                 "overlap": self.model.get_overlap(),
                 "block_size": self.model.get_block_size(),
+                "derived": self.derived(),
                 "sweep": round(self.model.get_sweep_time(), 3),
+                "sweep_auto": self.model.sweep_auto,
                 "sweep_samples": self.model.get_sweep_samples(),
                 "show": self.time_show,
                 "plot_types": self.plot_types,
@@ -91,5 +105,6 @@ class StateMixin(Host):
                     "max_samp": sink.max_samp,
                     "time_tot": strfmt_td(dt.timedelta(seconds=sink.tot_time())),
                 })
+            state["setup"] = setup.chain(self, state.get("radio"))
             return state
 

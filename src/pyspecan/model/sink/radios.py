@@ -1,5 +1,7 @@
 """Finding radios: the servers known, what is attached here and on them, and the text that lists them for people"""
 import os
+import socket
+from urllib.parse import urlsplit
 
 import pysdrlib
 from pysdrlib import err as _err
@@ -38,13 +40,43 @@ def remote_target(name):
     t = _targets.parse_target(name)
     return t if t.server is not None else None
 
+def _own_hosts() -> set[str]:
+    """What this machine is called: its name, loopback and the address of each of its interfaces (a server here is announced
+    on one of them, and may be named by another)"""
+    names = {"localhost", "127.0.0.1", "::1", socket.gethostname().lower(), socket.gethostname().split(".")[0].lower()}
+    try:
+        import ifaddr
+        names |= {str(ip.ip).lower() for adapter in ifaddr.get_adapters() for ip in adapter.ips if isinstance(ip.ip, str)}
+    except Exception: # no ifaddr: the addresses the name resolves to
+        try:
+            names |= {str(info[4][0]).lower() for info in socket.getaddrinfo(socket.gethostname(), None)}
+        except OSError:
+            pass
+    return names
+
+def same_server(endpoint: str, own: set[str] | None = None) -> str:
+    """The endpoint a server is known by, one for each server: a server on this machine is `tcp://127.0.0.1:port`
+    whichever of its addresses names it (it is listed by the address it was given, and again when it announces itself)"""
+    parts = urlsplit(endpoint)
+    host = (parts.hostname or "").lower()
+    if host and host in (own if own is not None else _own_hosts()):
+        return f"tcp://127.0.0.1:{parts.port}" if parts.port else "tcp://127.0.0.1"
+    return endpoint
+
 def addresses(*groups) -> list[str]:
-    """Server endpoints (None, one, or lists of them), each once, in order"""
-    out = []
+    """Server endpoints (None, one, or lists of them), each once, in order. A server of this machine named by two of its
+    addresses (127.0.0.1, and the one it announces itself on) is one server: the first name given is kept"""
+    out, seen = [], set()
+    own = _own_hosts()
     for g in groups:
         for a in ([g] if isinstance(g, str) else g or []):
-            if a and _targets.endpoint(a) not in out:
-                out.append(_targets.endpoint(a))
+            if not a:
+                continue
+            ep = _targets.endpoint(a)
+            key = same_server(ep, own)
+            if key not in seen:
+                seen.add(key)
+                out.append(ep)
     return out
 
 
@@ -68,6 +100,18 @@ def radio_antennas(dev, channel: int = 0) -> list[dict]:
     return out
 
 # --- what radios there are --- #
+def distinct(found: list) -> list:
+    """`found` without a radio listed twice: one that a server hosts or has attached is one physical radio (its driver and
+    serial), whichever address reached the server"""
+    seen, out = set(), []
+    for r in found:
+        key = (r.driver, r.serial) if r.serial and r.state != "openable" else None
+        if key is not None and key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
+
 def discover(servers, local=True, timeout=5.0, errors=None, raise_errors=False) -> list:
     """pysdrlib.discover over these servers (endpoints). errors: a list that gets (server, exception) for each that did
     not answer; raise_errors: raise the first instead"""
@@ -146,7 +190,7 @@ def radio_choices(address: str | list[str] | None = None, here: str = "this mach
     errors = []
     found = discover(servers, local=local, timeout=PROBE_TIMEOUT, errors=errors)
     out = []
-    for r in found:
+    for r in distinct(found):
         out.append({"label": r.describe() + (f" ({here})" if r.server is None else ""), "target": r.target})
     out += [{"label": f"{_targets.short(s)}: {e}", "target": None} for s, e in errors]
     return out

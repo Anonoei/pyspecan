@@ -1,4 +1,6 @@
 """The command line: every view and sink combination builds, and the layout flags"""
+import sys
+
 import pytest
 
 from pyspecan._internal import main as m
@@ -36,6 +38,12 @@ def test_list_defaults_to_the_live_sink():
     assert m.parse_args(["--list"]).sink == Sink.LIVE.name
     assert m.parse_args([]).sink == Sink.FILE.name
     assert m.parse_args(["--list", "-s", "file"]).sink == Sink.FILE.name
+
+def test_list_needs_no_tkinter(monkeypatch):
+    for name in [n for n in sys.modules if n.startswith("pyspecan.controller.tk")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "tkinter", None) # what a slim container has
+    assert m.parse_args(["--list"]).list
 
 def test_tcpiq_and_web_have_separate_ports():
     _importable(View.WEB)

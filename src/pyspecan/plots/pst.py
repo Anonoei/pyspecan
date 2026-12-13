@@ -30,7 +30,7 @@ class PST(DensityMixin, FreqPlot):
         cost=6,
     )
     FEATURES = frozenset({IMAGE, LINE})
-    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (
+    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": "auto", "auto": 0.0}) + (
         SETTING_CMAP.with_(default="hot"),
         Setting("x", "Width", "int", default=0, min=0, max=8192, help="histogram x pixels (0: one per FFT bin)", group="Display", advanced=True),
         Setting("y", "Height", "int", default=600, min=16, max=4096, help="histogram y pixels", group="Display", advanced=True),
@@ -121,7 +121,7 @@ class PST(DensityMixin, FreqPlot):
         return out
 
     def density_readout(self, raw) -> list[tuple[str, str]]:
-        """How often the frames pass through the density box (the DPX density at a point), nothing without a box"""
+        """How often the frames pass through the density box (the density at a point), nothing without a box"""
         got = self.box_density(raw)
         return [] if got is None else self.box_readout(got, len(raw))
 

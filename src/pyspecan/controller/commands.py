@@ -4,12 +4,14 @@ import math
 import pathlib
 from typing import TYPE_CHECKING
 
+import numpy as np
 from pysdrlib import controls, units
 
 from ..model.base import ModelConfig
 from ..model.sink.file import FORMATS, SinkFile
 from ..model.sink.live import SinkLive
 from ..plots import GLOBAL_SETTINGS
+from ..utils.notes import asked_note
 from ..utils.units import parse_ms
 
 if TYPE_CHECKING:
@@ -118,6 +120,52 @@ class CommandMixin(Host):
         if not self.playing:
             self._step("next")
 
+    def auto_tune(self, pid: str | None = None) -> str:
+        """One touch: tune to the strongest signal the plot `pid` (else the first frequency plot) shows, and let it choose its
+        reference level again. Returns what it did"""
+        with self.lock:
+            for p in ([pid] if pid else list(self.plots.visible())):
+                frame = self.latest.get(p)
+                for axis in (frame.axes if frame else ()):
+                    for tr in axis.traces:
+                        if axis.xfmt != "freq" or axis.projection != "2d" or len(tr.y) < 2 or (tr.x is None and axis.xmin is None):
+                            continue
+                        y = np.asarray(tr.y, float)
+                        if not np.isfinite(y).any():
+                            continue
+                        i = int(np.nanargmax(y))
+                        f = float(tr.x[i]) if tr.x is not None else axis.xmin + i * (axis.xmax - axis.xmin) / (len(y) - 1) # type: ignore[operator]
+                        self.setting("cf", f)
+                        if "ref_level" in self.plots.get(p).settings():
+                            self.set_plot(p, "ref_level", "auto")
+                        return f"Tuned to {units.format(f, 'Hz')} ({y[i]:.1f} dB)"
+            raise ValueError("no spectrum on screen to find a signal in: start or step first")
+
+    def restart_trace(self, pid: str, i: int):
+        """Start a spectrum plot's trace `i` (from 0) over: its hold or average begins again"""
+        with self.lock:
+            plot = self.plots.get(pid)
+            if not hasattr(plot, "restart_trace"):
+                raise ValueError(f"{plot.NAME} has no traces")
+            plot.restart_trace(i)
+            self.redraw()
+
+    COUPLED = ("rbw", "vbw", "ref_level") # what Auto couple hands back to the plot
+
+    def auto_couple(self, pid: str | None = None) -> str:
+        """Everything that can follow the rest back to auto (auto couple): the sweep time, and the plot's RBW, VBW and
+        reference level (`pid`, else every plot that has them)"""
+        with self.lock:
+            self.setting("sweep", "auto")
+            done = []
+            for p in ([pid] if pid else list(self.plots.visible())):
+                have = self.plots.get(p).settings()
+                for key in self.COUPLED:
+                    if key in have and have[key] != "auto":
+                        self.set_plot(p, key, "auto")
+                        done.append(key)
+            return "Auto coupled: sweep time" + "".join(f", {k}" for k in dict.fromkeys(done))
+
     def _cmd_prev(self, cmd):
         self._step(cmd)
 
@@ -136,6 +184,11 @@ class CommandMixin(Host):
         got = (self.model.get_fs() if key == "fs" else self.model.get_cf())
         # the radio decides what it can do (pysdrlib clamps and snaps), say so instead of looking like it took it
         self.message = "" if got == asked else f"{key} is {units.format(got, 'Hz')} ({units.format(asked, 'Hz')} is not available)"
+        note = asked_note(asked, got, lambda v: units.format(v, "Hz"), tol=1e-6)
+        if note:
+            self.tuning_notes[key] = note
+        else:
+            self.tuning_notes.pop(key, None)
 
     def _set_device(self, value):
         sink = self._need_radio()
@@ -164,11 +217,11 @@ class CommandMixin(Host):
         self.reset_plots()
 
     def _set_sweep(self, value):
-        self.model.set_sweep_time(parse_ms(value))
+        self.model.set_sweep_time("auto" if str(value).strip().lower() == "auto" else parse_ms(value))
         self.reset_plots()
 
     def _set_show(self, value):
-        self.time_show = max(float(value), 0.0)
+        self.time_show = max(parse_ms(value), 0.0) # a time with a unit (`0.1s`), or milliseconds
 
     def _set_samp(self, value):
         sink = self._need_file()

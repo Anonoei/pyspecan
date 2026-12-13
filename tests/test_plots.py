@@ -370,7 +370,7 @@ def test_psd_is_the_last_swept_frame():
     frame = psd.update()
     from pyspecan.utils.vbw import vbw_rows
     swept = to_psd(src.spectra("swept", psd.window), model.fs)
-    np.testing.assert_allclose(frame.axes[0].traces[-1].y, vbw_rows(swept, psd.vbw)[-1], atol=1e-6)
+    np.testing.assert_allclose(frame.axes[0].traces[-1].y, vbw_rows(swept, psd.vbw_bins())[-1], atol=1e-6)
 
 def test_frame_markers_bands_readout_round_trip():
     import json
@@ -1731,7 +1731,10 @@ def test_a_plot_with_its_own_rbw_gets_its_own_fft_size():
     src.tick()
     assert pa.psd_rows(smooth=False).shape[-1] == 1024 and pb.psd_rows(smooth=False).shape[-1] == n
     got = pb.bin_rbw()
-    assert 0.7 < got / 500.0 < 1.42 and dict(pb.rbw_readout())["RBW"] == fmt_rbw(got)
+    assert 0.7 < got / 500.0 < 1.42
+    said = dict(pb.rbw_readout())["RBW"]
+    assert said.startswith(fmt_rbw(got)) and ("(asked 500 Hz)" in said) == (abs(got - 500.0) > 10.0) # the FFT size is a power of two: it says what it could not give
+    assert dict(pa.rbw_readout())["RBW"] == fmt_rbw(pa.bin_rbw()) # auto asked for nothing
     assert abs(float(pb.psd_rows(smooth=False, last=True).max())) < 1.0 # a full scale tone reads about 0 dBFS (less its scalloping loss) whatever the RBW
     src.tick()
     assert src.needed_nfft >= n # what plots asked for last tick: the model reads blocks to fit it
@@ -3324,3 +3327,23 @@ def test_bearing_plot_says_when_it_cannot_tell():
     assert "no bin stands" in dict(away.update().readout)["Bearing"]
     quiet = PLOTS.get("Bearing")(src, spacing=0.14, snr=100.0)
     assert "no bin stands 100 dB" in dict(quiet.update().readout)["Bearing"]
+
+def test_a_plot_names_the_settings_its_mode_does_not_use():
+    model = FakeModel(fs=1000.0, nfft=256)
+    p = PLOTS.get("PSD")(Source(model), trig_mode="free run")
+    off = p.inactive()
+    assert off["mask"].startswith("Used when Trigger is "), off
+    assert "edge_level" in off
+    p.set("trig_mode", "edge")
+    assert "edge_level" not in p.inactive() and "mask" in p.inactive()
+
+def test_a_plot_says_what_rbw_it_was_asked_for_and_got():
+    from pyspecan.utils.notes import asked_note
+    assert asked_note(3000, 3050) is None and asked_note(3000, 3500, lambda v: f"{v:g}") == "asked 3000, got 3500"
+    assert asked_note("x", 1) is None and asked_note(0, 5) is None
+    model = FakeModel(fs=1000.0, nfft=256)
+    p = PLOTS.get("PSD")(Source(model), rbw="auto")
+    assert p.notes() == {}
+    p.set("rbw", "37")
+    assert p.notes()["rbw"].startswith("asked 37 Hz, got "), p.notes()
+    assert "(asked 37 Hz)" in dict(p.rbw_readout())["RBW"]

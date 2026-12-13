@@ -1,6 +1,6 @@
 """Drawing, moving and resizing markers with a mouse, independent of the view
 
-The python side of what the web view does in app.js (hitTest, dragged, commitDrag), for views drawn in
+The python side of what the web view does in the page (app-draw.js: hitTest, dragged, commitDrag), for views drawn in
 python (tk). A view maps between data and its own pixels, these functions do the rest:
 
 - `hit_test` finds the marker, level line or band edge under the pointer

@@ -2,6 +2,7 @@
 import threading
 from tkinter import ttk
 
+from ...model.sink.radio_options import GROUP_ORDER
 from .sink import Sink
 
 
@@ -79,16 +80,21 @@ class SinkLive(Sink):
         v.sink.cl_btn_claim.config(text="Release" if control == "controlling" else "Claim",
                                    state="normal" if control in ("controlling", "watching") else "disabled")
         tunable = "disabled" if control == "watching" else "normal" # it can only be looked at, not told what to do
-        for w in (v.cl_ent_fs, v.cl_ent_cf, v.sink.cl_ent_rx, *v.sink.cl_stage_ents.values()):
+        for w in (v.cl_ent_fs, v.cl_ent_cf):
             w.config(state=tunable)
+        unused = {o["key"] for o in radio.get("options", []) if o.get("inactive")} # a gain mode that sets the gain itself leaves them to it
+        gains = {"gain": v.sink.cl_ent_rx, **{f"gain:{name}": ent for name, ent in v.sink.cl_stage_ents.items()}}
+        for key, w in gains.items():
+            w.config(state="disabled" if control == "watching" or key in unused else "normal")
         self.draw_gains()
         self.draw_options(radio.get("options", []), control == "watching")
 
     def draw_options(self, options, watching):
         """The radio's other controls (not gain: the entries above): rows built when the radio's set changes, else their values follow it"""
         options = [o for o in options if o["key"] != "gain" and not o["key"].startswith("gain:")]
+        options.sort(key=lambda o: GROUP_ORDER.index(o["group"]) if o.get("group") in GROUP_ORDER else len(GROUP_ORDER)) # stable: pysdrlib's order within a group
         v = self.ctrl.view.sink
-        keys = [(o["key"], o["kind"], tuple(o.get("choices") or ())) for o in options]
+        keys = [(o["key"], o["kind"], tuple(o.get("choices") or ()), o.get("group"), o.get("advanced")) for o in options]
         if keys != self.option_keys:
             self.option_keys = keys
             _, widgets = v.set_options(options)
@@ -109,7 +115,8 @@ class SinkLive(Sink):
             self.option_shown[o["key"]] = shown
             if v.cl_option_widgets[o["key"]] is not focused: # not what is being typed in
                 v.cl_option_vars[o["key"]].set(shown)
-            v.cl_option_widgets[o["key"]].state(["disabled"] if watching and o["key"] != "dc" else ["!disabled"])
+            off = (watching and o["key"] != "dc") or bool(o.get("inactive")) # a viewer, or a mode that does not use it
+            v.cl_option_widgets[o["key"]].state(["disabled"] if off else ["!disabled"])
 
     def set_option(self, key):
         v = self.ctrl.view.sink

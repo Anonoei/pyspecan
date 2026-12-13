@@ -35,7 +35,7 @@ def page(tmp_path_factory):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYSPECAN_PRESETS=str(tmp_path_factory.mktemp("presets")))
     proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "250k", "-n", "512"],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # an unread pipe fills and blocks the server
     try:
@@ -484,6 +484,7 @@ def test_settings_sections_links_and_globals(page):
     assert page.evaluate("new Set(Object.values(state.plots).filter((p) => p.link).map((p) => JSON.stringify(p.markers))).size") == 1
 
     # global calibration in the side panel
+    page.evaluate("document.querySelector('details[data-key=\\'g:Calibration\\']').open = true") # folded to begin with
     page.fill("#g-cal_db", "-7")
     page.press("#g-cal_db", "Enter")
     page.wait_for_function("state.globals.settings.cal_db === -7")
@@ -501,6 +502,7 @@ def test_settings_sections_links_and_globals(page):
 def test_a_value_applies_when_its_field_is_left(page):
     """Not only on Enter: typing a value and moving on keeps it (it used to snap back)"""
     stop(page)
+    page.evaluate("document.getElementById('acq-adv').open = true") # Expert is folded
     page.fill("#in-show", "75")
     page.locator("#in-show").blur()
     page.wait_for_function("Number(state.show) === 75")
@@ -536,7 +538,7 @@ def test_source_controls_wait_for_the_state(page):
     """Before the server says what the source is (a file, a radio, a stream), none of their controls show"""
     ctx = page.context.browser.new_context()
     pg = ctx.new_page()
-    pg.route("**/static/app.js", lambda route: route.abort())
+    pg.route("**/static/app-*.js", lambda route: route.abort())
     pg.goto(page.url)
     assert pg.evaluate("[...document.querySelectorAll('.radio-only')].every((e) => e.offsetParent === null)") and pg.locator("#btn-open").is_hidden() and pg.locator("#sld-samp").is_hidden()
     ctx.close()
@@ -696,7 +698,7 @@ def test_keyboard_shortcuts_play_step_select_and_list_themselves(page):
     page.wait_for_function("Object.values(state.plots).some((p) => p.markers.length)")
     page.fill("#in-sweep", "50") # typing in a field is not a shortcut
     page.keyboard.press("r")
-    assert page.input_value("#in-sweep") == "50"
+    assert page.input_value("#in-sweep") == "50r" # it was typed, not taken for reset
 
 def test_selecting_a_plot_makes_the_address_a_link_to_it(page):
     ids = page.evaluate("Object.keys(state.plots)")
@@ -748,3 +750,162 @@ def test_spectrogram_level_scale_drags_the_color_range(page):
     lx, ly, _ = handle("lo")
     page.mouse.dblclick(lx, ly) # both back to auto
     page.wait_for_function("(id) => state.plots[id].settings.color_max === 'auto' && state.plots[id].settings.color_min === 'auto'", arg=sid)
+
+
+def test_the_measurement_bar_names_what_is_measured_and_a_click_goes_to_it(page):
+    page.wait_for_selector("#measbar .meas")
+    names = page.locator("#measbar .meas-name").all_inner_texts()
+    assert [n.lower() for n in names[:2]] == ["center", "span"] and "FFT" in [n.upper() for n in names]
+    page.locator("#measbar .meas", has_text="Sweep").click()
+    assert page.evaluate("document.activeElement.id") == "in-sweep"
+    page.locator("#measbar .meas", has_text="FFT").click()
+    assert page.evaluate("document.activeElement.id") == "in-nfft"
+
+def test_the_trigger_has_its_own_panel_showing_what_the_mode_uses(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    page.wait_for_selector("#sec-trigger:not([hidden])")
+    assert "Trigger" in page.inner_text("#trigger-title")
+    assert page.locator("#inspector-body summary", has_text="Trigger").count() == 0 # not in the inspector too
+    mode = page.locator(f"#f-{sid}-trig_mode")
+    mode.select_option("free run")
+    page.wait_for_function("(id) => state.plots[id].settings.trig_mode === 'free run'", arg=sid)
+    assert page.locator(f"#f-{sid}-mask").is_disabled() and page.locator(f"#f-{sid}-edge_level").is_disabled() # greyed, not hidden
+    mode.select_option("edge")
+    page.wait_for_function("(id) => state.plots[id].settings.trig_mode === 'edge'", arg=sid)
+    assert page.locator(f"#f-{sid}-edge_level").is_enabled() and page.locator(f"#f-{sid}-mask").is_disabled()
+    mode.select_option("free run")
+
+def test_setup_shows_the_signal_chain_and_goes_to_a_block_s_settings(page):
+    page.evaluate("document.activeElement.blur()") # a field keeps the keys to itself
+    page.keyboard.press("o")
+    page.wait_for_selector("#dlg-setup[open]")
+    blocks = page.locator("#setup-chain .chain-block b").all_inner_texts()
+    assert blocks == ["Input", "Front end", "Capture", "Trigger", "Analysis", "Display"], blocks
+    page.locator("#setup-chain .chain-block b").nth(2).click() # Capture
+    assert not page.locator("#dlg-setup[open]").count()
+    assert page.locator("#sec-tuning").evaluate("(d) => d.open")
+
+def test_rbw_has_an_auto_switch_and_the_bar_marks_a_manual_value(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    auto = page.locator(f"#f-{sid}-rbw-auto")
+    auto.wait_for()
+    assert "on" in auto.get_attribute("class")
+    page.locator(f"#f-{sid}-rbw").fill("2k")
+    page.locator(f"#f-{sid}-rbw").press("Enter")
+    page.wait_for_function("(id) => state.plots[id].settings.rbw !== 'auto'", arg=sid)
+    page.wait_for_selector("#measbar .meas-man")
+    auto.click()
+    page.wait_for_function("(id) => state.plots[id].settings.rbw === 'auto'", arg=sid)
+    assert "on" in auto.get_attribute("class")
+
+def test_the_presets_menu_saves_recalls_and_resets(page):
+    page.on("dialog", lambda d: d.accept("my setup") if d.type == "prompt" else d.accept())
+    page.locator("#btn-presets").click()
+    page.locator("#popup-menu .menu-item", has_text="Save setup as").click()
+    page.wait_for_function("state.presets && state.presets.includes('my setup')")
+    page.locator("#btn-presets").click()
+    assert page.locator("#popup-menu .menu-item", has_text="my setup").count() == 2 # to recall and to delete
+    page.locator("#popup-menu .menu-item", has_text="Preset (back").click()
+    page.locator("#btn-presets").click()
+    page.locator("#popup-menu .menu-title", has_text="Delete").wait_for()
+    page.locator("#popup-menu .menu-item.danger", has_text="my setup").click()
+    page.wait_for_function("!state.presets.includes('my setup')")
+
+def test_the_measure_section_adds_a_measurement_to_the_selected_plot(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    page.wait_for_selector("#sec-measure:not([hidden])")
+    before = page.evaluate("(id) => (state.plots[id].markers || []).length", sid)
+    page.locator("#meas-channel").click()
+    page.wait_for_function("([id, n]) => state.plots[id].markers.length > n", arg=[sid, before])
+    assert any(m["kind"] == "channel" for m in page.evaluate("(id) => state.plots[id].markers", sid))
+    page.locator("#inspector-body .mk-row", has_text="channel").locator("button[title='remove marker']").first.click()
+
+def test_a_plot_without_markers_has_no_measure_section(page):
+    page.evaluate("() => { const id = Object.keys(state.plots).find((i) => !state.plots[i].marker_kinds); if (id) select(id); }")
+    if page.evaluate("Object.values(state.plots).some((p) => !p.marker_kinds)"):
+        assert not page.locator("#sec-measure").is_visible()
+
+def test_a_note_under_a_setting_says_what_was_asked_and_what_it_got(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    page.locator(f"#f-{sid}-rbw").fill("37")
+    page.locator(f"#f-{sid}-rbw").press("Enter")
+    page.wait_for_selector(f"#f-{sid}-rbw >> xpath=ancestor::div[contains(@class,'control-group')][1]//div[contains(@class,'field-note')]")
+    assert "asked 37 Hz" in page.inner_text("#inspector-body .field-note")
+    page.locator(f"#f-{sid}-rbw-auto").click()
+    page.wait_for_function("() => !document.querySelector('#inspector-body .field-note')")
+
+def test_the_presets_menu_has_factory_layouts_and_registers(page):
+    page.locator("#btn-presets").click()
+    page.locator("#popup-menu .menu-title", has_text="Factory layouts").wait_for()
+    assert page.locator("#popup-menu .menu-item", has_text="Spectrum and waterfall").count() == 1
+    page.locator("#popup-menu .menu-item", has_text="Register 4").click()
+    page.wait_for_function("state.registers.includes(4)")
+    page.locator("#btn-presets").click()
+    page.locator("#popup-menu .menu-item", has_text="Register 4 (replace)").wait_for()
+    page.locator("#popup-menu .menu-title", has_text="Recall register").wait_for()
+    page.keyboard.press("Escape")
+
+def test_sweep_time_and_auto_couple_have_auto_switches(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    page.locator(f"#f-{sid}-vbw").fill("4")
+    page.locator(f"#f-{sid}-vbw").press("Enter")
+    page.wait_for_function("(id) => state.plots[id].settings.vbw !== 'auto'", arg=sid)
+    page.locator("#btn-sweep-auto").click()
+    page.wait_for_function("state.sweep_auto === true")
+    page.locator("#btn-autocouple").click()
+    page.wait_for_function("(id) => state.plots[id].settings.vbw === 'auto'", arg=sid)
+    page.locator("#in-sweep").fill("30")
+    page.locator("#in-sweep").press("Enter")
+    page.wait_for_function("state.sweep_auto === false")
+
+def test_the_traces_are_a_table_with_a_row_each(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    table = page.locator(f"#traces-{sid}")
+    table.wait_for()
+    assert table.locator("tbody tr").count() == 4
+    assert page.locator(f"#inspector-body label[for='f-{sid}-t2_mode']").count() == 0 # not a row of its own as well
+    page.locator(f"#f-{sid}-t4_mode").select_option("average")
+    page.wait_for_function("(id) => state.plots[id].settings.t4_mode === 'average'", arg=sid)
+    page.locator(f"#f-{sid}-marker_trace-3").check()
+    page.wait_for_function("(id) => String(state.plots[id].settings.marker_trace) === '3'", arg=sid)
+    assert page.locator(f"#f-{sid}-marker_trace-3").is_checked()
+    page.locator(f"#f-{sid}-t4_mode").select_option("blank")
+    page.locator(f"#f-{sid}-marker_trace-1").check()
+    page.locator(f"#traces-{sid} button.icon").first.click()
+
+def test_a_limit_has_a_points_table_a_from_trace_button_and_a_fail_message(page):
+    sid = page.evaluate("Object.keys(state.plots).find((id) => state.plots[id].name === 'PSD')")
+    page.evaluate("(id) => select(id)", sid)
+    page.locator("#btn-next").click() # a block to take the line from
+    n = page.evaluate("(id) => state.plots[id].markers.length", sid)
+    page.locator("#meas-limit").click()
+    page.wait_for_function("([id, n]) => state.plots[id].markers.length > n", arg=[sid, n])
+    row = page.locator("#inspector-body .mk-row", has_text="limit").last
+    row.locator("button", has_text="from trace").click()
+    page.wait_for_function("(id) => state.plots[id].markers.some((m) => m.kind === 'limit' && m.params.points)", arg=sid)
+    row = page.locator("#inspector-body .mk-row", has_text="limit").last
+    row.locator("summary").wait_for()
+    assert row.locator("summary").inner_text().startswith("Line points (")
+    page.wait_for_selector("#measbar .meas-name:text-is('Limits')")
+    row.locator("button[title='remove marker']").click()
+
+def test_setup_can_change_a_block_in_place(page):
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("o")
+    page.wait_for_selector("#dlg-setup[open]")
+    box = page.locator("#setup-chain [data-edit='global::nfft_exp']")
+    now = int(box.input_value())
+    box.fill(str(now + 1))
+    box.press("Enter")
+    page.wait_for_function("(n) => state.nfft_exp === n", arg=now + 1)
+    assert page.locator("#dlg-setup").evaluate("(d) => d.open")
+    page.locator("#setup-chain [data-edit='global::nfft_exp']").fill(str(now))
+    page.locator("#setup-chain [data-edit='global::nfft_exp']").press("Enter")
+    page.wait_for_function("(n) => state.nfft_exp === n", arg=now)
+    page.keyboard.press("Escape")

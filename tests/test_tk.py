@@ -366,7 +366,7 @@ def test_settings_sections_link_and_globals(app):
     insp = app.panels.inspector
     assert insp.pid == spg
     sections = [b.cget("text") for b in _find(insp.view.body, ttk.Button)]
-    assert "▾ Level" in sections and "▾ Processing" in sections and "▸ Advanced" not in sections # spectrogram has no advanced
+    assert "▾ Level" in sections and "▾ Processing" in sections and "▸ Expert" not in sections # spectrogram has none
     picker = next(c for c in _find(insp.view.body, ttk.Combobox) if "none" in c.cget("values"))
     picker.set(next(v for v in picker.cget("values") if v.startswith(psd)))
     picker.event_generate("<<ComboboxSelected>>")
@@ -513,5 +513,43 @@ def test_spectrogram_level_scale_drags_the_color_range(app):
     _scale_mouse(pane, "motion_notify_event", lv.hi - 15)
     _scale_mouse(pane, "button_release_event", lv.hi - 15)
     assert float(app.plots.get(sid).color_max) == pytest.approx(lv.hi - 15, abs=1.0)
-    _scale_mouse(pane, "button_press_event", lv.lo, dblclick=True) # both back to auto
+    wait_for(app, lambda: not pane.dirty and pane.drag is None) # the pane drew the new range before the next click is aimed
+    pane.plotter.ax(("scale", 0)).ax.figure.canvas.draw()
+    lo, hi = pane.plotter.ax(("scale", 0)).ax.get_ylim() # the scale was redrawn for the new range: click where it is now, not where it was
+    _scale_mouse(pane, "button_press_event", (lo + hi) / 2, dblclick=True) # both back to auto
     assert app.plots.get(sid).color_max == "auto" and app.plots.get(sid).color_min == "auto"
+
+def test_the_toolbar_has_presets_auto_tune_and_setup(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    settle(app)
+    app.save_preset("mine")
+    app.fill_presets()
+    labels = [app.view.tb_menu_presets.entrycget(i, "label") for i in range(app.view.tb_menu_presets.index("end") + 1)
+              if app.view.tb_menu_presets.type(i) == "command"]
+    assert "Recall mine" in labels and "Delete mine" in labels and labels[0].startswith("Preset")
+    app.view.tb_btn_autotune.invoke()
+    app.view.tb_btn_setup.invoke()
+    settle(app)
+    tops = [w for w in app.view.root.winfo_children() if isinstance(w, tk.Toplevel)]
+    assert tops and tops[-1].title() == "Setup"
+    tops[-1].destroy()
+
+def test_the_gain_entries_follow_the_gain_mode():
+    kw = dict(device="sim", nfft=256)
+    model = GetModel(Sink.LIVE)(**kw)
+    try:
+        view = GetView(View.tkGUI, Sink.LIVE)(**kw)
+    except tk.TclError:
+        pytest.skip("no display")
+    ctrl = GetController(View.tkGUI, Sink.LIVE)(model, view, **kw)
+    try:
+        ctrl.set_radio("gain_mode", "manual")
+        ctrl.sink_ui.draw_cl()
+        sv = ctrl.view.sink
+        assert str(sv.cl_ent_rx.cget("state")) == "normal"
+        ctrl.set_radio("gain_mode", "track")
+        ctrl.sink_ui.draw_cl()
+        assert str(sv.cl_ent_rx.cget("state")) == "disabled"
+        assert all(str(e.cget("state")) == "disabled" for e in sv.cl_stage_ents.values())
+    finally:
+        ctrl.quit()

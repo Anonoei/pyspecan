@@ -129,7 +129,7 @@ socket's `::5025::SOCKET`. It is protocol version 1.0 in synchronized mode: one 
 byte (bit 2 is the error queue), locks that are granted and keep nobody out, device clear and trigger (`*TRG`); no overlap, no
 TLS, no service requests. **It has no login, like the page and `--scpi`:** keep it on the machine or a private network. It
 was written from the specification and tested against a client written from it and against pyvisa-py's, not against a
-vendor's VISA library (NI-VISA, Keysight IO Libraries): report what does not connect.
+the VISA library of the instrument software you use: report what does not connect.
 
 ### VXI-11
 

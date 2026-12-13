@@ -34,7 +34,7 @@ def args_ctrl(parser):
 
 class Controller(_Controller):
     """WEB Controller"""
-    FEATURES = {LINE, SCATTER, IMAGE, THREE_D} # 3d: drawn by app.js, turned with the mouse
+    FEATURES = {LINE, SCATTER, IMAGE, THREE_D} # 3d: drawn by the page (app-draw.js), turned with the mouse
 
     def __init__(self, model: Model, view: GUI, **kwargs):
         super().__init__(model, view, **kwargs)
@@ -201,7 +201,7 @@ class Controller(_Controller):
     def plot_ops(self) -> dict:
         """What a client's {"type": "plot", "op": ...} message does: op -> function(message)"""
         return {
-            "add": lambda m: self.add_plot(m["name"], m.get("tab")),
+            "add": lambda m: self.add_plot(m["name"], m.get("tab"), m.get("target"), m.get("where")),
             "del": lambda m: self.del_plot(m["id"]),
             "type": lambda m: self.set_plot_type(m["id"], m["name"]),
             "move": lambda m: self.move_plot(m["id"], m.get("target"), m["where"], m.get("tab")),
@@ -214,6 +214,16 @@ class Controller(_Controller):
             "link": lambda m: self.link_plot(m["id"], m["target"]),
             "unlink": lambda m: self.unlink_plot(m["id"]),
             "layout_load": lambda m: self.load_layout(m["text"]),
+            "trace_restart": lambda m: self.restart_trace(m["id"], int(m["trace"]) - 1),
+            "autocouple": lambda m: setattr(self, "message", self.auto_couple(m.get("id"))),
+            "autotune": lambda m: setattr(self, "message", self.auto_tune(m.get("id"))),
+            "preset_save": lambda m: self.save_preset(m["name"]),
+            "preset_load": lambda m: self.recall_preset(m["name"]),
+            "preset_del": lambda m: self.delete_preset(m["name"]),
+            "register_save": lambda m: self.save_register(m["n"]),
+            "register_load": lambda m: self.recall_register(m["n"]),
+            "register_del": lambda m: self.delete_register(m["n"]),
+            "preset_default": lambda m: self.preset_default(),
             "state_load": lambda m: self.load_state(m["text"]),
             "set": lambda m: self.set_plot(m["id"], m["key"], m.get("value")),
             "marker_add": lambda m: self.add_marker(m["id"], m["kind"], **(m.get("params") or {})),

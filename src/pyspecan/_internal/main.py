@@ -49,7 +49,8 @@ def parse_args(argv=None, view: View = View.tkGUI) -> argparse.Namespace:
     if s == Sink.NONE:
         raise err.UnknownOption(f"Unknown sink: {pre.sink}")
 
-    ns = parse(build_parser(v, s, base), argv, v, s)
+    shown = View.CUI if pre.list else v # listing radios needs no window: no tkinter (the container has none)
+    ns = parse(build_parser(shown, s, base), argv, v, s)
     ns.view, ns.sink = v.name, s.name
     config.MON_MEM = ns.mon_mem
     config.PROFILE = ns.profile

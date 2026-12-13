@@ -17,12 +17,53 @@ the best at each frequency; the views show it in their antenna picker, not with 
 (another received together with it), `gain_b` (its gain) and `lo_offset` (Hz, empty or 0: none; for a radio with
 pysdrlib's DDC: its `set_rx_lo_offset`).
 """
+import dataclasses
+import re
+
 from pysdrlib import controls as _controls
 from pysdrlib import units as _units
 from pysdrlib.controls import Control
 
 TRACKING = ("track", "track-clip") # the gain modes that search again as the signal changes (they take a headroom)
 SHOWN_ELSEWHERE = ("antenna",) # pysdrlib's controls the views show apart (the antenna picker)
+ACRONYMS = ("DDC", "DAC", "FPGA", "LVDS", "SNR", "PLL", "TCXO", "OCXO") # words pysdrlib's labels (`ddc` -> "Ddc") leave in title case
+_ACRONYM = re.compile(r"\b(" + "|".join(ACRONYMS) + r")\b", re.I)
+
+
+def tidy(label: str) -> str:
+    """A label with its acronyms in capitals: `Ddc bandwidth` -> `DDC bandwidth`"""
+    return _ACRONYM.sub(lambda m: m.group(1).upper(), label)
+
+
+# where a control belongs in a view, and whether it is for the experienced: (group, advanced) by key. A view puts `Tuning` with the
+# center and rate, `Gain` with the gain modes, and folds the advanced ones away. Anything not named here is the radio's own setting.
+PLACEMENT = {
+    "channel": ("Tuning", False), "pair": ("Tuning", True), "bandwidth": ("Tuning", True), "lo_offset": ("Tuning", True),
+    "spectrum_inversion": ("Tuning", True),
+    "gain_mode": ("Gain", False), "gain": ("Gain", False), "gain_b": ("Gain", False), "headroom_db": ("Gain", True),
+    "ppm": ("Clock", True), "clock": ("Clock", True),
+    "dc": ("Corrections", True),
+    "set:bias_t": ("Radio", False),
+}
+WHEN = {"headroom_db": ("gain_mode", *TRACKING), "gain": ("gain_mode", "manual"), "gain_b": ("gain_mode", "manual")} # a control only some value of another one uses: a view greys it out otherwise
+GROUP_ORDER = ("Tuning", "Gain", "Clock", "DDC", "Corrections", "Radio")
+
+
+def placement(key: str) -> dict:
+    """`{"group": ..., "advanced": ..., "when": ...}` of a control (`when` only for those in WHEN): see PLACEMENT (a gain stage is advanced, the DDC's settings a group of their own)"""
+    if key in PLACEMENT:
+        group, advanced = PLACEMENT[key]
+    elif key.startswith("gain:"):
+        group, advanced = "Gain", True
+    elif key.startswith("set:ddc"):
+        group, advanced = "DDC", True
+    else:
+        group, advanced = "Radio", True
+    out = {"group": group, "advanced": advanced}
+    when = WHEN.get(key) or (("gain_mode", "manual") if key.startswith("gain:") else None) # a stage is what you set in manual only
+    if when:
+        out["when"] = list(when) # the control it depends on and the values it is used for, as `Setting.when`
+    return out
 
 
 def options(sink) -> list[Control]:
@@ -45,7 +86,7 @@ def options(sink) -> list[Control]:
                 gain_b = None
             found.append(Control("gain_b", "Second channel gain", "text", gain_b,
                                  doc="the second channel's gain, like Gain: auto, auto-clip, a fraction of the range (0-1) or decibels (30dB). Dual Gain wants it lower than the first"))
-    found += [c for c in _controls.controls(dev, ch) if c.key not in SHOWN_ELSEWHERE]
+    found += [dataclasses.replace(c, label=tidy(c.label)) for c in _controls.controls(dev, ch) if c.key not in SHOWN_ELSEWHERE]
     if any(mode in TRACKING for mode in dev.rx_gain_modes(ch)):
         found.append(Control("headroom_db", "Tracking headroom", "number", sink._headroom, unit="dB", min=0.0,
                              doc="how far under the highest gain that doesn't clip the tracking gain modes stay (empty: pysdrlib's, "

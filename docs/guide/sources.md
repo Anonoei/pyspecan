@@ -57,7 +57,7 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
   there closes the one in use. With no `-d`, pyspecan also starts without one when it finds none.
 - `--no-local` doesn't look for radios attached to this machine (USB discovery): `--list`, the pickers and a start
   with no `-d` have only the servers'. Useful where a pysdrlib server on the same machine already lists them.
-- A radio on a server is **only watched** unless you give `--claim` (or use the Claim control), which takes it and
+- A radio on a server is **only watched** unless you give `--claim` (or press **Take control** in the web view), which takes it and
   starts it. Without it pyspecan opens the radio, tunes it as asked and releases it for another program to claim.
 - `--list` prints every radio it can use, with the options that pick each one.
 - `--gapless` reads everything the radio delivers each tick (up to half a second of it) instead of showing the newest block and

@@ -138,6 +138,8 @@ class Limit(MarkerKind):
     line through them instead (the same frequency twice makes a step), tested between its first and last point. The
     margin is the least distance to the line, and the log (`MarkerSet.log`) keeps every change of verdict"""
     COLOR = RED
+    ACTIONS = ("from trace",)
+    SEGMENTS = 24 # the points of a line made from the trace
     PARAMS = (
         Setting("level", "Level", "number", default=-50.0, step=1, help="the limit, in the plot's unit"),
         Setting("side", "Kind", "select", default="upper", options=("upper", "lower"), help="upper: the trace must stay under it"),
@@ -148,8 +150,21 @@ class Limit(MarkerKind):
         Setting("preset", "Standard", "select", default="", options=("", *limits.LIMITS),
                 help="an EMC standard's limit line (CISPR 32, FCC 15): replaces Level and Points, in the unit it names (dBuV or dBuV/m)"),
         Setting("offset", "Offset", "number", default=0.0, step=1,
-                help="dB added to a standard's line: a negative number is a margin under it (6 dB, say)"),
+                help="dB added to a standard's line, or to a line made from the trace (from trace): a negative number is a margin under "
+                     "it (6 dB, say), a positive one over the trace"),
     )
+
+    def act(self, ctx, mid, p, action):
+        """from trace: a line of points along the trace (the highest level of each part for an upper limit, the lowest for a lower),
+        moved by Offset: the limit to hold the signal as it is now, with a margin"""
+        if action != "from trace":
+            return super().act(ctx, mid, p, action)
+        parts = [part for part in np.array_split(np.arange(ctx.n), self.SEGMENTS) if len(part)]
+        pick = np.max if p["side"] == "upper" else np.min
+        pts = [(float(ctx.freqs[part[0]]), float(ctx.freqs[part[-1]]), float(pick(ctx.trace[part])) + float(p.get("offset", 0.0))) for part in parts]
+        # a flat piece per part, so the line holds the whole of the part and not only its middle
+        text = ", ".join(f"{a:.0f}:{lvl:.1f}, {b:.0f}:{lvl:.1f}" for a, b, lvl in pts)
+        p["points"], p["preset"], p["freq"], p["span"] = text, "", "", ""
 
     def evaluate(self, ctx, mid, p):
         lo, hi = ctx.edges

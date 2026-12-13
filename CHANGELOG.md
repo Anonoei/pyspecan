@@ -9,15 +9,23 @@ is on PyPI.
 ### Highlights
 
 - Needs pysdrlib 0.10.0. `auto` gain now aims for SNR, and a radio on a server is only watched without `--claim`.
+- Two radios on one clock (`--device-b`) for Cross Spectrum, Phase Noise cross, and the new Bearing and Cross Delay.
+- Network (analyzer and TDR) and Loopback on the radio's own transmitter, and Sweep Spectrogram across a band wider than the sample rate.
+- Time-frequency views (Spectrogram Slices, Delta, Decay, Occupancy Map, Peak Track, Modulation Map, Floor Trend), camera presets for the 3D plots, and Cepstrum.
+- Real-time triggers (periodic, edge, density), settling time and multicarrier ACLR.
 - Spectrogram color levels with a level scale and a time axis, flatness correction, and a better auto ref level.
-- Gapless panning, LO offset, antenna `auto`, and starting without a radio.
+- Gapless panning, LO offset, antenna `auto`, starting without a radio, and `--browse` for servers on the network.
 - Docker images and compose files in `docker/`.
+
+### Upgrading
+
+- Install pysdrlib 0.10.0 or later (on a pysdrlib server too) and, for the DSP plots, rpps 0.10.1 or later. `--browse` needs `pysdrlib[remote]`.
 
 ### Breaking
 
 #### Radios
 - pyspecan needs pysdrlib 0.10.0 or newer, on a pysdrlib server too.
-- A radio on a pysdrlib server is only watched, not taken, unless you give `--claim` (or use the Claim control).
+- A radio on a pysdrlib server is only watched, not taken, unless you give `--claim` (or press Take control in the web view).
 - A frequency the radio can't tune is refused, not moved to the nearest, at `--cf`, on a retune and in a Sweep or EMI Scan.
 - `--gain auto` (**Auto gain**, the overload badge) is the least gain with about the best SNR. For the highest that
   doesn't clip, what `auto` was, use `auto-clip`.
@@ -33,72 +41,67 @@ is on PyPI.
 
 ### Added
 
-#### Docker
-- The release workflow pushes the image to `ghcr.io/anonoei/pyspecan` and Docker Hub (`anonoei/pyspecan`: `X.Y.Z` and `latest`, amd64 and arm64) after PyPI has the release; the `Dockerfile`'s `PYSPECAN_VERSION` build argument picks the release.
-
 #### Radios
-- A sample rate over what the radio can keep up with (`caps.max_rate` for the channels streaming) is warned of in every view and the log.
+- `-d none` starts without a radio, to be picked in the view; so does finding no radio when `-d` isn't given. `--no-local` lists and opens only the radios of pysdrlib servers.
+- `--browse` (needs `pysdrlib[remote]`): listen for pysdrlib servers announcing themselves, so the radio list has the servers on the network as they come and go. No polling of the network.
+- `--device-b`: a second radio started with the first at one instant of a shared clock (pysdrlib's `RxGroup`), so the Cross Spectrum and Phase Noise cross method work with two radios as with two channels of one. Losing the common start restarts both. Tried on two simulated radios on one air only.
 - The radio's own account of itself (clock source, reference and LO locks, temperature, transmitter calibration, from `Device.status`) beside its name in the web view, and in the console's `radio`.
-- `headroom_db`: how far under the highest gain that doesn't clip the `track` gain modes stay (`--option headroom_db=3`).
-- **Clean transmit** in the Network and Loopback plots: the radio calibrates its transmitter first, where it can.
-- `-d none` starts without a radio, to be picked in the view; so does finding no radio when `-d` isn't given.
-- `--no-local`: list and open only the radios of pysdrlib servers.
+- The radio's events are heard as they happen (pysdrlib's `on_event`): a lost reference or synthesizer lock is in the status line of every view and the log until it is regained. The sink keeps the newest events and a count of overloaded blocks (`radio_live`: `unlocked`, `overloads`, `events`).
+- A sample rate over what the radio can keep up with (`caps.max_rate` for the channels streaming) is warned of in every view and the log.
 - `--lo-offset 1.5M` (the `lo_offset` control) moves the LO's leakage and DC spike off the center.
-- Antenna `auto`, the new default: the best port at each frequency.
-- Gain modes `track` and `track-clip` keep `auto` or `auto-clip` up to date.
-- A `spectrum_inversion` control, and `antenna` as an `--option`.
+- Antenna `auto`, the new default: the best port at each frequency. `antenna` is an `--option` too.
+- Gain modes `track` and `track-clip` keep `auto` or `auto-clip` up to date, and `headroom_db` is how far under the highest gain that doesn't clip they stay (`--option headroom_db=3`).
+- A `spectrum_inversion` control.
 - A live radio's center frequency pans without a retune or a gap where the captured band reaches it.
+- `--gapless` (live): a tick reads everything the radio delivered instead of the newest block, so no frame is skipped while the computer keeps up. Losses are counted, and Persistence's `Gaps` and the POI claim use them.
 
 #### Spectra and spectrograms
 - Flatness correction: a PSD's **store flat** measures the radio's response from a quiet input (`--flat_corr`), applied
   to the spectrum plots through the radio, channel and filter (or file) it was measured on.
 - Spectrograms: **Color min** / **Color max** and **fit levels**, with a level scale to drag in the web and tk views.
 - Spectrograms: the y axis is time, and **History** takes a time (`10s`) as well as rows.
+- The spectrum plots use pysdrlib's FFT (`pysdrlib.fft`, which needs pysdrlib 0.10) and compute each frame's power as it is transformed; the same levels, less time.
+- Cepstrum: the log spectrum's periodicity (harmonic spacing, echo delay) and the modulation spectrum of the envelope; it marks the peaks it lists.
+- Spectral Kurtosis: the kurtosis of every bin's power over time, 0 for noise, -1 for a tone and large for bursts, with the impulsive bins shaded.
+- Spur Finder: the lines that persist block after block, as a table and a persistence plot.
+- PSD triggers: periodic (a frame every period), edge (the level at a frequency crossing a level) and density (the share of frames passing through a box of frequency and level). **Min duration** qualifies the mask, edge and density triggers (the condition has to last).
+- Persistence: reads the density of a box (`dens_freq`), `100% POI, 1 dB` (`poi_tol`: the shortest signal whose best frame reads within that many dB, from the window and overlap) and a `Gaps` line (the samples lost or skipped, and whether the radio could have seen a loss).
 - Sweep and EMI Scan say when a step clipped.
+
+#### Time-frequency and 3D
+- Spectrogram Slices (cuts at a time and a frequency, lines to drag in the web view), Delta Spectrogram, Decay Spectrogram, Occupancy Map and Peak Track.
+- Modulation Map: frequency against the rate each frequency's level varies at, with how far it stands over the bin's own variation as color.
+- Floor Trend: each block's noise floor, median and peak against time, and the floor's drift in dB per minute.
+- The 3D Spectrogram gets a peak ridge, a peak track on the floor and a level plane.
+- 3D plots (3D Spectrogram, Surface Spectrogram, IQ 3D, 3D Constellation) take a `camera` setting: default, waterfall, front, side, top (a spectrogram seen from above) and isometric, in the web and tk views; a drag turns away from it and a double click back.
 
 #### Measurements
 - Sweep Spectrogram: a waterfall of sweeps across a band wider than the radio's sample rate (`start`, `stop` or `segments`, as Sweep).
 - Bearing: the direction of a signal from the carrier's phase between two antennas (`--pair`, `--device-b`), as a pattern over angle and a waterfall, with a calibrate action for the receivers' own phase and a warning over half a wavelength of spacing.
-- PSD triggers: periodic (a frame every period), edge (the level at a frequency crossing a level) and density (the share of frames passing through a box of frequency and level), and **Min duration** qualifies the mask, edge and density triggers (the condition has to last). Persistence reads the density of a box (`dens_freq`).
+- Cross Delay: the delay between two receivers (a pair or `--device-b`) by cross correlation, to a fraction of a sample, as a path difference and, with the antenna spacing, an angle of arrival. The benchmark gives its pair plots a second channel, so Cross Spectrum, Dual Gain and Cross Delay can be timed.
+- Network: a network analyzer and TDR on the radio's transmitter and receiver. S21 gain and delay (also polar), S11 calibrated with a short, open and load, shown against distance and on a Smith chart, with a window choice, a gate (the response of the reflections between two distances) and markers on the distance trace and the Smith chart (the readout's `Reflection 1` ... are numbered like the markers). `Continuous` off and a Capture action take one stimulus for each standard and re-analyse the capture with every setting. **Clean transmit** calibrates the transmitter first, where the radio can. It transmits only with `--allow-tx` and its Transmit setting on; untried on hardware.
+- Loopback: the radio's own transmitter and receiver as a self test, with a Run action and `--allow-tx`: response (gain against frequency), linearity (gain and SINAD against level, the 1 dB compression point) and image and LO leakage from a tone. Clean transmit as in Network. Not tried on hardware.
+- Frequency Counter (the strongest tone with its Cramer-Rao uncertainty and the reference's ppm), Power Meter (average, peak, crest, scatter and sensor accuracy in a calibrated unit) and Lock-in (R and phase at a reference, with its noise bandwidth).
+- IQ Quality: a receiver's DC offset, gain and phase imbalance and image rejection from noise (blind), or the image and LO leakage of a tone.
+- Channel Occupancy: the duty cycle, mean and peak level of each channel of a plan, as a table and a plot, with the quietest and busiest channel.
+- Phase Noise: `phase` reads the carrier's phase against time (no window skirt: closer offsets, lower floors, with the receiver's own floor bounded in the readout), `cross` does it on both channels of a pair so the receivers' noise averages away, and `trend` shows the integrated noise of each block against time.
 - Frequency vs Time reads the settling time of a frequency (`settle_tol`) and a phase (`settle_phase`) after a step or hop.
 - The `acpr` marker takes `carriers` and `spacing`: multicarrier ACLR against the power of all the carriers.
-- Frequency Counter (the strongest tone with its Cramer-Rao uncertainty and the reference's ppm), Power Meter (average, peak,
-  crest, scatter and sensor accuracy in a calibrated unit) and Lock-in (R and phase at a reference, with its noise bandwidth).
-- Time-frequency: Spectrogram Slices (cuts at a time and a frequency), Delta Spectrogram, Decay Spectrogram, Occupancy Map and Peak Track; the 3D Spectrogram gets a peak ridge, a peak track on the floor and a level plane.
-- Plot costs in the pickers re-measured (the benchmark's medians of three runs), the plot descriptions of the 3D, Phase Noise, Occupancy and Network plots brought up to date, and the plots guide reorganised (a section each for Cepstrum, Phase noise and Network).
-- 3D plots (3D Spectrogram, Surface Spectrogram, IQ 3D, 3D Constellation) take a `camera` setting: default, waterfall, front, side, top (a spectrogram seen from above) and isometric, in the web and tk views; a drag turns away from it and a double click back.
-- Cepstrum (the log spectrum's periodicity: harmonic spacing, echo delay; and the modulation spectrum of the envelope). Phase Noise `trend`: the integrated noise of each block against time. Network: S21 polar and an S11 Smith chart.
-- `python -m pyspecan selftest|evaluate --radio NAME [--serial S] [--max-age-days N]` adds what the radio says of itself (reference and LO locked, the age of its level calibration, its temperature since) to the report.
-- `--browse`: listen for pysdrlib servers announcing themselves (pysdrlib's `Browser`, needs `pysdrlib[remote]`), so the radio list has the servers on the network as they come and go, and the web page and the tk radio list ask for it again when one does, and the console's status line says so until `radios` lists them, with no polling of the network.
-- The radio's events are heard as they happen (pysdrlib's `on_event`, nothing asks the radio): a lost reference or synthesizer lock is in the status line of every view and the log until it is regained, and the sink keeps the newest events and a count of overloaded blocks (`radio_live`: `unlocked`, `overloads`, `events`).
-- `--device-b`: a second radio started with the first at one instant of a shared clock (pysdrlib's `RxGroup`), so the Cross Spectrum and Phase Noise cross method work with two radios as with two channels of one. Losing the common start restarts both. Tried on two simulated radios on one air only.
-- Network: `Continuous` off and a Capture action (one stimulus for each standard, then every setting re-analyses the capture), a window choice, a gate (the response of the reflections between two distances) and markers on the distance trace and the Smith chart. The readout's `Reflection` is `Reflection 1` ... numbered like the markers.
-- Spectrogram Slices: the cuts are lines to drag (web). Cepstrum marks the peaks it lists.
-- Loopback (Measurements): the radio's own transmitter and receiver as a self test, with a Run action and `--allow-tx`: response (gain against frequency), linearity (gain and SINAD against level, the 1 dB compression point) and image and LO leakage from a tone. Not tried on hardware.
-- Cross Delay (Measurements): the delay between two receivers (a pair or `--device-b`) by cross correlation, to a fraction of a sample, as a path difference and, with the antenna spacing, an angle of arrival. The benchmark gives its pair plots a second channel, so Cross Spectrum, Dual Gain and Cross Delay can be timed.
-- Spectral Kurtosis (Spectrum): the kurtosis of every bin's power over time, 0 for noise, -1 for a tone and large for bursts, with the impulsive bins shaded.
-- Modulation Map (Time-frequency): frequency against the rate each frequency's level varies at, with how far it stands over the bin's own variation as color. Spur Finder (Spectrum): the lines that persist block after block, as a table and a persistence plot.
-- Floor Trend (Time-frequency): each block's noise floor, median and peak against time, and the floor's drift in dB per minute.
-- Channel Occupancy (Measurements): the duty cycle, mean and peak level of each channel of a plan, as a table and a plot, with the quietest and busiest channel.
-- IQ Quality (Measurements): a receiver's DC offset, gain and phase imbalance and image rejection from noise (blind), or the image and LO leakage of a tone.
-- Phase Noise: `phase` reads the carrier's phase against time (no window skirt: closer offsets, lower floors, with the receiver's own floor bounded in the readout) and `cross` does it on both channels of a pair, so the receivers' noise averages away. `pyspecan.measure.phasenoise`.
-- Network: a network analyzer and TDR on the radio's transmitter and receiver (S21 gain and delay; S11 calibrated with a short, open and load, shown against distance). It transmits only with `--allow-tx` and its Transmit setting on; untried on hardware.
-- `--gapless` (live): a tick reads everything the radio delivered instead of the newest block, so no frame is skipped while the computer keeps up; losses are counted, and Persistence's `Gaps` and the POI claim use them.
-- `verify.traceability.radio(dev)`: a pysdrlib radio's reference and LO locks, level calibration age and temperature drift, and loss detection, as report facts and checks (read with getattr, so a file, a stream or a radio without a field gives less).
-- The spectrum plots use pysdrlib's FFT (`pysdrlib.fft`, which needs pysdrlib 0.10) and compute each frame's power as it is transformed; the same levels, less time.
-- `pyspecan.measure.network`: the calculations of a network analyzer and a TDR (stimulus, delay, transfer function and coherence, one-port calibration, reflections against distance). They need a transmitter to use on a device.
 - Scope: `measure`, a scope's automatic measurements of the newest sweep (levels, frequency, duty, rise, fall, overshoot).
 - Logic: a keyed carrier's envelope as a digital signal with its bit time, and a bits, UART or Manchester decode.
-- Persistence: `100% POI, 1 dB` (`poi_tol`), the shortest signal whose best frame reads within that many dB, from the window and overlap.
-- Persistence: a `Gaps` line, the samples lost or skipped, and whether the radio could have seen a loss.
+
+#### Verification and library
 - `pyspecan.verify` and `python -m pyspecan selftest`: self-checks of the math, checks on readings made with a known stimulus
   (level, linearity, frequency, filter bandwidth, flatness, noise floor, detector pulse response), a pass / fail / inconclusive
   rule that includes the stimulus's uncertainty, and a json / text / html report with a digest. A self-verification record, not a certificate.
-  `selftest --pulse-response` compares the quasi-peak weighting with CISPR 16-1-1's pulse response: inside the tolerance in band A, 1 to 4 dB low at slow rates in B and C/D (documented, not changed); `--reference table.json` compares with the table of the standard you hold.
-  `checks.poi_claim` (`measure.poi`) decides a real-time analyzer's probability of intercept claim: the analysis, the speed, and gaps it could see.
+- `selftest --pulse-response` compares the quasi-peak weighting with CISPR 16-1-1's pulse response: inside the tolerance in band A, 1 to 4 dB low at slow rates in B and C/D (documented, not changed). `--reference table.json` compares with the table of the standard you hold.
+- `checks.poi_claim` (`measure.poi`) decides a real-time analyzer's probability of intercept claim: the analysis, the speed, and gaps it could see.
+- `python -m pyspecan selftest|evaluate --radio NAME [--serial S] [--max-age-days N]` adds what the radio says of itself (reference and LO locked, the age of its level calibration, its temperature since) to the report. `verify.traceability.radio(dev)` gives them as report facts and checks (read with getattr, so a file, a stream or a radio without a field gives less).
+- `pyspecan.measure.network` (a network analyzer's and TDR's calculations: stimulus, delay, transfer function and coherence, one-port calibration, reflections against distance; they need a transmitter to use on a device) and `pyspecan.measure.phasenoise`.
 
 #### Running it
 - `docker/`: a Dockerfile and compose files for the release and for a checkout (the Docker guide).
+- The release workflow pushes the image to `ghcr.io/anonoei/pyspecan` and Docker Hub (`anonoei/pyspecan`: `X.Y.Z` and `latest`, amd64 and arm64) after PyPI has the release; the `Dockerfile`'s `PYSPECAN_VERSION` build argument picks the release.
 
 ### Changed
 
@@ -107,6 +110,22 @@ is on PyPI.
 
 #### Display
 - The grid is 10 by 10 divisions, drawn over the data (web and tk views).
+- The web page's side panel follows the signal: Source, Tuning (center, rate, antenna, band), Radio (state chips, how the gain is set: Manual, Track, Track (safe), then Auto once, the gain), Recording and Acquisition. Rarely changed controls are folded under **Expert** in each (also in the tk view and the console's `radio`), and each section stays open or folded as you left it. The calibration, cursor and analysis settings that apply to every plot are under **All plots**, folded to begin with.
+- The web page has a bar under the tabs with what is being measured (center, span, RBW, VBW, sweep, FFT size, reference level, trigger, gain, antenna), each a link to its control, and **Setup** (`o`): the signal chain from input to display, each block going to its settings. Settings the current mode does not use (a trigger's mask under free run) are greyed out with the reason, not hidden. A plot type can be dragged from **+ Add plot** onto the layout. The tk GUI has the same measurement line and a **Setup** button, the console a `setup` command.
+- **Presets**: save the whole setup (tuning, radio, plots, traces) under a name and recall it, and a Preset that goes back to how pyspecan started: a menu on the web and in tk, `preset` in the console, `SYSTem:PRESet` and `MMEMory:STORe:PRESet` over SCPI. Factory layouts come with pyspecan, and ten numbered registers hold a state each (`register` in the console, `*SAV n` / `*RCL n` over SCPI).
+- **Auto / Manual** beside RBW, reference level and the other settings that take a value or `auto` (web and tk); the measurement bar marks a value set by hand with `man`.
+- **Auto couple** (button in Acquisition, `autocouple` in the console, `[SENSe]:COUPle ALL` over SCPI): the sweep time and the plot's RBW, VBW and reference level back to auto in one go. The sweep time and the VBW take `auto` now (the sweep time holds eight frames of the FFT size; the VBW is the smoothing the plot always had), with `[SENSe]:BANDwidth[:RESolution]:AUTO`, `:BANDwidth:VIDeo:AUTO`, `:SWEep:TIME:AUTO` and `DISPlay...:RLEVel:AUTO` over SCPI. A VBW of `auto` is the new default.
+- A spectrum plot's traces are a table in the inspector (a row per trace: color, mode, the one markers read, and a button that starts it over), `traces` in the console.
+- **Limits**: a limit line is edited as a table of points on the web page, a **from trace** action makes a line along the trace (moved by Offset, the margin), and a limit that starts to fail says so: a message and `FAIL` in the tab's title on the web page (and a beep, when asked for in Measure), a message and the bell in tk, `CALCulate:LIMit:FAIL?` over SCPI.
+- **Setup** is editable in place: each block of the chain has its main settings in it (center, rate, FFT size and block time under Capture, each plot's trigger mode, RBW, VBW and window, the gain mode, how long is shown), on the web page and in tk; its name goes to its panel.
+- **Auto tune** (web button and `t`, `autotune` in the console): tune to the strongest signal the plot shows and let its reference level follow. tk has an **Auto tune** button too.
+- `--preset NAME` recalls a saved setup at launch.
+- **Measure** section in the web side panel: one-touch channel power, occupied bandwidth, ACPR, emission mask, harmonics, TOI, noise, spurs, peak table and limit line, added to the selected plot.
+- An overloaded input is marked on every plot (`Input OVERLOAD` in its readout), and a plot with limit markers says `Limits PASS` or `FAIL` in its readout and in the measurement bar.
+- A plot's trigger settings are a **Trigger** panel in the web page's side panel, and show only the fields the chosen mode uses. A plot's RBW readout says what was asked for when the FFT size (a power of two) could not give it (`2.44 kHz (asked 3 kHz)`).
+- A radio controlled elsewhere is said once, in a banner with **Take control**; the radio's state (gain, lost samples, lock, lag) is a row of chips, and the DDC's settings are under their own heading.
+- The web page's **Band** list jumps to a band, a frequency used lately or one you saved; Sweep time and Show time take a unit (`0.1s`); the bin width and block time are shown under the FFT size; a value the radio refuses is marked on its field.
+- Labels keep their acronyms in capitals in every view (`DDC`, not `Ddc`).
 - The web page calls the radios where pyspecan runs "the pyspecan server", not "this machine".
 
 #### Measurements
@@ -117,12 +136,17 @@ is on PyPI.
 - Record on trigger marks the trigger in the recording.
 - A mirrored spectrum is put right as the radio is read, so recordings are too.
 
-#### Tools
+#### Documentation and tools
+- Plot costs in the pickers re-measured (the benchmark's medians of three runs), the descriptions of the 3D, Phase Noise, Occupancy and Network plots brought up to date, and the plots guide reorganised (a section each for Cepstrum, Phase noise and Network). The gallery has the instruments scene.
 - The suite runs in parallel: `python -m pytest -q -n auto` (pytest-xdist, a file to a worker), about 2.5 times faster; CI and `tools/builder.py -t` do. The benchmark leaves a radio's plot out of its declared-cost check.
 - `tools/benchmark.py --runs N` repeats the pass and reports the median cost (default 3).
+- The web page's script is six files (`app-core.js`, `-source`, `-layout`, `-panels`, `-draw`, `-main`) instead of one of 2,400 lines; the SCPI command table is three methods.
+- Which settings the current mode does not use is decided in one place (`utils.when`; `Plot.inactive()` and each radio control's `inactive`), and the web page, tk and the console `radio` listing all grey out what the server says, with the reason: the gain stages in a tracking mode, the headroom outside one, a trigger's mask or level.
+- What a setting was asked for against what it got (an RBW the FFT size cannot give, a rate or frequency the radio snaps, a radio control it rounds) is one note the server keeps (`utils.notes`: `Plot.notes()`, a radio control's `note`, the state's `notes`) and every view shows under the setting: `asked 37 Hz, got 39.06 Hz`. The tk gain entries follow the gain mode like the web page's.
 
 ### Fixed
 
+- A pysdrlib server on the same machine as pyspecan was listed twice, once by the address it was given (127.0.0.1) and once by the address it announces itself on (`--browse`), with every radio under both. One server of this machine, whichever address names it, and a radio two addresses reach (same driver and serial) is listed once.
 #### Display
 - Auto ref level could put the noise floor off screen or leave a peak above the top.
 - VBW smoothing bent the ends of a trace down.

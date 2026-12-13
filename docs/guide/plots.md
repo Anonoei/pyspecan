@@ -341,6 +341,12 @@ is read from it. A single strong tone is not noise-like, so use **tone** mode fo
 centre and **LO leakage** is what sits at the centre, both in dB below the tone, marked on the spectrum. The estimates of a short
 block are noisy by about the inverse square root of its length, so read the trend, not the last digit.
 
+A receiver's I/Q imbalance and an impulsive signal among steady ones ([Spectral Kurtosis](#spectral-kurtosis)), each read from a block held in memory:
+
+```python
+--8<-- "examples/quality.py"
+```
+
 ## Channel Occupancy
 
 Channel Occupancy (Measurements) is Occupancy per channel. The band is cut into channels of `Channel width` (blank: sixteen across the
@@ -545,11 +551,3 @@ frame, so stop where you want it.
 Every plot has "Update every" (blocks): a heavy one (see [Performance](performance.md)) set to 4 renders every 4th
 block and skips the blocks in between, so the rest of a layout stays live. A change while stopped still redraws it at
 once.
-
-## IQ Quality and Spectral Kurtosis
-
-A receiver's I/Q imbalance and an impulsive signal among steady ones, each read from a block held in memory:
-
-```python
---8<-- "examples/quality.py"
-```

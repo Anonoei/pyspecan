@@ -114,9 +114,9 @@ def test_plots_run_on_a_remote_radio(server):
 
 def test_targets_name_a_radio_on_a_server_however_it_is_written(server):
     from pyspecan.model.sink.radios import remote_target
-    t = remote_target("10.0.10.35/hackrf-6")
-    assert t.server == "tcp://10.0.10.35:5555" and t.device == "hackrf-6"
-    assert remote_target("tcp://10.0.10.35:5556").device is None # the server picks
+    t = remote_target("192.0.2.10/hackrf-0")
+    assert t.server == "tcp://192.0.2.10:5555" and t.device == "hackrf-0"
+    assert remote_target("tcp://192.0.2.10:5556").device is None # the server picks
     assert remote_target("hackrf@a06") is None and remote_target("auto") is None and remote_target(None) is None
     for name in (f"{server}/sim-0", f"{short(server)}/sim-0"): # with or without the scheme
         sink = GetModel(Sink.LIVE)(device=name, nfft=256).sink
@@ -285,7 +285,7 @@ def _dead_address():
         return f"tcp://127.0.0.1:{s.getsockname()[1]}" # nothing listens there
 
 def test_known_servers_are_used_when_nothing_is_attached(server, monkeypatch, capsys):
-    from pyspecan.model.sink import live
+    from pyspecan.model.sink import live_open as live
     monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: [])
     monkeypatch.setattr(live, "PROBE_TIMEOUT", 0.5)
     dead = _dead_address()
@@ -326,7 +326,7 @@ def test_known_servers_must_be_addresses():
 
 def test_list_shows_every_known_server(server, empty_server, monkeypatch, capsys):
     from pyspecan._internal import main as m
-    from pyspecan.model.sink import live
+    from pyspecan.model.sink import live_open as live
     monkeypatch.setattr(live, "PROBE_TIMEOUT", 0.5)
     dead = _dead_address()
     m._main(m.parse_args(["--list", "--servers", f"{server},{dead}", "-d", empty_server]))
@@ -652,3 +652,21 @@ def test_a_radio_on_a_server_has_its_status_rate_limit_and_headroom(server):
         assert sink.dev.get_tx_quality() == "clean"
     finally:
         sink.close()
+
+def test_a_server_of_this_machine_is_one_server_whichever_address_names_it(monkeypatch):
+    from pyspecan.model.sink import radios
+    monkeypatch.setattr(radios, "_own_hosts", lambda: {"localhost", "127.0.0.1", "198.51.100.7", "thishost"})
+    # given as loopback, then heard announcing itself on an interface address or by name: one server
+    assert radios.addresses("127.0.0.1", ["198.51.100.7", "thishost"]) == ["tcp://127.0.0.1:5555"]
+    assert radios.addresses(["198.51.100.7"], "127.0.0.1") == ["tcp://198.51.100.7:5555"] # the first name given is kept
+    # a server on another machine, or on another port of this one, is another server
+    assert len(radios.addresses("127.0.0.1", "192.0.2.10", "tcp://127.0.0.1:5556")) == 3
+
+def test_a_radio_that_two_addresses_reach_is_listed_once():
+    from pysdrlib.targets import Radio
+    mk = lambda server, state="attached", serial="X1": Radio("UHD B210", f"{server}/b210@{serial}", state, "b210", serial, server)  # noqa: E731
+    from pyspecan.model.sink import radios
+    found = [mk("tcp://127.0.0.1:5555"), mk("tcp://198.51.100.7:5555"), mk("tcp://127.0.0.1:5555", serial="X2")]
+    assert [r.server for r in radios.distinct(found)] == ["tcp://127.0.0.1:5555", "tcp://127.0.0.1:5555"]
+    sims = [mk("tcp://a:5555", "openable", None), mk("tcp://b:5555", "openable", None)] # simulators have no serial: each server has its own
+    assert len(radios.distinct(sims)) == 2

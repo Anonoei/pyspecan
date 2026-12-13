@@ -1,5 +1,5 @@
 """Density of a spectrum display: how often the traces of frames pass through a box of frequency and level, the number
-a real-time analyzer reads off its persistence (DPX) display at a point"""
+a real-time analyzer reads off its persistence display at a point"""
 import numpy as np
 
 

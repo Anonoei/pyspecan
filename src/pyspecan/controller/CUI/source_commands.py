@@ -4,7 +4,9 @@ from typing import TYPE_CHECKING
 from pysdrlib import controls, units
 
 from ...model.base import ModelConfig, check_nfft
+from ...model.sink.radio_options import GROUP_ORDER
 from ...plots.parse import fmt_hz
+from ..setup import measurement
 
 if TYPE_CHECKING:
     from .host import Host
@@ -18,6 +20,8 @@ class SourceCommands(Host):
         st = self.get_state()
         print(f"  sink {st['sink']}  fs {st['fs']}  cf {st['cf']}  nfft {st['nfft']}  overlap {st['overlap']}")
         print(f"  block {st['block_size']} samples ({st['sweep']} ms, asked for {st['sweep_samples']})  show {st['show']} ms")
+        for key, note in st.get("notes", {}).items():
+            print(f"  {key}: {note}")
         radio = st.get("radio")
         if radio:
             print(f"  radio {radio['device']} ({radio['control']}{', ' + str(radio['lag']) + ' s behind' if radio['lag'] else ''}{', spectrum mirrored, corrected' if radio.get('inverted') else ''})")
@@ -40,6 +44,14 @@ class SourceCommands(Host):
             print(f"  file {st['path'] or '-'}  format {st['fmt']}  at {st['cur_samp']}/{st['max_samp']}  {st['time_cur']} / {st['time_tot']}")
         if self.message:
             print(f"  {self.message}")
+
+    def cmd_setup(self, args):
+        """setup [plot]: the signal chain from input to display, and what is being measured (by the plot given, else the first)"""
+        state = self.get_state()
+        pid = args[0] if args else next(iter(self.plots.visible()), None)
+        print("  measuring  " + "   ".join(f"{m['name']} {m['value']}" for m in measurement(self, pid)))
+        for i, block in enumerate(state["setup"], 1):
+            print(f"  {i}. {block['name']:<10} " + ", ".join(block["lines"]))
 
     def cmd_radios(self, args):
         live = self.sink.live_status() if hasattr(self.sink, "live_status") else None
@@ -82,11 +94,20 @@ class SourceCommands(Host):
             print(f"  {status['hardware_text']}")
         if status.get("max_rate"):
             print(f"  keeps up to {units.format(status['max_rate'], 'Hz')} with the channels streaming")
-        for o in status["options"]:
+        shown = sorted(status["options"], key=lambda o: (o.get("advanced", False), GROUP_ORDER.index(o["group"]) if o.get("group") in GROUP_ORDER else len(GROUP_ORDER)))
+        width = max((len(o["key"]) for o in shown), default=0)
+        label = max((len(o["label"]) for o in shown), default=0)
+        heading = None
+        for o in shown:
+            now = "Expert" if o.get("advanced") else o.get("group", "")
+            if now != heading: # a heading for each group of basic controls, then the expert ones
+                heading = now
+                print(f"  {heading}")
             value = controls.show(o["value"])
             unit = f" {o['unit']}" if o.get("unit") else ""
             choices = f"  ({', '.join(o['choices'])})" if o.get("choices") else ""
-            print(f"  {o['key']:<14} {o['label']:<18} {value}{unit}{choices}")
+            note = (f"  [{o['inactive']}]" if o.get("inactive") else "") + (f"  ({o['note']})" if o.get("note") else "")
+            print(f"    {o['key']:<{width}} {o['label']:<{label}} {value}{unit}{choices}{note}")
 
     def _need_radio_ports(self):
         sink = self._need_radio()

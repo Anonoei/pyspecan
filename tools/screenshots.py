@@ -67,6 +67,8 @@ SCENES = [
                            "Delta Spectrogram max_count=30", "Cepstrum"], steps=40),
     Scene("quality", "web", ["IQ Quality", "Channel Occupancy", None, "Floor Trend", "Modulation Map", None, "Spur Finder", "Spectral Kurtosis"],
           steps=40),
+    Scene("meters", "web", ["Frequency Counter", "Power Meter", None, "Lock-in", "Frequency Stability", None, "Phase Noise", "Spectral Kurtosis"],
+          steps=40),
     Scene("cameras", "web", ["3D Spectrogram camera=waterfall ridge=on", "3D Spectrogram camera=side", None,
                              "Surface Spectrogram camera=top cmap=hot max_count=32", "3D Spectrogram camera=front plane=-60"], steps=34),
     Scene("dsp", "web", ["PSD marker=signals", "Constellation", None, "Eye Diagram", "Network Analyzer"], steps=6, args=DSP, dsp=True),

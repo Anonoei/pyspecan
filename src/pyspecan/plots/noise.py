@@ -32,7 +32,7 @@ class NoiseFigure(FreqPlot):
     ACTIONS = ("cal hot", "cal cold", "hot", "cold", "clear")
     SETTINGS = override(without(FreqPlot.SETTINGS, "unit", "cal_db", "ext_gain", "cal_source"),
         ref_level={"default": 10.0, "scope": "plot"}, scale_div={"default": 1.0, "scope": "plot"},
-        vbw={"default": 20.0, "reset": False}, # a display smoothing: no reason to lose the captures
+        vbw={"default": "auto", "auto": 20.0, "reset": False}, # a display smoothing: no reason to lose the captures
     ) + (
         Setting("enr", "Source ENR", "text", default="15.0", coerce=enr_text, hint="dB or CSV file", group="Measurement",
                 help="the noise source's excess noise ratio in dB, or a CSV of 'frequency, dB' points (its calibration table)"),

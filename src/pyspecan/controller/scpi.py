@@ -31,6 +31,7 @@ The commands (`PLOT` below is the plot picked by the suffix):
     CALibration[<n>]:LEVel <dBm>    read PLOT's strongest peak as a known power: sets Cal (calibrate)
 """
 import re
+import socket
 import socketserver
 import threading
 from collections import deque
@@ -141,6 +142,27 @@ def match(nodes: list[Node], words: list[tuple[str, int | None]]) -> dict | None
         return match(rest, words)
     return None
 
+class Closed(Exception):
+    """The peer closed the connection"""
+
+def read_exact(sock: socket.socket, n: int) -> bytes:
+    """Exactly `n` bytes from `sock`; Closed when the peer hangs up first"""
+    out = bytearray()
+    while len(out) < n:
+        chunk = sock.recv(n - len(out))
+        if not chunk:
+            raise Closed()
+        out += chunk
+    return bytes(out)
+
+def serve(cls, flag: str, controller, address: str):
+    """`cls(controller, address)`, started; ValueError naming `flag` for a bad address"""
+    try:
+        server = cls(controller, str(address))
+    except (ValueError, OSError) as e:
+        raise ValueError(f"{flag} {address}: {e}") from None
+    return server.start()
+
 class Scpi:
     """The commands: `execute(line)` runs a line and returns what it answers (a line, "" when nothing), the errors queued"""
     def __init__(self, controller):
@@ -232,7 +254,8 @@ class Scpi:
         self.set_plot(ns, key, conv(self.arg(args)) if conv is not None else text(self.arg(args)))
 
     # --- the table --- #
-    def commands(self) -> dict:
+    def _system_commands(self) -> dict:
+        """System, status and files"""
         c = self.c
         def idn(ns, args, q):
             return f"pyspecan,{c.sink.__class__.__name__},0,{__version__}" if q else None
@@ -254,6 +277,37 @@ class Scpi:
         def plots(ns, args, q):
             with c.lock:
                 return ",".join(f'"{pid}:{c.plots.get(pid).NAME}"' for pid in c.plots.order())
+        def store_report(ns, args, q):
+            import pathlib
+            pathlib.Path(text(self.arg(args))).expanduser().write_text(c.report(), encoding="utf-8")
+        def store_state(ns, args, q):
+            import pathlib
+            pathlib.Path(text(self.arg(args))).expanduser().write_text(c.save_state() + "\n")
+        def load_state(ns, args, q):
+            import pathlib
+            c.load_state(pathlib.Path(text(self.arg(args))).expanduser().read_text())
+        def preset(ns, args, q):
+            if q:
+                return self.fmt(",".join(c.presets()))
+            if args:
+                c.recall_preset(text(args[0]))
+            else:
+                c.preset_default()
+        def sav(ns, args, q):
+            c.save_register(int(number(self.arg(args))))
+        def rcl(ns, args, q):
+            c.recall_register(int(number(self.arg(args))))
+        def store_preset(ns, args, q):
+            c.save_preset(text(self.arg(args)))
+        return {
+            "*IDN": idn, "*SAV": sav, "*RCL": rcl, "*RST": rst, "*CLS": cls, "*OPC": opc, "*WAI": opc,
+            "SYSTem:ERRor[:NEXT]": err, "SYSTem:VERSion": version, "SYSTem:PLOTs": plots, "SYSTem:PRESet": preset,
+            "MMEMory:STORe:PRESet": store_preset, "MMEMory:STORe:REPort": store_report, "MMEMory:STORe:STATe": store_state, "MMEMory:LOAD:STATe": load_state,
+        }
+
+    def _acquire_commands(self) -> dict:
+        """Run, tune and acquire"""
+        c = self.c
         def init(ns, args, q):
             c.command("next")
         def cont(ns, args, q):
@@ -284,6 +338,71 @@ class Scpi:
             if n < 2 or n & (n - 1):
                 raise ScpiError(-224, f"FFT length is a power of two, not {n}")
             c.setting("nfft_exp", n.bit_length() - 1)
+        def radio_option(ns, args, q):
+            key = text(self.arg(args))
+            if q:
+                options = {o["key"]: o for o in c.sink.status()["options"]} if c.sink.RADIO else {}
+                if key not in options:
+                    raise ScpiError(-224, f"no radio option {key!r} (it has: {', '.join(options) or 'no radio'})")
+                value = options[key]["value"]
+                return self.fmt(value) if isinstance(value, (bool, int, float)) else str(value if value is not None else "")
+            if len(args) < 2:
+                raise ScpiError(-109, "Missing parameter: the value")
+            c.set_radio(key, text(args[1]))
+        def trig_record(ns, args, q):
+            if q:
+                return self.fmt(c.trigrec is not None)
+            target = text(self.arg(args))
+            pre = number(args[1]) if len(args) > 1 else 0.0
+            post = number(args[2]) if len(args) > 2 else 1.0
+            c.trigger_record(None if target.upper() == "OFF" else target, pre, post)
+        def calibrate(ns, args, q):
+            if q:
+                return self.fmt(c.plots.globals["cal_db"])
+            c.calibrate(self.plot(ns), number(self.arg(args)))
+        return {
+            "*TRG": trg, "TRIGger[:SEQuence][:IMMediate]": trg, "TRIGger:RECord": trig_record,
+            "INITiate[:IMMediate]": init, "INITiate:CONTinuous": cont, "ABORt": abort,
+            "[SENSe#]:FREQuency:CENTer": center, "[SENSe#]:FREQuency:SPAN": span, "[SENSe#]:SWEep:TIME": sweep_time,
+            "[SENSe#]:FFT:LENGth": fft, "[SENSe#]:RADio:OPTion": radio_option, "CALibration#:LEVel": calibrate,
+        }
+
+    def _analysis_commands(self) -> dict:
+        """What a plot measures and shows, its traces and markers"""
+        c = self.c
+        def coupling(ns, args, q):
+            if q:
+                return "ALL" if self.get_plot(ns, "rbw") == "auto" and c.model.sweep_auto else "NONE"
+            word = text(self.arg(args)).upper()
+            if word not in ("ALL", "NONE"):
+                raise ScpiError(-224, "coupling is ALL or NONE")
+            if word == "ALL":
+                c.auto_couple(self.plot(ns))
+        def auto_of(key):
+            """`[SENSe]:...:AUTO ON|OFF` of a plot setting: on is "auto", off keeps what it resolved to"""
+            def auto(ns, args, q):
+                if q:
+                    return "1" if self.get_plot(ns, key) == "auto" else "0"
+                if self.arg(args).upper() in ("ON", "1"):
+                    self.set_plot(ns, key, "auto")
+                elif self.get_plot(ns, key) == "auto":
+                    with c.lock:
+                        plot = c.plots.get(self.plot(ns))
+                        self.set_plot(ns, key, f"{plot.bin_rbw():.10g}" if key == "rbw" else f"{plot.vbw_bins():g}" if key == "vbw" else f"{plot.resolve_ref(plot.last) if plot.last is not None else 0.0:.1f}")
+            return auto
+        def sweep_auto(ns, args, q):
+            if q:
+                return "1" if c.model.sweep_auto else "0"
+            if self.arg(args).upper() in ("ON", "1"):
+                c.setting("sweep", "auto")
+            elif c.model.sweep_auto:
+                c.setting("sweep", c.model.get_sweep_time())
+        def limit_fail(ns, args, q):
+            if not q:
+                raise ScpiError(-113, "Undefined header: CALCulate:LIMit:FAIL")
+            with c.lock:
+                plot = c.plots.get(self.plot(ns))
+                return "1" if plot.MARKERS and plot.markers.overall() == "FAIL" else "0"
         def rbw(ns, args, q):
             return self.setting("rbw", args, q, ns, lambda: self.get_plot(ns, "rbw"), conv=lambda a: f"{number(a):.10g}Hz")
         def vbw(ns, args, q):
@@ -369,50 +488,18 @@ class Scpi:
                     c.redraw()
                 else:
                     raise ScpiError(-224, "CALCulate:MARKer:ADD adds a marker, STATe only takes OFF")
-        def radio_option(ns, args, q):
-            key = text(self.arg(args))
-            if q:
-                options = {o["key"]: o for o in c.sink.status()["options"]} if c.sink.RADIO else {}
-                if key not in options:
-                    raise ScpiError(-224, f"no radio option {key!r} (it has: {', '.join(options) or 'no radio'})")
-                value = options[key]["value"]
-                return self.fmt(value) if isinstance(value, (bool, int, float)) else str(value if value is not None else "")
-            if len(args) < 2:
-                raise ScpiError(-109, "Missing parameter: the value")
-            c.set_radio(key, text(args[1]))
-        def trig_record(ns, args, q):
-            if q:
-                return self.fmt(c.trigrec is not None)
-            target = text(self.arg(args))
-            pre = number(args[1]) if len(args) > 1 else 0.0
-            post = number(args[2]) if len(args) > 2 else 1.0
-            c.trigger_record(None if target.upper() == "OFF" else target, pre, post)
-        def calibrate(ns, args, q):
-            if q:
-                return self.fmt(c.plots.globals["cal_db"])
-            c.calibrate(self.plot(ns), number(self.arg(args)))
-        def store_report(ns, args, q):
-            import pathlib
-            pathlib.Path(text(self.arg(args))).expanduser().write_text(c.report(), encoding="utf-8")
-        def store_state(ns, args, q):
-            import pathlib
-            pathlib.Path(text(self.arg(args))).expanduser().write_text(c.save_state() + "\n")
-        def load_state(ns, args, q):
-            import pathlib
-            c.load_state(pathlib.Path(text(self.arg(args))).expanduser().read_text())
         return {
-            "*IDN": idn, "*TRG": trg, "TRIGger[:SEQuence][:IMMediate]": trg, "*RST": rst, "*CLS": cls, "*OPC": opc, "*WAI": opc,
-            "SYSTem:ERRor[:NEXT]": err, "SYSTem:VERSion": version, "SYSTem:PLOTs": plots,
-            "INITiate[:IMMediate]": init, "INITiate:CONTinuous": cont, "ABORt": abort,
-            "[SENSe#]:FREQuency:CENTer": center, "[SENSe#]:FREQuency:SPAN": span, "[SENSe#]:SWEep:TIME": sweep_time,
-            "[SENSe#]:FFT:LENGth": fft,
+            "[SENSe#]:COUPle": coupling, "[SENSe#]:BANDwidth[:RESolution]:AUTO": auto_of("rbw"), "[SENSe#]:BANDwidth:VIDeo:AUTO": auto_of("vbw"),
+            "[SENSe#]:SWEep:TIME:AUTO": sweep_auto, "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:RLEVel:AUTO": auto_of("ref_level"),
             "[SENSe#]:BANDwidth[:RESolution]": rbw, "[SENSe#]:BANDwidth:VIDeo": vbw, "[SENSe#]:DETector[:FUNCtion]": detector,
-            "[SENSe#]:RADio:OPTion": radio_option, "[SENSe#]:WINDow:TYPE": window, "UNIT#:POWer": unit,
+            "[SENSe#]:WINDow:TYPE": window, "UNIT#:POWer": unit,
             "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:RLEVel": rlevel, "DISPlay[:WINDow#][:TRACe]:Y[:SCALe]:PDIVision": pdiv,
             "PLOT#:SETTING": plot_setting, "TRACe#[:DATA]": trace,
-            "CALCulate#:MARKer:ADD": marker_add, "CALCulate#:MARKer#:VALue": marker_value, "CALCulate#:MARKer#:STATe": marker_state,
-            "TRIGger:RECord": trig_record, "CALibration#:LEVel": calibrate, "MMEMory:STORe:REPort": store_report, "MMEMory:STORe:STATe": store_state, "MMEMory:LOAD:STATe": load_state,
+            "CALCulate#:LIMit:FAIL": limit_fail, "CALCulate#:MARKer:ADD": marker_add, "CALCulate#:MARKer#:VALue": marker_value, "CALCulate#:MARKer#:STATe": marker_state,
         }
+
+    def commands(self) -> dict:
+        return {**self._system_commands(), **self._acquire_commands(), **self._analysis_commands()}
 
 class _Handler(socketserver.StreamRequestHandler):
     @property
@@ -457,8 +544,4 @@ class ScpiServer(socketserver.ThreadingTCPServer):
 
 def start(controller, address: str) -> ScpiServer:
     """Serve SCPI for `controller` on "[host:]port" (127.0.0.1 without a host); ValueError for a bad address"""
-    try:
-        server = ScpiServer(controller, str(address))
-    except (ValueError, OSError) as e:
-        raise ValueError(f"--scpi {address}: {e}") from None
-    return server.start()
+    return serve(ScpiServer, "--scpi", controller, address)

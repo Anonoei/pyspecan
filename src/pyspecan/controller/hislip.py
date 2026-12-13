@@ -15,7 +15,7 @@ import struct
 import threading
 from typing import cast
 
-from .scpi import Scpi
+from .scpi import Closed, Scpi, read_exact, serve
 
 PORT = 4880
 VERSION = 0x0100
@@ -35,18 +35,6 @@ HEADER = struct.Struct(">2sBBIQ") # "HS", type, control code, message parameter,
 
 def pack(kind: int, control: int = 0, param: int = 0, payload: bytes = b"") -> bytes:
     return HEADER.pack(b"HS", kind, control, param & 0xFFFFFFFF, len(payload)) + payload
-
-class Closed(Exception):
-    pass
-
-def read_exact(sock: socket.socket, n: int) -> bytes:
-    out = bytearray()
-    while len(out) < n:
-        chunk = sock.recv(n - len(out))
-        if not chunk:
-            raise Closed()
-        out += chunk
-    return bytes(out)
 
 def read_message(sock: socket.socket) -> tuple[int, int, int, bytes]:
     """(type, control code, parameter, payload) of the next message, ValueError for one that is not HiSLIP or too long"""
@@ -200,8 +188,4 @@ class _Handler(socketserver.BaseRequestHandler):
 
 def start(controller, address: str) -> HislipServer:
     """Serve HiSLIP for `controller` on host:port, either optional (127.0.0.1:4880 by default); ValueError for a bad address"""
-    try:
-        server = HislipServer(controller, str(address))
-    except (ValueError, OSError) as e:
-        raise ValueError(f"--hislip {address}: {e}") from None
-    return server.start()
+    return serve(HislipServer, "--hislip", controller, address)

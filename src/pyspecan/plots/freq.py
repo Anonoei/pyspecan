@@ -5,11 +5,12 @@ import numpy as np
 
 from ..measure import correction, detector, units, windows
 from ..measure.windows import WindowLUT
+from ..utils.notes import asked_note
 from ..utils.vbw import vbw_rows
 from .base import Plot
 from .frame import Frame
 from .parse import fmt_hz, hz, rbw_text, ref_level, vbw_value
-from .settings import Setting
+from .settings import Setting, by_key
 from .source import SWEPT
 
 
@@ -59,7 +60,7 @@ class FreqPlot(Plot):
         Setting("rbw", "RBW", "text", default="auto", coerce=rbw_text, hint="auto", reset=True, help="resolution bandwidth: 'auto' "
                 "follows the FFT size, a frequency like 3k gives this plot the FFT size nearest it (a power of two) for its window",
                 group="Processing", scope="plot"),
-        Setting("vbw", "VBW", "text", default=10.0, coerce=vbw_value, reset=True, hint="bins or Hz",
+        Setting("vbw", "VBW", "text", default="auto", auto=10.0, coerce=vbw_value, reset=True, hint="auto, bins or Hz",
                 help="video bandwidth: a number of bins (0: off), or a bandwidth like 3k, which each plot turns into bins of its own FFT",
                 group="Processing", scope="link"),
         Setting("window", "Window", "select", default="blackman", options=tuple(WindowLUT), reset=True, help="FFT window function",
@@ -98,6 +99,9 @@ class FreqPlot(Plot):
         """The VBW in bins of this plot's spectrum: as given, or a bandwidth over the width of a bin (so linked plots
         with different RBWs smooth by the same bandwidth)"""
         v = self.vbw # type: ignore
+        if v == "auto":
+            setting = by_key(self.SETTINGS, "vbw")
+            v = setting.auto if setting is not None and setting.auto is not None else 0.0 # what this plot's auto stands for: its own smoothing
         if isinstance(v, str):
             return hz(v, 0) / (self.source.fs / self.plot_nfft())
         return float(v)
@@ -174,7 +178,20 @@ class FreqPlot(Plot):
         return db if gain is None else db - gain.astype(db.dtype)
 
     def rbw_readout(self, n: int | None = None) -> list[tuple[str, str]]:
-        return [("RBW", fmt_hz(self.bin_rbw(n)))] + self.cal_readout()
+        """The RBW in use, and what was asked for when the FFT size (a power of two) could not give it"""
+        got = self.bin_rbw(n)
+        text = fmt_hz(got)
+        note = self.notes(n).get("rbw")
+        if note:
+            text += f" ({note.split(',')[0]})"
+        return [("RBW", text)] + self.cal_readout()
+
+    def notes(self, n: int | None = None) -> dict[str, str]:
+        """The RBW asked for against the one the FFT size gives (a power of two): `asked 3 kHz, got 3.05 kHz`"""
+        rbw = getattr(self, "rbw", "auto") # a plot of this family without the setting has no note
+        asked = 0.0 if rbw == "auto" else hz(rbw, 0)
+        note = asked_note(asked, self.bin_rbw(n), fmt_hz) if asked else None
+        return {"rbw": note} if note else {}
 
     def cal_readout(self) -> list[tuple[str, str]]:
         """Where a calibrated unit's levels come from (the radio's own table or the manual Cal), its accuracy, and a

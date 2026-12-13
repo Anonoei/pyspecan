@@ -31,6 +31,33 @@ def test_the_options_are_what_the_radio_has():
     finally:
         sink.close()
 
+def test_labels_keep_their_acronyms_in_capitals():
+    """pysdrlib writes `ddc_bandwidth` as "Ddc bandwidth": every view shows DDC"""
+    from pyspecan.model.sink.radio_options import tidy
+    assert tidy("Ddc") == "DDC" and tidy("Ddc bandwidth") == "DDC bandwidth" and tidy("DC correction") == "DC correction"
+    assert tidy("Gain mode") == "Gain mode" and tidy("Address") == "Address" # whole words only
+    sink = radio().sink
+    try:
+        labels = [o["label"] for o in sink.status()["options"]]
+        assert not any("Ddc" in label for label in labels), labels
+    finally:
+        sink.close()
+
+def test_every_control_says_where_it_belongs_and_for_whom():
+    from pyspecan.model.sink.radio_options import GROUP_ORDER
+    sink = radio().sink
+    try:
+        found = options(sink)
+        assert all(o["group"] in GROUP_ORDER and isinstance(o["advanced"], bool) for o in found.values())
+        assert found["gain"]["group"] == "Gain" and not found["gain"]["advanced"]
+        assert found["gain_mode"]["group"] == "Gain" and not found["gain_mode"]["advanced"]
+        assert found["ppm"]["group"] == "Clock" and found["ppm"]["advanced"]
+        stage = next(o for k, o in found.items() if k.startswith("gain:"))
+        assert stage["group"] == "Gain" and stage["advanced"] # the stages are for the experienced; the one gain is not
+        assert {o["group"] for k, o in found.items() if k.startswith("set:ddc")} <= {"DDC"}
+    finally:
+        sink.close()
+
 def test_every_option_can_be_set_and_reads_back():
     sink = radio().sink
     try:
@@ -129,6 +156,7 @@ def test_the_console_lists_and_sets_the_controls(capsys):
         assert ctrl.execute("radio ppm 2")
         out = capsys.readouterr().out
         assert "ppm 2" in out and "Reference error" in out and "DC correction" in out
+        assert out.index("Gain") < out.index("Expert") < out.index("Reference error") # grouped, the expert controls last
         assert not ctrl.execute("radio nope 1")
         assert "no control" in capsys.readouterr().out
         assert not ctrl.execute("radio ppm")
@@ -184,13 +212,25 @@ def test_the_web_page_shows_the_radios_controls_and_sets_them():
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/")
-            pg.wait_for_selector("#radio-options [data-opt='ppm']")
-            assert pg.locator("#radio-options [data-opt='dc']").is_checked()
-            labels = pg.locator("#radio-options label").all_inner_texts()
+            pg.wait_for_selector("#controls [data-opt='ppm']", state="attached")
+            assert pg.locator("#gain-basic [data-opt='gain']").is_visible() # the gain is where a newcomer looks
+            assert not pg.locator("#controls [data-opt='ppm']").is_visible() # the reference error is folded under Expert
+            modes = pg.locator("#seg-gain button").all_inner_texts()
+            assert modes[0] == "Manual" and pg.locator("#seg-gain button[aria-pressed=true]").inner_text() == "Manual", modes
+            pg.locator("#radio-adv > summary").click()
+            assert pg.locator("#radio-adv > summary").inner_text() == "Expert"
+            assert pg.locator("#controls [data-opt='dc']").is_checked()
+            labels = pg.locator("#controls .opt-row label").all_inner_texts()
             assert "Gain" in labels and "DC correction" in labels and any("gain" in t.lower() and "dB" in t for t in labels)
-            pg.fill("#radio-options [data-opt='ppm']", "3.5")
-            pg.press("#radio-options [data-opt='ppm']", "Enter")
-            pg.locator("#radio-options [data-opt='dc']").uncheck()
+            assert not any("Ddc" in t for t in labels)
+            assert {"Enabled", "Bandwidth", "Rejection"} <= set(labels), labels # the DDC's settings, under their heading
+            headings = [h.title() for h in pg.locator("#radio-adv-body .opt-group > h4").all_inner_texts()]
+            assert headings[:2] == ["Clock", "Ddc"] or "Clock" in headings, headings
+            xs = {round(pg.locator(f"#controls [data-opt='{k}']").bounding_box()["x"]) for k in ("ppm", "set:ddc_bandwidth")}
+            assert len(xs) == 1, xs # the controls of a fold share a column
+            pg.fill("#controls [data-opt='ppm']", "3.5")
+            pg.press("#controls [data-opt='ppm']", "Enter")
+            pg.locator("#controls [data-opt='dc']").uncheck()
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 status = httpx.get(f"http://127.0.0.1:{port}/api/instrument").json()
@@ -344,3 +384,60 @@ def test_an_lo_offset_is_kept_through_retunes():
         assert options(sink)["lo_offset"]["value"] == 0.0
     finally:
         sink.close()
+
+def test_an_overload_is_marked_on_every_plot():
+    c = Recorder(radio(), nfft=256)
+    try:
+        c.sink.next(2048)
+        assert ("Input", "OVERLOAD") not in next(iter(c.render().values())).readout
+        c.sink.clip = 0.05
+        assert all(("Input", "OVERLOAD") in f.readout for f in c.render().values())
+    finally:
+        c.sink.close()
+
+def test_the_tracking_headroom_says_which_gain_modes_use_it():
+    sink = radio().sink
+    try:
+        found = options(sink)
+        assert found["headroom_db"]["when"] == ["gain_mode", "track", "track-clip"]
+        assert "when" not in found["gain_mode"]
+    finally:
+        sink.close()
+
+def test_the_server_says_which_controls_the_gain_mode_leaves_unused():
+    sink = radio().sink
+    try:
+        sink.set_option("gain_mode", "manual")
+        found = options(sink)
+        assert "inactive" not in found["gain"] and found["headroom_db"]["inactive"] == "Used when Gain mode is track or track-clip"
+        sink.set_option("gain_mode", "track")
+        found = options(sink)
+        assert "inactive" not in found["headroom_db"]
+        assert found["gain"]["inactive"].startswith("Used when Gain mode is manual")
+        stage = next(o for k, o in found.items() if k.startswith("gain:"))
+        assert stage["inactive"].startswith("Used when Gain mode is manual")
+    finally:
+        sink.close()
+
+def test_a_control_the_radio_snaps_says_so_and_a_tuning_the_radio_cannot_do_too():
+    c = Recorder(radio(), nfft=256)
+    try:
+        sink = c.sink
+        sink.set_option("ppm", "1")
+        assert "note" not in options(sink)["ppm"]
+        sink._notes["ppm"] = "asked 1, got 2" # what a radio that rounds it would say
+        sink._opts = None
+        assert options(sink)["ppm"]["note"] == "asked 1, got 2"
+        sink.set_option("ppm", "1")
+        sink._opts = None
+        assert "note" not in options(sink)["ppm"]
+        c.setting("fs", "3M")
+        assert c.get_state()["notes"] == {}
+        c.model.get_fs = lambda: 2_000_000.0 # a radio that has only 2 MHz
+        c.setting("fs", "3M")
+        assert c.get_state()["notes"]["fs"].startswith("asked 3") and "got 2" in c.get_state()["notes"]["fs"]
+        del c.model.get_fs
+        c.setting("fs", "3M")
+        assert c.get_state()["notes"] == {}
+    finally:
+        c.sink.close()

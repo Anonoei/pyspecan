@@ -4,7 +4,7 @@ A trigger decides which of a block's frames reach the traces (a block with none 
 analyzer waiting for its trigger). `TriggerMixin` has the sources a real-time analyzer offers besides the power gate and
 the frequency mask (`plots.psd.GateMixin`): **periodic** (one frame every period, a timer), **edge** (the level at a
 frequency crossing a threshold, rising or falling) and **density** (how often the traces pass through a box of frequency
-and level, the DPX density trigger). `Min duration` qualifies the mask, edge and density triggers: the condition has to
+and level, the density trigger). `Min duration` qualifies the mask, edge and density triggers: the condition has to
 last that long, over blocks too, before its frames count (an analyzer's time qualified trigger)
 """
 import math
@@ -75,22 +75,22 @@ class DensityMixin(_Host):
 class TriggerMixin(DensityMixin):
     """Periodic, edge and density triggers and the time qualification, see the module"""
     SETTINGS = (
-        Setting("trig_min", "Min duration", "text", default="", coerce=time_text, hint="any", group="Trigger",
+        Setting("trig_min", "Min duration", "text", default="", coerce=time_text, hint="any", group="Trigger", when=("trig_mode", "mask", "edge", "density"),
                 help="the mask, edge or density condition has to last this long (over blocks too) before its frames count"),
-        Setting("trig_period", "Period", "text", default="", coerce=time_text, hint="10m", group="Trigger",
+        Setting("trig_period", "Period", "text", default="", coerce=time_text, hint="10m", group="Trigger", when=("trig_mode", "periodic"),
                 help="periodic: a frame is taken every period (from the start of each block's first)"),
-        Setting("edge_freq", "Edge freq", "text", default="", coerce=freq_text, hint="center", group="Trigger",
+        Setting("edge_freq", "Edge freq", "text", default="", coerce=freq_text, hint="center", group="Trigger", when=("trig_mode", "edge"),
                 help="edge: the frequency whose level is watched"),
-        Setting("edge_bw", "Edge width", "text", default="", coerce=freq_text, hint="one bin", group="Trigger",
+        Setting("edge_bw", "Edge width", "text", default="", coerce=freq_text, hint="one bin", group="Trigger", when=("trig_mode", "edge"),
                 help="edge: the width around it (the highest level in it is the level)"),
-        Setting("edge_level", "Edge level", "number", default=-60.0, min=-400.0, max=400.0, step=1, group="Trigger",
+        Setting("edge_level", "Edge level", "number", default=-60.0, min=-400.0, max=400.0, step=1, group="Trigger", when=("trig_mode", "edge"),
                 help="edge: the level it crosses, in the plot's unit"),
-        Setting("edge_slope", "Edge slope", "select", default="rising", options=("rising", "falling", "either"), group="Trigger",
+        Setting("edge_slope", "Edge slope", "select", default="rising", options=("rising", "falling", "either"), group="Trigger", when=("trig_mode", "edge"),
                 help="edge: which way it crosses"),
     ) + DensityMixin.BOX_SETTINGS + (
-        Setting("dens_pct", "Density %", "number", default=50.0, min=0.0, max=100.0, step=1, group="Trigger",
+        Setting("dens_pct", "Density %", "number", default=50.0, min=0.0, max=100.0, step=1, group="Trigger", when=("trig_mode", "density"),
                 help="density: the share of frames passing through the box"),
-        Setting("dens_when", "Density when", "select", default="at least", options=("at least", "under"), group="Trigger",
+        Setting("dens_when", "Density when", "select", default="at least", options=("at least", "under"), group="Trigger", when=("trig_mode", "density"),
                 help="density: trigger when the share is at least that, or under it"),
     )
 

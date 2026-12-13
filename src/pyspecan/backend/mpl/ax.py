@@ -34,53 +34,29 @@ class Ax:
         art.set_visible(True)
         self._art[name] = art
 
-    def plot(self, *args, **kwargs):
-        name = kwargs.get("name")
-        if name is not None:
-            del kwargs["name"]
-        else:
+    def _line(self, args, kwargs, n: int, setter: str):
+        """Draw a line the first time `name` is seen; after that update it from `n` data arrays"""
+        name = kwargs.pop("name", None)
+        if name is None:
             name = len(self._art)
         if self.art(name) is None:
             line, = self.ax.plot(*args, **kwargs)
             self.add_artist(name, line)
         else:
             line = self.art(name)
-            if len(args) != 2:
-                raise TypeError(f"{name}: an update takes 2 data arrays, got {len(args)}")
-            line.set_data(*args) # type: ignore
+            if len(args) != n:
+                raise TypeError(f"{name}: an update takes {n} data arrays, got {len(args)}")
+            getattr(line, setter)(*args)
         return line
+
+    def plot(self, *args, **kwargs):
+        return self._line(args, kwargs, 2, "set_data")
 
     def plot3d(self, *args, **kwargs):
-        name = kwargs.get("name")
-        if name is not None:
-            del kwargs["name"]
-        else:
-            name = len(self._art)
-        if self.art(name) is None:
-            line, = self.ax.plot(*args, **kwargs)
-            self.add_artist(name, line)
-        else:
-            line = self.art(name)
-            if len(args) != 3:
-                raise TypeError(f"{name}: an update takes 3 data arrays, got {len(args)}")
-            line.set_data_3d(*args) # type: ignore
-        return line
+        return self._line(args, kwargs, 3, "set_data_3d")
 
     def scatter(self, *args, **kwargs):
-        name = kwargs.get("name")
-        if name is not None:
-            del kwargs["name"]
-        else:
-            name = len(self._art)
-        if self.art(name) is None:
-            line, = self.ax.plot(*args, **kwargs)
-            self.add_artist(name, line)
-        else:
-            line = self.art(name)
-            if len(args) != 2:
-                raise TypeError(f"{name}: an update takes 2 data arrays, got {len(args)}")
-            line.set_data(*args) # type: ignore
-        return line
+        return self._line(args, kwargs, 2, "set_data")
 
     def imshow(self, *args, **kwargs):
         name = kwargs.get("name")

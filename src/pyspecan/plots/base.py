@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..utils.registry import Registry
+from ..utils.when import inactive
 from .format import cost_text
 from .frame import LINE, Frame
 from .settings import GLOBAL_SETTINGS, Setting, by_key
@@ -140,6 +141,22 @@ class Plot:
     def fields(self) -> list[dict]:
         """Description of the editable settings, for building a view's widgets"""
         return [s.to_dict() for s in self.SETTINGS]
+
+    def notes(self) -> dict[str, str]:
+        """What a setting was asked for against what it got (`utils.notes`), {key: "asked 3 kHz, got 3.05 kHz"}: a view shows it
+        beside the setting. Plots that coerce a value say so here"""
+        return {}
+
+    def inactive(self) -> dict[str, str]:
+        """The settings the current mode does not use, with why (`utils.when`): a view greys them out"""
+        values = self.settings()
+        labels = {s.key: s.label for s in self.SETTINGS}
+        out = {}
+        for s in self.SETTINGS:
+            why = inactive(s.when, values, labels)
+            if why:
+                out[s.key] = why
+        return out
 
     def settings(self) -> dict:
         return {"enabled": self.enabled, **self.own_values()}

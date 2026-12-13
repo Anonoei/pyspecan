@@ -32,18 +32,18 @@ class GateMixin(TriggerMixin, _GateHost):
                 help="free run: every frame; gated: only the frames while the power is over the gate level; mask: only the "
                      "frames that break the frequency mask; periodic: a frame every period; edge: the frames where the level at a "
                      "frequency crosses a level; density: when the traces pass through a box of frequency and level often enough"),
-        Setting("mask", "Mask", "text", default="", coerce=limit_text, hint="freq:level, 1M:-40, 2M:-50", group="Trigger",
+        Setting("mask", "Mask", "text", default="", coerce=limit_text, hint="freq:level, 1M:-40, 2M:-50", group="Trigger", when=("trig_mode", "mask"),
                 help="the frequency mask a frame has to break to trigger, as freq:level points in the plot's unit (the same "
                      "frequency twice makes a step), tested between the first and last point"),
-        Setting("mask_side", "Mask side", "select", default="above", options=("above", "below"), group="Trigger",
+        Setting("mask_side", "Mask side", "select", default="above", options=("above", "below"), group="Trigger", when=("trig_mode", "mask"),
                 help="above: a frame triggers when any bin is over the mask; below: when any is under it"),
-        Setting("gate_level", "Gate level", "text", default="auto", coerce=ref_level, hint="auto, dBFS", group="Trigger",
+        Setting("gate_level", "Gate level", "text", default="auto", coerce=ref_level, hint="auto, dBFS", group="Trigger", when=("trig_mode", "gated"),
                 help="power (dBFS) that opens the gate, 'auto' halfway between the floor and the peaks of each block"),
-        Setting("gate_delay", "Gate delay", "text", default="", coerce=time_text, hint="0, 10u, 2m", group="Trigger",
+        Setting("gate_delay", "Gate delay", "text", default="", coerce=time_text, hint="0, 10u, 2m", group="Trigger", when=("trig_mode", "gated"),
                 help="the gate opens this long after the power rises (skip a burst's ramp or preamble)"),
-        Setting("gate_length", "Gate length", "text", default="", coerce=time_text, hint="while over", group="Trigger",
+        Setting("gate_length", "Gate length", "text", default="", coerce=time_text, hint="while over", group="Trigger", when=("trig_mode", "gated"),
                 help="how long it stays open, blank while the power is over the level"),
-        Setting("gate_view", "Show gate", "check", default=True, group="Trigger", help="the power against time under the spectrum"),
+        Setting("gate_view", "Show gate", "check", default=True, group="Trigger", when=("trig_mode", "gated"), help="the power against time under the spectrum"),
     )
 
     @property

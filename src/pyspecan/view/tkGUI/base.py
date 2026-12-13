@@ -55,6 +55,16 @@ class View(_View):
         self.tb_btn_controls.pack(side=tk.LEFT, padx=(8, 2))
         self.tb_btn_inspector = ttk.Button(self.tb_fr_add, text="Inspector", command=lambda: self.toggle_pane("inspector"))
         self.tb_btn_inspector.pack(side=tk.LEFT, padx=2)
+        self.tb_mb_presets = ttk.Menubutton(self.tb_fr_add, text="Presets ▾")
+        self.tb_menu_presets = tk.Menu(self.tb_mb_presets, tearoff=0)
+        self.tb_mb_presets.config(menu=self.tb_menu_presets)
+        self.tb_mb_presets.pack(side=tk.LEFT, padx=2)
+        self.tb_btn_autotune = ttk.Button(self.tb_fr_add, text="Auto tune")
+        self.tb_btn_autotune.pack(side=tk.LEFT, padx=2)
+        self.tb_btn_autocouple = ttk.Button(self.tb_fr_add, text="Auto couple")
+        self.tb_btn_autocouple.pack(side=tk.LEFT, padx=2)
+        self.tb_btn_setup = ttk.Button(self.tb_fr_add, text="Setup")
+        self.tb_btn_setup.pack(side=tk.LEFT, padx=2)
         self.tb_btn_start: ttk.Button = None # type: ignore
         self.tb_btn_stop: ttk.Button = None # type: ignore
         self.tb_btn_reset: ttk.Button = None # type: ignore
@@ -85,6 +95,8 @@ class View(_View):
         self.fr_tb.pack(side=tk.TOP, fill=tk.X)
 
         ttk.Separator(self._main, orient=tk.HORIZONTAL).pack(fill=tk.X)
+        self.lbl_meas = ttk.Label(self._main, text="", style="Time.TLabel") # what the selected plot measures: Center, Span, RBW...
+        self.lbl_meas.pack(side=tk.TOP, fill=tk.X, padx=6)
 
         self.main.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 

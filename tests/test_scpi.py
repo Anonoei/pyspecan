@@ -124,3 +124,38 @@ def test_calibration_level_sets_cal_from_the_strongest_peak(instrument):
     assert c.plots.globals["cal_source"] == "manual" and s.execute("CAL:LEV?") == s.fmt(c.plots.globals["cal_db"])
     s.execute("CAL:LEV abc")
     assert s.execute("SYST:ERR?").startswith("-")
+
+def test_sav_and_rcl_keep_the_instrument_in_numbered_registers(instrument, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    c, s = instrument
+    s.execute("FREQuency:CENTer 2 MHZ")
+    s.execute("*SAV 2")
+    s.execute("FREQuency:CENTer 5 MHZ")
+    s.execute("*RCL 2")
+    assert s.execute("SENS:FREQ:CENT?") == s.fmt(2e6)
+    s.execute("*RCL 7") # empty
+    assert s.execute("SYST:ERR?").startswith("-")
+    s.execute('SYSTem:PRESet "Spectrum"')
+    assert len(c.plots.visible()) == 1
+
+def test_couple_and_the_auto_switches(instrument):
+    c, s = instrument
+    s.execute("SENS:BAND:RES 50")
+    s.execute("SENS:BAND:VID 3")
+    assert s.execute("SENS:COUP?") == "NONE" and s.execute("SENS:BAND:RES:AUTO?") == "0"
+    s.execute("SENS:BAND:RES:AUTO ON")
+    assert s.execute("SENS:BAND:RES:AUTO?") == "1"
+    s.execute("SENS:BAND:RES:AUTO OFF") # keeps what it came to
+    assert s.execute("SENS:BAND:RES:AUTO?") == "0"
+    s.execute("SENS:SWE:TIME:AUTO ON")
+    assert s.execute("SENS:SWE:TIME:AUTO?") == "1"
+    s.execute("SENS:COUP ALL")
+    assert s.execute("SENS:COUP?") == "ALL" and s.execute("SENS:BAND:VID:AUTO?") == "1"
+
+def test_limit_fail_query(instrument):
+    c, s = instrument
+    c.command("next")
+    assert s.execute("CALC:LIM:FAIL?") == "0"
+    c.add_marker(c.plots.visible()[0], "limit", level=-200.0)
+    c.render()
+    assert s.execute("CALC:LIM:FAIL?") == "1"
