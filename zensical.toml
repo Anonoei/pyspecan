@@ -23,8 +23,12 @@ nav = [
     "guide/library.md",
     "guide/extending.md",
   ] },
-  { "Gallery" = "gallery.md" },
   { "Examples" = "examples.md" },
+  { "Gallery" = "gallery.md" },
+  { "Reference" = [
+    "reference/cli.md",
+    "reference/environment.md",
+  ] },
   { "API" = [
     "api/index.md",
     "api/pyspecan.md",

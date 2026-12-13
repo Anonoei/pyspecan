@@ -13,7 +13,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-GENERATED = {DOCS / "api", DOCS / "llms.txt", DOCS / "llms-full.txt"}
+GENERATED = {DOCS / "api", DOCS / "reference", DOCS / "llms.txt", DOCS / "llms-full.txt"}
 
 
 def pages():
@@ -62,19 +62,39 @@ def test_every_package_documents_itself():
 
 
 def test_gen_docs(tmp_path):
-    """The API nav in zensical.toml matches the packages, and the llms files build and stay readable in one go"""
+    """The generated nav in zensical.toml matches the packages, and the llms files build and stay readable in one go"""
     spec = importlib.util.spec_from_file_location("gen_docs", ROOT / "tools" / "gen_docs.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     assert gen.check_nav()
     gen.api_pages(tmp_path)
     assert {p.stem for p in (tmp_path / "api").glob("*.md")} == {"index", "pyspecan", *gen.ORDER}
+    gen.reference_pages(tmp_path)
+    cli = (tmp_path / "reference" / "cli.md").read_text(encoding="utf-8")
+    for option in ("--sink", "--browse", "--path", "--tcp_port", "--host", "--no-color", "--layout", "--pulse-response"):
+        assert option in cli, f"{option} is not on the command line page"
+    assert str(pathlib.Path.home()) not in cli, "a default names this machine's home"
+    assert "PYSPECAN_PRESETS" in (tmp_path / "reference" / "environment.md").read_text(encoding="utf-8")
     gen.llms(tmp_path)
     full = (tmp_path / "llms-full.txt").read_text(encoding="utf-8")
     assert full.startswith((ROOT / "AGENTS.md").read_text(encoding="utf-8").rstrip()[:200])
     assert "## pyspecan.plots" in full and "## pyspecan.controller.WEB.wire" in full
     assert '[plot "PSD"]' in full
     assert len(full) < 240_000, f"llms-full.txt is {len(full)} bytes: about {len(full)//4} tokens"
+
+
+def test_every_environment_variable_is_listed():
+    """pyspecan._env.VARIABLES names what the code reads from the environment"""
+    from pyspecan._env import VARIABLES
+    read = set()
+    for path in (ROOT / "src" / "pyspecan").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        names = dict(re.findall(r'^([A-Z_]+_ENV) = "(\w+)"', text, re.M))
+        for name in re.findall(r'(?:environ(?:\.get\(|\[)|getenv\()\s*("\w+"|[A-Z_]+_ENV)', text):
+            read.add(name.strip('"') if name.startswith('"') else names[name])
+        read.update(re.findall(r'"(\w+)" in os\.environ', text))
+    assert read, "no variable found: the pattern is wrong"
+    assert read - set(VARIABLES) == set(), "add these to pyspecan/_env.py"
 
 
 def test_every_plot_is_listed():

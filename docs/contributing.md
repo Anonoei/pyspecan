@@ -47,7 +47,7 @@ Branch from `dev`, merge back into it; `main` is released.
 | `docker/` | the release image, one built from the checkout, compose files ([Docker](guide/docker.md)) |
 | `examples/` | one self-checking script per recommended usage; the guides embed them |
 | `tests/` | the suite: `test_plots.py`, `test_measure.py`, `test_dsp.py`, `test_layout.py`, the views (`test_tk.py`, `test_web_*.py`, `test_controller.py`), `test_examples.py`, `test_docs.py` |
-| `tools/` | `builder.py` (setup, tests, docs, release), `gen_docs.py` (API pages, llms files), `benchmark.py` (cost of each plot), `screenshots.py` (`media/`), `demo.py` (their synthetic capture) |
+| `tools/` | `builder.py` (setup, tests, docs, release), `gen_docs.py` (API and reference pages, llms files), `benchmark.py` (cost of each plot), `screenshots.py` (`media/`), `demo.py` (their synthetic capture) |
 | `docs/` | the site: guides, gallery, examples index, this page; `docs/api/` and `docs/llms*.txt` are generated |
 | `media/` | screenshots |
 
@@ -130,10 +130,11 @@ A release has these sections, in this order, leaving out those with nothing in t
 
 | Workflow | When | Does |
 |---|---|---|
-| `tests.yml` | push to `main` / `dev`, pull requests | the suite on Python 3.12-3.14, Ubuntu and Windows; without rpps; ruff; sdist → wheel in a clean venv (with the web assets); `docker/Dockerfile.source`; the docs build |
+| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the suite on Python 3.12-3.14, Ubuntu and Windows; without rpps; ruff; sdist → wheel in a clean venv (with the web assets); `docker/Dockerfile.source`; the docs build. What a push already tested is not run again |
 | `deploy-docs.yml` | push to `main` | `python tools/builder.py -d` (Zensical) to GitHub Pages |
-| `python-publish.yml` | a GitHub release | builds, checks the tag against the version, publishes to PyPI, then builds `docker/Dockerfile` from it |
-| `deploy-executable.yml` | a GitHub release | the pyinstaller executable for Linux and Windows, attached to the release |
+| `python-publish.yml` | a GitHub release | waits for the commit's `tests.yml` run to pass, builds, checks the tag against the version, publishes to PyPI, then calls `docker-publish.yml` |
+| `deploy-executable.yml` | a GitHub release | the pyinstaller executable for Linux and Windows, attached to the release once the tests passed |
+| `docker-publish.yml` | the release, or by hand | builds `docker/Dockerfile` from PyPI, checks it, pushes it to ghcr.io and Docker Hub |
 
 To release: check CHANGELOG.md's section against [Changelog](#changelog) and give its "(Unreleased)" heading its
 date; `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and

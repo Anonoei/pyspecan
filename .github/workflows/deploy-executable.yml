@@ -30,12 +30,10 @@ jobs:
             artifact: pyspecan.exe
             path: dist/pyspecan.exe
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
 
       - name: Install tkinter (Linux)
         if: runner.os == 'Linux'
@@ -49,17 +47,50 @@ jobs:
           python -m pip install ".[tk]" pyinstaller
           pyinstaller --distpath dist --workpath build src/build.spec
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.path }}
           if-no-files-found: error
+
+  # Nothing is attached to the release unless the Tests run of the released commit passed. It is waited for: a release made right
+  # after a merge finds that run still going
+  tests-passed:
+    name: Tests passed
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: read
+      checks: read # (gh run watch reads a run's annotations)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Wait for the Tests run of this commit
+        run: |
+          for _ in $(seq 20); do
+            id=$(gh run list --workflow tests.yml --commit "$GITHUB_SHA" --event push --json databaseId -q '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 30
+          done
+          if [ -z "$id" ]; then
+            echo "::error::no Tests run of $GITHUB_SHA: tag a commit pushed to main"
+            exit 1
+          fi
+          gh run watch "$id" --interval 60 > /dev/null || true
+          conclusion=$(gh run view "$id" --json conclusion -q .conclusion)
+          if [ "$conclusion" != success ]; then
+            echo "::error::the Tests run of $GITHUB_SHA ended '$conclusion' (run $id)"
+            exit 1
+          fi
 
   pyinstaller-upload:
     name: Upload to release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
+      - tests-passed
       - pyinstaller-build
     if: github.event_name == 'release'
     permissions:
@@ -67,13 +98,13 @@ jobs:
 
     steps:
       - name: Retrieve artifacts
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
 
       - name: Upload artifacts
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

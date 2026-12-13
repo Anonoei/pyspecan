@@ -47,7 +47,8 @@ def evaluate(spec: dict):
             raise ValueError(f"check {i + 1} ({name}): {e}") from None
     return results, spec.get("meta", {})
 
-def main(argv=None) -> int:
+def parser() -> argparse.ArgumentParser:
+    """The verification commands' parser: selftest, evaluate, check"""
     ap = argparse.ArgumentParser(prog="python -m pyspecan", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, helptext in (("selftest", "check pyspecan's own measurement math"), ("evaluate", "judge readings from a file")):
@@ -63,7 +64,10 @@ def main(argv=None) -> int:
         for k in ("json", "html", "text"):
             p.add_argument(f"--{k}", help=f"also write the report as {k} to this path")
     sub.add_parser("check", help="verify a json report's digest").add_argument("report")
-    args = ap.parse_args(argv)
+    return ap
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
     try:
         if args.cmd == "selftest":
             return _emit(args, *with_radio(args, selftest.run(args.pulse_response or bool(args.reference), references.load(args.reference) if args.reference else None), {"what": "pyspecan self-checks"}))

@@ -145,6 +145,7 @@ is on PyPI.
 - A mirrored spectrum is put right as the radio is read, so recordings are too.
 
 #### Documentation and tools
+- The documentation has a Reference section: every command-line option, and the environment variables pyspecan reads.
 - Plot costs in the pickers re-measured (the benchmark's medians of three runs), the descriptions of the 3D, Phase Noise, Occupancy and Network plots brought up to date, and the plots guide reorganised (a section each for Cepstrum, Phase noise and Network). The gallery has the instruments scene.
 - The suite runs in parallel: `python -m pytest -q -n auto` (pytest-xdist, a file to a worker), about 2.5 times faster; CI and `tools/builder.py -t` do. The benchmark leaves a radio's plot out of its declared-cost check.
 - `tools/benchmark.py --runs N` repeats the pass and reports the median cost (default 3).

@@ -36,7 +36,7 @@ audio = ["sounddevice"] # listening to a demodulated signal through the speakers
 web = ["fastapi", "uvicorn", "jinja2", "websockets"]
 dsp = ["rpps>=0.10.1"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
 test = ["pytest", "pytest-xdist", "httpx", "pysdrlib[remote]", "playwright", "pyvisa-py"]
-docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0"]
+docs = ["pyspecan[tk,web]", "zensical>=0.1.3", "mkdocstrings-python>=2.0"] # (tk, web: the command line page is made from their parsers)
 dev = ["pyspecan[tk,web,dsp,test,docs]", "twine", "build", "bumpver"]
 
 [project.scripts]
@@ -75,7 +75,7 @@ known-first-party = ["pyspecan"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--dist=loadfile" # with -n: a file on one worker (the browser tests share a page and a server, and run in order)
+addopts = "--strict-markers --strict-config --dist=loadfile" # with -n: a file on one worker (the browser tests share a page and a server, and run in order)
 pythonpath = ["src"]
 
 [tool.bumpver]
