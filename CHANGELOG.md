@@ -101,6 +101,7 @@ is on PyPI.
 - `pyspecan.measure.network` (a network analyzer's and TDR's calculations: stimulus, delay, transfer function and coherence, one-port calibration, reflections against distance; they need a transmitter to use on a device) and `pyspecan.measure.phasenoise`.
 
 #### Running it
+- An icon: in the web view's browser tab, on the tk window and the executable, and on the documentation site.
 - `docker/`: a Dockerfile and compose files for the release and for a checkout (the Docker guide).
 - The release workflow pushes the image to `ghcr.io/anonoei/pyspecan` and Docker Hub (`anonoei/pyspecan`: `X.Y.Z` and `latest`, amd64 and arm64) after PyPI has the release; the `Dockerfile`'s `PYSPECAN_VERSION` build argument picks the release.
 

@@ -1,10 +1,12 @@
-"""pyspecan: a spectrum analyzer library
+"""pyspecan: a spectrum and signal analyzer application
 
 Samples from a file, a radio (through pysdrlib) or a TCP IQ stream are read one block per tick and drawn by a web,
 tk or console view as any number of plots: spectra, spectrograms, time domain, measurements, and with the optional
-rpps library the analysed signal's constellation, eye diagram, link response and decoded messages. Run it as a program
-(`python -m pyspecan`, or the `pyspecan` / `pyspecan-cui` scripts) or from Python (`SpecAn`, or the plots on their own,
-without a view). How to use it is in the guides of the documentation site (https://anonoei.github.io/pyspecan/).
+rpps library the analysed signal's constellation, eye diagram, link response and decoded messages.
+
+It is first a program to run (`python -m pyspecan`, or the `pyspecan` / `pyspecan-cui` scripts). Its parts can also be
+used from Python (`SpecAn`, or the plots on their own, without a view). How to use it is in the guides of the
+documentation site (https://anonoei.github.io/pyspecan/).
 
 ## The data path
 

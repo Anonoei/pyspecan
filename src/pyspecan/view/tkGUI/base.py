@@ -1,4 +1,5 @@
 """Create a GUI view"""
+import pathlib
 import tkinter as tk
 import tkinter.ttk as ttk
 
@@ -18,6 +19,7 @@ class View(_View):
     def __init__(self, sink, root=None, **kwargs):
         self.root = root or tk.Tk()
         self.root.title("pyspecan")
+        self.root.iconphoto(True, tk.PhotoImage(master=self.root, file=pathlib.Path(__file__).parent / "icon.png"))
 
         theme_mpl.get(kwargs.get("theme", ViewConfig.theme))() # Set matplotlib theme
 

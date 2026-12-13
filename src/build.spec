@@ -4,6 +4,7 @@ from PyInstaller.utils.hooks import collect_all
 
 # pysdrlib finds its drivers by listing its package and imports them by name: bundle all of it, its libraries too
 datas, binaries, drivers = collect_all('pysdrlib')
+datas += [('pyspecan/view/tkGUI/icon.png', 'pyspecan/view/tkGUI')] # the window's icon
 
 options = [
     ("O", None, "OPTION"),
@@ -32,6 +33,7 @@ exe = EXE(
     a.datas,
     options,
     name='pyspecan',
+    icon='pyspecan.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

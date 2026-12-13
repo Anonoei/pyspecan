@@ -10,7 +10,7 @@ is imported, so the tk / web / rpps extras are not needed.
 
 llms.txt (llmstxt.org) lists the pages; llms-full.txt is AGENTS.md, every public package's docstring and a one-line
 signature and summary of every public class and function (with the name a plot or marker kind registers under), so an
-agent can read the whole library in one file.
+agent can read the whole project in one file.
 """
 import argparse
 import ast
@@ -198,9 +198,9 @@ def page_url(page):
 
 
 def llms(docs=DOCS):
-    lines = ["# pyspecan", "", "> A spectrum analyzer library in Python: web, tk and console views of samples from files, "
+    lines = ["# pyspecan", "", "> A spectrum and signal analyzer application in Python: web, tk and console views of samples from files, "
              "radios (pysdrlib) and TCP IQ streams. Toolkit-independent plots (`Plot` turns the shared `Source` into a "
-             "`Frame`) that every view draws; layouts from the command line or JSON; DSP plots on the optional rpps.", "",
+             "`Frame`) that every view draws; layouts from the command line or JSON; DSP plots on the optional rpps. Run from the command line; also usable from Python.", "",
              f"- [llms-full.txt]({SITE}/llms-full.txt): AGENTS.md, every package docstring and every public signature in one file",
              "- [AGENTS.md](https://github.com/Anonoei/pyspecan/blob/main/AGENTS.md): orientation for agents working on the code", ""]
     groups = {}

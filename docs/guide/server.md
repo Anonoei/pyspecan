@@ -164,7 +164,7 @@ client has it. **It has no login either.** Tested against a client written from 
 - **A terminal over SSH.** `-v cui` needs no browser, window system or plotting library: the plots are drawn as text in
   the terminal, `help` lists the commands.
 - **In your own program.** `SpecAn(..., run=False)` builds the model, view and controller and leaves them for you
-  ([Library](library.md)); the web view can be served from a script the same way.
+  ([Using pyspecan from Python](library.md)); the web view can be served from a script the same way.
 
 ## Checking on it
 

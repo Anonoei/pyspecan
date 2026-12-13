@@ -2,11 +2,11 @@
 
 Orientation for agents working in this repository. Read this first; it says where everything else is.
 
-pyspecan is a spectrum analyzer in Python (numpy): samples from a file, a radio (pysdrlib, local or on a server) or a
-TCP IQ stream, read one block per tick and drawn by a web (FastAPI + a canvas page), tk (matplotlib) or console (text)
-view as any number of plots: spectra, spectrograms, time domain, measurements, markers, and with the optional rpps
-library signal search, demodulation, modulation quality, channel analysis and decoding. Plots are toolkit independent:
-every view draws the same frames.
+pyspecan is a spectrum analyzer in Python (numpy), primarily an application rather than a library: samples from a file,
+a radio (pysdrlib, local or on a server) or a TCP IQ stream, read one block per tick and drawn by a web (FastAPI + a
+canvas page), tk (matplotlib) or console (text) view as any number of plots: spectra, spectrograms, time domain,
+measurements, markers, and with the optional rpps library signal search, demodulation, modulation quality, channel
+analysis and decoding. Plots are toolkit independent: every view draws the same frames.
 
 ## Commands
 

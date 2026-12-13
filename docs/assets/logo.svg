@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- max hold, live and min hold, in the colours of the PSD's traces (pyspecan.plots.frame) -->
+  <rect width="64" height="64" rx="12" fill="#0a0a0a"/>
+  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M7 31 L18 27 L32 8 L46 27 L57 31" stroke="#d9534f"/>
+  <path d="M7 44 L13 41 L19 45 L24 41 L32 22 L40 44 L46 40 L52 45 L57 42" stroke="#e6d84a"/>
+  <path d="M7 55 L19 54 L25 53 L32 39 L39 53 L45 54 L57 55" stroke="#5b9bd5"/>
+  </g>
+</svg>

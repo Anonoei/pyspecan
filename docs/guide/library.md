@@ -1,6 +1,7 @@
 # Using pyspecan from Python
 
-There are two ways in: launch a view as the command line would, or run the plots yourself and read their frames.
+pyspecan is an application first: most uses need only [the command line](sources.md). For scripting there are two ways
+in: launch a view as the command line would, or run the plots yourself and read their frames.
 
 ## Launch a view
 
