@@ -1,4 +1,7 @@
 """The command line: every view and sink combination builds, and the layout flags"""
+import os
+import pathlib
+import subprocess
 import sys
 
 import pytest
@@ -157,3 +160,15 @@ def test_idle_release_is_a_time():
     assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "5m"]).idle_release == 300000
     assert m.parse_args(["-v", "web", "-s", "live"]).idle_release == 300000 # 5 minutes unless said otherwise
     assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "0"]).idle_release == 0
+
+
+def test_without_tkinter_help_works_and_the_tk_view_says_what_it_needs():
+    code = ("import sys; sys.modules['tkinter'] = None\n"
+            "from pyspecan._internal.main import main\n"
+            "main()\n")
+    env = dict(os.environ, PYTHONPATH=str(pathlib.Path(__file__).resolve().parent.parent / "src"))
+    run = lambda *a: subprocess.run([sys.executable, "-c", code, *a], capture_output=True, text=True, env=env, timeout=60)
+    helped = run("--help")
+    assert helped.returncode == 0 and "--view" in helped.stdout, helped.stderr
+    said = run("missing.cf32")
+    assert said.returncode == 1 and "-v web" in said.stderr and "Traceback" not in said.stderr, said.stderr

@@ -50,7 +50,16 @@ def parse_args(argv=None, view: View = View.tkGUI) -> argparse.Namespace:
         raise err.UnknownOption(f"Unknown sink: {pre.sink}")
 
     shown = View.CUI if pre.list else v # listing radios needs no window: no tkinter (the container has none)
-    ns = parse(build_parser(shown, s, base), argv, v, s)
+    try:
+        parser = build_parser(shown, s, base)
+    except ImportError as e: # the tk view without tkinter, or without the `tk` extra
+        asked = sys.argv[1:] if argv is None else argv
+        if shown != View.tkGUI:
+            raise
+        if not {"-h", "--help"} & set(asked):
+            sys.exit(f"pyspecan: the tk view can't start ({e}): install tkinter and pyspecan[tk], or use -v web or -v cui")
+        parser = build_parser(View.CUI, s, base) # what there is without it
+    ns = parse(parser, argv, v, s)
     ns.view, ns.sink = v.name, s.name
     config.MON_MEM = ns.mon_mem
     config.PROFILE = ns.profile
