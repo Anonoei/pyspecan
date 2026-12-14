@@ -7,6 +7,7 @@ import time
 import numpy as np
 from numpy.typing import NDArray
 
+from ...measure import windows
 from ...utils import fft
 from ..base import Plot
 from ..frame import (
@@ -98,12 +99,7 @@ def error_summary(lk: Lock) -> list[tuple[str, str]]:
 
 def welch(x: np.ndarray, nfft: int) -> np.ndarray:
     """Mean |X|^2 of hann windowed segments overlapping by half (fftshifted)"""
-    win = np.hanning(nfft)
-    starts = np.arange(0, len(x) - nfft + 1, nfft // 2)
-    if not len(starts):
-        return np.zeros(nfft)
-    X = fft.framed(x, starts, nfft, win)
-    return np.mean(np.abs(X)**2, axis=0)
+    return fft.mean_power(x, nfft, nfft // 2, windows.window("hanning", nfft))
 
 
 PATH_UP = 32 # matched filter points a symbol for the paths between symbols
@@ -126,7 +122,7 @@ def pair(lk: Lock) -> tuple[np.ndarray, np.ndarray]:
 
 def cross_spectra(x: np.ndarray, r: np.ndarray, nfft: int) -> tuple[np.ndarray, np.ndarray]:
     """Welch sums of X R* and |R|^2 (fftshifted), hann windows overlapping by half"""
-    win = np.hanning(nfft)
+    win = windows.window("hanning", nfft)
     hop = nfft // 2
     starts = np.arange(0, len(x) - nfft + 1, hop)
     if not len(starts):

@@ -371,7 +371,7 @@ def test_psd_is_the_last_swept_frame():
     frame = psd.update()
     from pyspecan.utils.vbw import vbw_rows
     swept = to_psd(src.spectra("swept", psd.window), model.fs)
-    np.testing.assert_allclose(frame.axes[0].traces[-1].y, vbw_rows(swept, psd.vbw_bins())[-1], atol=1e-6)
+    np.testing.assert_allclose(frame.axes[0].traces[-1].y, vbw_rows(swept, psd.vbw_bins())[-1], atol=1e-4) # (single precision)
 
 def test_frame_markers_bands_readout_round_trip():
     import json

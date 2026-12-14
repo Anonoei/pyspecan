@@ -1,6 +1,7 @@
 from functools import lru_cache
 
 import numpy as np
+from pysdrlib import fft as _fft
 
 
 def sigma2fwhm(sigma):
@@ -40,21 +41,23 @@ def _kernel(smooth: float) -> tuple[np.ndarray, int]:
     kernel.setflags(write=False)
     return kernel, int((len(kernel) - 1) / 2.)
 
-@lru_cache(maxsize=16)
-def _kernel_fft(smooth: float, size: int) -> np.ndarray:
-    """The kernel's rfft at `size`, the same for every block of a trace"""
-    out = np.fft.rfft(_kernel(smooth)[0], size)
+@lru_cache(maxsize=32)
+def _kernel_fft(smooth: float, size: int, dtype: type) -> np.ndarray:
+    """The kernel's rfft at `size` in `dtype`'s precision, the same for every block of a trace"""
+    out = _fft.rfft(_kernel(smooth)[0].astype(dtype), size)
     out.setflags(write=False)
     return out
 
 def vbw_rows(psd, smooth):
-    """`vbw` applied to every row of a (rows, n) array at once"""
-    psd = np.asarray(psd, dtype=np.float64)
+    """`vbw` applied to every row of a (rows, n) array at once, in single precision for single precision rows"""
+    psd = np.asarray(psd)
+    if psd.dtype != np.float32:
+        psd = psd.astype(np.float64, copy=False)
     if psd.ndim == 1:
         return vbw_rows(psd[None, :], smooth)[0]
     kernel, k = _kernel(float(smooth))
     rows, n = psd.shape
     ext = _pad(psd, k) # as far as the kernel reaches: no bin reads a pad or the fft's zeros
     size = 1 << int(np.ceil(np.log2(ext.shape[1] + len(kernel) - 1)))
-    conv = np.fft.irfft(np.fft.rfft(ext, size, axis=1) * _kernel_fft(float(smooth), size), size, axis=1)
+    conv = _fft.irfft(_fft.rfft(ext, size, axis=1) * _kernel_fft(float(smooth), size, psd.dtype.type), size, axis=1)
     return conv[:, 2*k:2*k + n]

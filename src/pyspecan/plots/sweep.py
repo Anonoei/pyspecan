@@ -12,7 +12,7 @@ from ..measure import cispr, units, windows
 from ..utils import fft
 from .base import About, plot
 from .frame import IMAGE, LINE, Axis, Frame, Image, Trace
-from .freq import FreqPlot, to_psd
+from .freq import FreqPlot
 from .parse import fmt_hz, freq_text, hz
 from .settings import SETTING_CMAP, Setting
 from .spg import LevelRange, _Spectrogram, encode, history_value
@@ -368,10 +368,9 @@ class SweepBase(FreqPlot):
             if aside:
                 job["cals"].update(self.source.swept_cals())
             for f, x in swept:
-                spectra = fft.spectra(x.reshape(frames, nfft), win)
                 cal = self.source.swept_calibration(f, self.cal_db, self.ext_gain, self.cal_source) if aside else self.calibration() # type: ignore
-                db = self.flatten(to_psd(spectra, fs, self.window, self.unit, *cal), fs)[:, lo:lo + keep] # corrected for the whole window
-                levels = 10 * np.log10(np.mean(10 ** (db / 10), axis=0)) # the frames averaged in power
+                db = units.scale_power(fft.mean_power(x, nfft, nfft, win), fs, win, self.unit, *cal) # the frames averaged in power
+                levels = self.flatten(db, fs)[lo:lo + keep] # corrected for the whole window
                 job["parts"][i].append((f + (np.arange(lo, lo + keep) - nfft // 2) * (fs / nfft), levels))
             job["at"] += len(group)
 

@@ -340,7 +340,7 @@ class SPG3D(LevelRange, FreqPlot):
         return [("Over plane", f"{float(np.mean(y > float(self.plane))) * 100:.1f}% of the newest row above {float(self.plane):g} dB")] # type: ignore
 
     def render(self):
-        raw = self.psd_rows(self.framing, smooth=False)
+        raw = self.psd_rows(self.framing, smooth=False, last=self.framing == SWEPT) # swept uses one frame
         if not len(raw):
             return None
         self.last = last = raw[-1] if self.framing == SWEPT else raw.mean(axis=0)
@@ -405,7 +405,7 @@ class SurfaceSpectrogram(LevelRange, FreqPlot):
         return np.array(self.rows) if self.rows else None
 
     def render(self):
-        raw = self.psd_rows(self.framing, smooth=False)
+        raw = self.psd_rows(self.framing, smooth=False, last=self.framing == SWEPT) # swept uses one frame
         if not len(raw):
             return None
         self.last = last = raw[-1] if self.framing == SWEPT else raw.mean(axis=0)

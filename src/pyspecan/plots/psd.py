@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..measure import trigger, windows
+from ..measure import trigger, units, windows
 from ..measure.flatness import Flatness
 from ..utils import fft
 from .base import About, plot
@@ -276,13 +276,11 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         if k < 1:
             return None
         cal, ext = self.calibration()
-        spectra = fft.spectra(np.asarray(samples[:k * n]).reshape(k, n), windows.window(self.window, n))
-        db = to_psd(spectra, self.source.fs, self.window, self.unit, cal, ext)
-        if self.flat_corr and self.source.flat_gain(self.source.fs, n) is not None:
-            db = db - self.source.flat_gain(self.source.fs, n)
-        if self.has_factor():
-            db = db + np.asarray(self.factor(self.bin_freqs(n))).astype(db.dtype)
-        row = 10 * np.log10(np.mean(10 ** (db / 10), axis=0))
+        win = windows.window(self.window, n)
+        power = fft.mean_power(np.asarray(samples[:k * n]), n, n, win)
+        row = self.flatten(units.scale_power(power, self.source.fs, win, self.unit, cal, ext), self.source.fs)
+        if self.has_factor(): # (corrections per bin: the same after averaging as before)
+            row = row + np.asarray(self.factor(self.bin_freqs(n)))
         rx, ry = self.reduced(row, self.points, self.detector)
         fmin, fmax = self.source.freq_range()
         cut = max(1, int(fraction * len(ry)))

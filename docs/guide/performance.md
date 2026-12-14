@@ -24,9 +24,9 @@ does not wait for it, but the machine does the work.
 
 ## Keeping a layout live
 
-- With a pysdrlib that has `pysdrlib.fft` (its own FFT: plans kept, batches, threads, and a framed transform that reads the frames
-  where they lie, with no copy) the spectrum plots use it, and make the power of each frame as they transform it: the same levels,
-  a PSD block about 15 % cheaper and a spectrogram's FFT frames about twice as fast. Other dtypes and sizes pysdrlib has no plan for are numpy's. `pyspecan.utils.fft.native()` says whether it is in use.
+- The spectrum plots transform with `pysdrlib.fft` (plans kept, batches, threads, and a framed transform that reads the frames
+  where they lie, with no copy) and make the power of each frame as they transform it. Sizes its own kernel has no plan for are
+  numpy's. `pysdrlib.fft.available()` says whether the kernel is in use.
 - In a layout plots share the FFT frames (plots asking for the same mode, FFT size and window get the same frames,
   computed once a block) and the DSP plots one signal search and lock, so together they cost less than the sum.
 - A heavy plot's "Update every" set to N renders every Nth block and skips the ones between, so the rest of the layout

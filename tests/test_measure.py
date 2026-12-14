@@ -696,13 +696,8 @@ def test_network_delay_transfer_calibration_and_time_domain():
         nw.time_domain(freq[::-1], np.ones(401))
 
 
-@pytest.mark.parametrize("native", [True, False])
-def test_frame_ffts_agree_with_numpy_with_and_without_pysdrlibs(native, monkeypatch):
+def test_frame_ffts_agree_with_numpy():
     from pyspecan.utils import fft
-    if native and not fft.native():
-        pytest.skip("this pysdrlib has no fft")
-    if not native:
-        monkeypatch.setattr(fft, "_native", None)
     rng = np.random.default_rng(8)
     x = (rng.standard_normal(5000) + 1j * rng.standard_normal(5000)).astype(np.complex64)
     for n in (64, 100, 129, 1024):                     # even, not a kernel size, odd, a kernel size
@@ -720,6 +715,10 @@ def test_frame_ffts_agree_with_numpy_with_and_without_pysdrlibs(native, monkeypa
     assert fft.framed(x.astype(np.complex128), np.array([0, 64]), 64).dtype == np.complex128
     with pytest.raises(ValueError):
         fft.blocks(x.reshape(2, -1), 64, 8)
+    w = np.hanning(64)
+    want = np.mean(np.abs(fft.blocks(x, 64, 32, w)) ** 2, axis=0)
+    assert np.allclose(fft.mean_power(x, 64, 32, w), want, rtol=1e-5) and not fft.mean_power(x[:10], 64, 32, w).any()
+    assert np.allclose(fft.blocks(x.real, 64, 32), fft.blocks(x.real.astype(np.complex64), 64, 32)) # a real block
 
 
 def test_a_levels_from_power_equal_those_from_the_spectra():
