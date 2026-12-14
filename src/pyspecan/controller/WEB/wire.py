@@ -102,7 +102,8 @@ def pack(header: dict, blobs: _Blobs | None = None) -> bytes:
     return b"".join([struct.pack("<I", len(head)), head, b" " * pad, *(blobs.parts if blobs else ())]) # spaces: valid json
 
 def deflate(msg: bytes) -> bytes:
-    return struct.pack("<I", DEFLATED) + zlib.compress(msg, settings.web_wire.LEVEL)
+    level = settings.web_wire.LEVEL if len(msg) < settings.web_wire.LARGE else settings.web_wire.LARGE_LEVEL
+    return struct.pack("<I", DEFLATED) + zlib.compress(msg, level)
 
 def encode_json(message: dict) -> bytes:
     """A message without arrays (the state), deflated"""
@@ -175,10 +176,11 @@ class Encoder:
             return plain, (shuffle(d), q.size, "d2")
         return plain, plain
 
-    def encode(self, frames: dict[str, Frame], status: dict, lean: bool = True) -> tuple[bytes, bytes | None]:
+    def encode(self, frames: dict[str, Frame], status: dict, lean: bool = True, full: bool = True) -> tuple[bytes | None, bytes | None]:
         """(full, lean): full carries every array, lean leaves out or sends the difference of the ones a client
         that got the previous frame has. lean is None when it would be the same as full, or not `lean`: no client
-        could use it (it costs a second deflate)"""
+        could use it (it costs a second deflate). Not `full`: every client takes the lean one, so full is None (when
+        there is a lean one)"""
         plots = {pid: _frame(frame) for pid, frame in frames.items()}
         keys = [f"{pid}/{ai}/{t['name']}" for pid, fd in plots.items() for ai, ax in enumerate(fd["axes"]) for t in ax["traces"]]
         dup = {k for k, n in collections.Counter(keys).items() if n > 1} # two traces under one key (same name on one axis): never lean
@@ -217,8 +219,8 @@ class Encoder:
                 out[pid] = dict(fd, axes=axes)
             return pack({"type": "frame", "data": {"plots": out, "status": status}}, blobs)
 
-        full = deflate(build(False))
-        return full, (deflate(build(True)) if lean and lean_differs else None)
+        short = deflate(build(True)) if lean and lean_differs else None
+        return (deflate(build(False)) if full or short is None else None), short
 
 class Decoder:
     """What the browser does with the messages, for tests: keeps the trace arrays to resolve $k and d2 against"""

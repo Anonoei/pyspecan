@@ -95,7 +95,7 @@ is on PyPI.
 - A radio on a server without `--allow-tx` can't transmit for Network and Loopback, and they say so.
 
 #### Display
-- Less CPU: the spectrum plots use pysdrlib's FFT, and VBW smoothing, the 3D spectrogram and tk drawing are faster.
+- Less CPU: the spectrum plots use pysdrlib's FFT, and VBW smoothing, the 3D spectrogram, tk drawing and the web view's persistence are faster.
 - The web side panel follows the signal (Source, Tuning, Radio, Recording, Acquisition), with rare controls under **Expert** and shared ones under **All plots**.
 - A measurement bar shows what is being measured, and **Setup** (`o`) the signal chain, editable in place (tk and console too). Settings the mode does not use are greyed out with the reason.
 - A value the radio or FFT size cannot give says what it got (`asked 37 Hz, got 39.06 Hz`).

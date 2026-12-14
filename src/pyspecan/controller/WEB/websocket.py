@@ -104,6 +104,10 @@ class WebSocketManager:
         """Some client that would take a frame got the one before it: only that one can use the lean variant"""
         return any(self._takes_frames(c) and c.last_seq == self.published for c in self.clients.values())
 
+    def full_needed(self) -> bool:
+        """Some client that would take a frame missed the one before it: it needs the full variant"""
+        return any(self._takes_frames(c) and c.last_seq != self.published for c in self.clients.values())
+
     async def _sender(self, client: "Client"):
         """Writes a client's messages in order: a client slow to take them delays only itself"""
         while True:
@@ -141,7 +145,7 @@ class WebSocketManager:
         for client in list(self.clients.values()):
             await client.queue.join()
 
-    async def broadcast(self, data: str | bytes, frame=False, seq=0, lean: bytes | None = None):
+    async def broadcast(self, data: str | bytes | None, frame=False, seq=0, lean: bytes | None = None):
         """Queue `data` for the clients; a frame only for those that show frames and are not behind"""
         for client in list(self.clients.values()):
             out = data
@@ -153,12 +157,14 @@ class WebSocketManager:
                         continue # still busy, this frame is skipped
                     self.log.debug("client %s stopped acknowledging frames, sending again", client.id)
                     client.in_flight = 0 # it stopped acknowledging, don't starve it
-                client.in_flight += 1
                 out = lean if lean is not None and client.last_seq == seq - 1 else data
+                if out is None:
+                    continue # it needs a full frame and this one has none: the next does
+                client.in_flight += 1
                 client.last_seq = seq
             client.queue.put_nowait((out, None))
 
-    def publish(self, message: dict | str | bytes, frame=False, lean: bytes | None = None):
+    def publish(self, message: dict | str | bytes | None, frame=False, lean: bytes | None = None):
         """Thread-safe broadcast, for use outside the event loop. The message is encoded here, once.
         `frame` messages are flow controlled, `lean` is the variant for clients that got the previous frame"""
         if frame:

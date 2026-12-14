@@ -289,3 +289,12 @@ def test_a_blocked_controller_does_not_stop_the_page(tmp_path):
     finally:
         release.set()
         ctl.quit()
+
+
+def test_the_full_frame_is_left_out_when_every_client_takes_the_lean_one():
+    frames = {"p1": Frame([Axis(traces=[Trace(np.arange(8.0), np.arange(8.0), name="a")])])}
+    enc = Encoder()
+    full, lean = enc.encode(frames, {}, full=False)
+    assert full is not None and lean is None # the first: there is no lean one yet
+    full, lean = enc.encode(frames, {}, full=False)
+    assert full is None and lean is not None

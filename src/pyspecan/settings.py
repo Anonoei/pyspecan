@@ -10,7 +10,9 @@ class web_websocket: # controller.WEB.websocket
 
 class web_wire: # controller.WEB.wire
     DELTA_MAX = 0.5 # a d2 is sent while fewer than this share of the values changed, else the q2 is smaller
-    LEVEL = 6 # zlib level: 1 is barely faster on these sizes and compresses less
+    LEVEL = 6 # zlib level of a small message
+    LARGE = 256 * 1024 # [bytes] a message this big (a persistence image) is deflated at LARGE_LEVEL
+    LARGE_LEVEL = 1 # 6 times faster than 6 on such an image, for about a third more bytes
 
 class console: # controller.console
     WINDOW = 2.0 # [s] the frame rate is averaged over

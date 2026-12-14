@@ -96,7 +96,7 @@ class Controller(_Controller):
         """Runs serialized (under the controller lock), so the encoder's previous frame is the one published last"""
         if not self.ws.ready(): # every client is busy or hidden: this frame would be dropped, do not encode it
             return
-        full, lean = self.encoder.encode(frames, status, lean=self.ws.lean_useful())
+        full, lean = self.encoder.encode(frames, status, lean=self.ws.lean_useful(), full=self.ws.full_needed())
         self.ws.publish(full, frame=True, lean=lean)
 
     def state_changed(self, radio: bool = True):
