@@ -11,7 +11,7 @@ from pysdrlib import targets as _targets
 from pysdrlib.options import parse_setting
 
 from . import radio_options
-from .radios import PROBE_TIMEOUT, choose, discover, remote_target
+from .radios import ANY_SERVER, remote_target
 
 if TYPE_CHECKING:
     from pysdrlib.remote.client import RemoteDevice
@@ -32,13 +32,15 @@ class OpenRadio:
         """A radio on a pysdrlib server, from its pysdrlib Target"""
         address, device = target.server, target.device
         serial = target.serial if target.serial is not None else self.serial
-        where = _targets.short(address)
+        where = "the known servers" if address is None else _targets.short(address)
         self.granted = None
         if self.init or self.open_args:
             raise ValueError("--init and --arg open a radio on this machine: not one on a server")
         if device is None: # "server/": a radio it hosts, to watch (with --claim one nobody controls), else one it chooses for what was asked
-            dev = cast("RemoteDevice", pysdrlib.open(_targets.format_target(address, None), program=PROGRAM, label=self.label or None,
-                                                     watch=True, claim=self.claim, **self._wanted()))
+            what, extra = (ANY_SERVER, {"servers": self.servers}) if address is None else (_targets.format_target(address, None), {})
+            dev = cast("RemoteDevice", pysdrlib.open(what, program=PROGRAM, label=self.label or None,
+                                                     watch=True, claim=self.claim, **extra, **self._wanted()))
+            where = _targets.short(dev.address)
             if not dev.attached:
                 self.granted = dev.granted
             print(f"using {dev.id} on {where}" + self._granted_note(), flush=True)
@@ -68,27 +70,6 @@ class OpenRadio:
         if self.asked["Fs"]:
             need["rate"] = self._Fs
         return {"need": need, "want": {"freq": self._cf, "rate": self._Fs}}
-
-    def _pick_server(self) -> str:
-        """No radio attached here: the first known server with one to use, as a -d target. Servers that do not
-        answer, or have nothing usable (every radio controlled, with --claim), are skipped"""
-        errors = []
-        found = discover(self.servers, local=False, timeout=PROBE_TIMEOUT, errors=errors)
-        down = dict(errors)
-        tried = []
-        for address in self.servers:
-            if address in down:
-                tried.append(f"{_targets.short(address)} ({down[address]})")
-                continue
-            try:
-                device = choose([r for r in found if r.server == address], address, self.claim)
-            except Exception as e: # busy, or hosting nothing it can open
-                self.log.warning("skipping %s: %s", address, e)
-                tried.append(f"{_targets.short(address)} ({e})")
-                continue
-            return _targets.format_target(address, device)
-        raise _err.NoDevice("no radios found on this machine, and none to use on the known servers: " + "; ".join(tried)
-                            + " (--list shows what there is)")
 
     def _find(self) -> list:
         """The radios attached to this machine, none with --no-local"""
@@ -128,17 +109,18 @@ class OpenRadio:
         try:
             if name in (None, "", "auto") and not self._find():
                 if self.servers:
-                    name = self._pick_server()
+                    name = ANY_SERVER # no radio attached here: one of the known servers'
                 elif self._starting:
                     self._open_local(name) # raises, saying what to do
-        except _err.NoDevice as e:
-            if not self._starting:
+            self._open_and_start(name)
+        except (_err.NoDevice, _err.Busy) as e:
+            self._close_device()
+            if not self._starting or name not in (None, "", "auto", ANY_SERVER):
                 raise
+            if name == ANY_SERVER:
+                e = _err.NoDevice(f"no radios found on this machine, and none to use on the known servers: {e} (--list shows what there is)")
             self.note = str(e) # nothing to open is not a failed start: the view lists what there is, as it appears
             print(f"{e}\nstarting without a radio", flush=True)
-            return
-        try:
-            self._open_and_start(name)
         except BaseException: # a radio that refused what it was given is not left open, not streaming, as the one in use
             self._close_device()
             raise
@@ -172,10 +154,10 @@ class OpenRadio:
         return True
 
     def _open_and_start(self, name):
-        target = remote_target(name)
+        target = _targets.Target(None, None) if name == ANY_SERVER else remote_target(name)
         if target is not None:
-            self.server = target.server
             self.dev = self._connect_remote(target)
+            self.server = self.dev.address
             self._check_channels()
             self._corrections()
             if self.controlling:

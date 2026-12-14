@@ -119,9 +119,10 @@ class RadioStatus:
         return found
 
     def options(self) -> list[dict]:
-        """The radio's controls for a view (`radio_options.options`), as of at most OPTIONS_TTL s ago, or since the last change made here"""
-        now = time.monotonic()
-        if self._opts is None or now - self._opts[0] > self.OPTIONS_TTL:
+        """The radio's controls for a view (`radio_options.options`). A radio on a server, which answers each with a round trip,
+        is asked again when somebody changed one (`controls_rev`); one here when the answers are OPTIONS_TTL s old"""
+        now, rev = time.monotonic(), self.controls_rev()
+        if self._opts is None or self._opts[0] != rev or (not self.remote and now - self._opts[1] > self.OPTIONS_TTL):
             found = [_control_json(o) for o in radio_options.options(self)]
             values = {o["key"]: o["value"] for o in found}
             labels = {o["key"]: o["label"] for o in found}
@@ -132,8 +133,20 @@ class RadioStatus:
                 why = inactive(o.get("when"), values, labels)
                 if why:
                     o["inactive"] = why
-            self._opts = (now, found)
-        return self._opts[1]
+            self._opts = (rev, now, found)
+        return self._opts[2]
+
+    def controls_rev(self) -> int:
+        """Moves when anybody sets a control of a radio on a server, streaming or not (0 for a radio here)"""
+        return self.dev.get_controls_revision() if self.remote and self.dev is not None else 0
+
+    def follow_controls(self):
+        """Its controller changed something while nothing is read here: take the tuning it has now"""
+        if self.dev is not None and self.remote and not self.controlling:
+            try:
+                self._adopt_tuning()
+            except Exception as e: # (the next block read says what is wrong)
+                self.log.debug("following the radio: %s", e)
 
     def set_option(self, key: str, value):
         """Set one of the radio's controls (`radio_options`): returns what the radio chose. A change of tuning follows it"""

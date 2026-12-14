@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from matplotlib.collections import LineCollection, PatchCollection
+from matplotlib.collections import LineCollection, PolyCollection
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import FixedLocator, FuncFormatter, ScalarFormatter
@@ -17,6 +17,11 @@ from ...plots.format import fmt_log10
 from ...plots.frame import CAMERAS, Axis, Frame, Image, fmt_time
 from ...plots.parse import fmt_hz
 
+
+def bars(left: np.ndarray, right: float, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """(n, 4, 2) corners of n horizontal bars from `left` to `right`, `lo` to `hi`: one array, not an object a bar"""
+    right_ = np.full(len(left), right)
+    return np.stack([np.stack(c, axis=1) for c in ((left, lo), (right_, lo), (right_, hi), (left, hi))], axis=1)
 
 def hz_tick(v: float) -> str:
     """A frequency as a short tick label: 62.5k, -1.2M, 500"""
@@ -334,7 +339,7 @@ class AxesMixin(Host):
         if self.lim.setdefault(("scale", i), {}).get("y") != (rlo, rhi):
             self.lim[("scale", i)]["y"] = (rlo, rhi)
             sm.ax.set_ylim(rlo, rhi)
-            self.plotter.canvas.draw() # type: ignore # its ticks are in the background
+            self.plotter.invalidate() # type: ignore # its ticks are in the background
         span = (lv.hi - lv.lo) or 1.0
         rows = np.linspace(rhi, rlo, 256)[:, None] # the color each level gets, clipped past lo / hi
         art = sm.imshow(np.clip((rows - lv.lo) / span, 0, 1), name="cbar", cmap=cm, vmin=0, vmax=1, aspect="auto",
@@ -348,10 +353,10 @@ class AxesMixin(Host):
             colors = cm(np.clip((mids - lv.lo) / span, 0, 1))
             hist = sm.art("hist")
             if hist is None:
-                hist = PatchCollection([], linewidth=0, zorder=1)
+                hist = PolyCollection([], linewidth=0, zorder=1)
                 sm.ax.add_collection(hist)
                 sm.add_artist("hist", hist)
-            hist.set_paths([Rectangle((0.7 - w, y - lv.step / 2), w, lv.step) for y, w in zip(mids, length)])
+            hist.set_verts(bars(0.7 - length, 0.7, mids - lv.step / 2, mids + lv.step / 2))
             hist.set_facecolor(colors) # pyright: ignore[reportArgumentType] -- an (n, 4) RGBA array, which matplotlib's stubs leave out
         for which in ("lo", "hi"):
             v = getattr(lv, which)
@@ -460,7 +465,7 @@ class AxesMixin(Host):
                 bar.formatter = FuncFormatter(lambda v, _: f"{v/255:.1f}" if lim["z"][0] is None else
                                               f"{lim['z'][0] + v / 255 * (lim['z'][1] - lim['z'][0]):.4g}")
                 bar.update_ticks()
-                self.plotter.canvas.draw() # type: ignore
+                self.plotter.invalidate() # type: ignore
         else:
             art.set_data(data)
             if self.lim.get(i, {}).get("extent") != extent:
@@ -471,7 +476,7 @@ class AxesMixin(Host):
             lim = self.lim.setdefault(i, {})
             if "z" in lim and lim["z"] != (ax.zmin, ax.zmax): # new levels: the color bar's labels (in the background)
                 lim["z"] = (ax.zmin, ax.zmax)
-                self.plotter.canvas.draw() # type: ignore
+                self.plotter.invalidate() # type: ignore
         self.lim.setdefault(i, {})["extent"] = extent
         self._set_lim(i, "y", btm, top, mpl.set_ylim)
         if im.scroll and ax.ymin is None: # rows as time back from the newest (0 at the top)
@@ -484,4 +489,4 @@ class AxesMixin(Host):
                     mpl.ax.yaxis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
                 else:
                     mpl.ax.yaxis.set_major_formatter(ScalarFormatter())
-                self.plotter.canvas.draw() # type: ignore # the ticks are in the background
+                self.plotter.invalidate() # type: ignore # the ticks are in the background

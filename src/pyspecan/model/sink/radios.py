@@ -2,7 +2,6 @@
 import os
 
 import pysdrlib
-from pysdrlib import err as _err
 from pysdrlib import targets as _targets
 
 from ... import logger
@@ -10,6 +9,7 @@ from ... import logger
 _log = logger.new("radios")
 
 SERVERS_ENV = "PYSPECAN_SERVERS" # known pysdrlib servers when --servers is not given (else pysdrlib's PYSDRLIB_SERVERS)
+ANY_SERVER = "*/" # pysdrlib's target for a radio of any of the servers given
 PROBE_TIMEOUT = 2.0 # [s] a known server has to answer in when looking for a radio, else it is skipped
 
 def parse_servers(value=None) -> list[str]:
@@ -60,22 +60,6 @@ def discover(servers, local=True, timeout=5.0, errors=None, raise_errors=False) 
     if raise_errors and errs:
         raise errs[0][1]
     return found
-
-def choose(radios, address: str, claim: bool) -> str | None:
-    """The device to use among what a server has (Radios): with `claim` a hosted one nobody controls, to watch one that
-    is receiving (else any hosted one); None when it hosts nothing: the server picks a new radio (ours) to open"""
-    hosted = [r for r in radios if r.state == "hosted"]
-    if claim:
-        free = [r for r in hosted if not r.controlled]
-        if free:
-            return free[0].id
-        if hosted:
-            raise _err.Busy(f"every radio on {_targets.short(address)} has a controller: {', '.join(r.id for r in hosted)}")
-    elif hosted:
-        return next((r for r in hosted if r.receiving), hosted[0]).id
-    if radios:
-        return None # a new radio opened for us, chosen by the server
-    raise _err.NoDevice(f"{_targets.short(address)} hosts no radios and can open none")
 
 def list_devices(address: str | list[str] | None = None, local: bool = True) -> list[str]:
     """Lines describing the radios pyspecan can use, with the -d that picks each: those attached here, and those of

@@ -116,4 +116,7 @@ class BlitAx(Ax):
 
     def relim(self, *args, **kwargs):
         super().relim(*args, **kwargs)
-        self.canvas.draw()
+        if self.parent is None:
+            self.canvas.draw()
+        else: # once a frame, however many limits changed
+            self.parent.invalidate()

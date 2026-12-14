@@ -287,9 +287,7 @@ def _dead_address():
         return f"tcp://127.0.0.1:{s.getsockname()[1]}" # nothing listens there
 
 def test_known_servers_are_used_when_nothing_is_attached(server, monkeypatch, capsys):
-    from pyspecan.model.sink import live_open as live
     monkeypatch.setattr(pysdrlib, "find", lambda *a, **k: [])
-    monkeypatch.setattr(live, "PROBE_TIMEOUT", 0.5)
     dead = _dead_address()
     sink = GetModel(Sink.LIVE)(device=None, servers=f"{dead}, {server}", claim=True, nfft=256).sink
     try:
@@ -328,8 +326,6 @@ def test_known_servers_must_be_addresses():
 
 def test_list_shows_every_known_server(server, empty_server, monkeypatch, capsys):
     from pyspecan._internal import main as m
-    from pyspecan.model.sink import live_open as live
-    monkeypatch.setattr(live, "PROBE_TIMEOUT", 0.5)
     dead = _dead_address()
     m._main(m.parse_args(["--list", "--servers", f"{server},{dead}", "-d", empty_server]))
     out = capsys.readouterr().out
@@ -345,6 +341,29 @@ def test_a_driver_name_and_serial_still_pick_the_radio(monkeypatch):
 
 
 # --- controlling a hosted radio from the program --- #
+def test_a_paused_viewer_hears_the_controller_set_a_control():
+    address, proc = start_server("--open", "sim") # its own: the radio is left retuned
+    boss = make(address, claim=True).sink
+    viewer = Recorder(make(address))
+    try:
+        viewer.watch_controls(True)
+        before = viewer.model.sink.controls_rev()
+        boss.set_cf(101e6)
+        boss.set_option("ppm", 3)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            viewer.watch_controls(True) # nothing is read: only the server's news
+            found = {o["key"]: o["value"] for o in viewer.model.sink.options()}
+            if found.get("ppm") == 3 and viewer.model.sink.get_cf() == 101e6:
+                break
+            time.sleep(0.05)
+        assert viewer.model.sink.controls_rev() != before
+        assert found.get("ppm") == 3 and viewer.model.sink.get_cf() == 101e6
+    finally:
+        viewer.model.sink.close()
+        boss.close()
+        stop(proc)
+
 def test_claim_and_release_switch_between_watching_and_controlling(server):
     ctrl = Recorder(make(server))
     try:

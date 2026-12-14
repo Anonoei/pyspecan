@@ -187,6 +187,7 @@ class PlaybackMixin(Host):
         while self.running:
             self.watch_idle()
             self.watch_radios()
+            self.watch_controls(not self.playing or not self.can_stream())
             if not self.playing or not self.can_stream():
                 paused = True
                 if self.console is not None:
@@ -205,6 +206,17 @@ class PlaybackMixin(Host):
         seen = getattr(self.sink, "radios_seen", 0)
         if seen != self._radios_told:
             self._radios_told = seen
+            self.state_changed()
+
+    _controls_told = 0 # a remote radio's count of control changes, as the views were last told of it
+    def watch_controls(self, paused: bool):
+        """A radio on a server had a control set: the views are told, also when nothing is being read"""
+        rev = getattr(self.sink, "controls_rev", int)()
+        if rev != self._controls_told:
+            self._controls_told = rev
+            with self.lock:
+                if paused: # (playing, the blocks say what changed)
+                    self.sink.follow_controls()
             self.state_changed()
 
     def can_stream(self) -> bool:

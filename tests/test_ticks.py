@@ -21,4 +21,7 @@ def test_new_ticks_are_in_the_background_a_new_limit_draws():
     panel = SimpleNamespace(lim={}, ticks={})
     ticks = lambda lo, hi: ax.yaxis.set_major_locator(FixedLocator(np.linspace(lo, hi, 5))) # noqa: E731
     AxesMixin._set_lim(panel, 0, "y", -105, -5, plot.ax(0).set_ylim, ticks) # type: ignore[arg-type]
+    assert not drawn # once a frame, not for each limit that changed
+    plot.update()
+    assert len(drawn) == 1
     assert drawn[-1] == [-105, -80, -55, -30, -5]

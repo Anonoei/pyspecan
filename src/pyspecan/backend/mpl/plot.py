@@ -7,15 +7,20 @@ from .ax import Ax, BlitAx
 
 class _Plot:
     """Generic plotting parent"""
-    __slots__ = ("_fig", "_canv", "_axs")
+    __slots__ = ("_fig", "_canv", "_axs", "stale")
     def __init__(self, fig: Figure):
         self._fig = fig
         self._canv = fig.canvas
         self._axs = {}
+        self.stale = False # something under the traces changed: the next update draws the whole canvas, once
 
     def update(self):
         """Update plot"""
         self._canv.draw()
+
+    def invalidate(self):
+        """What is behind the traces changed (a limit, ticks, a label): drawn again at the next `update`"""
+        self.stale = True
 
     @property
     def fig(self):
@@ -66,7 +71,10 @@ class BlitPlot(_Plot):
     def update(self):
         cv = self.canvas
         fig = cv.figure
-        if self._bg is None:
+        if self.stale:
+            cv.draw() # (`_on_draw` keeps the background and draws the traces over it)
+            cv.blit(fig.bbox)
+        elif self._bg is None:
             self._on_draw(None)
         else:
             cv.restore_region(self._bg) # type: ignore
@@ -87,19 +95,22 @@ class BlitPlot(_Plot):
         cv.flush_events()
 
     def add_ax(self, name, ax: Axes):
-        self._axs[name] = BlitAx(ax)
+        self._axs[name] = BlitAx(ax, self)
 
     def _on_draw(self, event):
         cv = self.canvas
         if event is not None:
             if event.canvas != cv:
                 raise RuntimeError
+        self.stale = False
         self._bg = cv.copy_from_bbox(cv.figure.bbox) # type: ignore
         self._draw_animated()
 
     def _draw_animated(self):
         self._draw_artists(overlay=False)
-        self._content = self.canvas.copy_from_bbox(self._fig.bbox) # type: ignore
+        overlay = any(name.startswith(self.OVERLAY) for ax in self._axs.values() for name in ax.artists)
+        # (kept only for `update_overlay`: with no overlay yet there is nothing to copy the canvas for)
+        self._content = self.canvas.copy_from_bbox(self._fig.bbox) if overlay else None # type: ignore
         self._draw_artists(overlay=True)
 
     def _draw_artists(self, overlay: bool):

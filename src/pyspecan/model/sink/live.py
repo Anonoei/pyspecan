@@ -292,27 +292,20 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self._gain_tracks = None
         self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
 
-    PART_MIN = 0.4  # [s] a block this long is read in parts, each shown as it comes (a sweep time of a second, say)
-    PART_S = 0.1    # [s] one part
+    PART_MIN = 0.4  # [s] a block this long is shown as it comes (a sweep time of a second, say)
 
     def _read_parts(self, count: int, timeout: float, part):
-        """A long block read in parts of `PART_S`, `part(samples so far, how much of the block that is)` called after each: the
-        newest `count` samples as ever (the first part skips what queued up), the rest following it without a gap. One block
-        and one meta out, as `read` gives"""
-        fs = float(self._Fs)
-        size = max(1, int(self.PART_S * fs))
-        block, metas, done = None, [], 0
-        while done < count:
-            m = min(size, count - done)
-            x, meta = self.dev.read(m, timeout=timeout, meta=True, latest=block is None, channel=self.channel)
+        """A long block, `part(samples so far, how much of the block that is)` called as its pieces arrive (pysdrlib's
+        read(progress=)): the newest `count` samples as ever, one block and one meta out"""
+        block = None
+        def progress(done, total, piece):
+            nonlocal block
             if block is None:
-                block = np.empty(count, dtype=x.dtype) # filled as the parts come, a preview is the front of it
-            block[done:done + len(x)] = x
-            metas.append(meta)
-            done += len(x)
-            if done < count:
-                part(block[:done], done / count)
-        return block[:done], pysdrlib.RxMeta.join(metas)
+                block = np.empty(total, dtype=piece.dtype) # filled as the pieces come, a preview is the front of it
+            block[done - len(piece):done] = piece
+            if done < total:
+                part(block[:done], done / total)
+        return self.dev.read(count, timeout=timeout, meta=True, latest=True, channel=self.channel, progress=progress)
 
     def next(self, count: int, part=None):
         """Read one block: the newest `count` samples at the radio's current settings (pysdrlib's read(latest=True)
