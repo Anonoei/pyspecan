@@ -19,7 +19,7 @@ is on PyPI.
 
 ### Upgrading
 
-- Install pysdrlib 0.11.0 or later (on a pysdrlib server too) and, for the DSP plots, rpps 0.10.1 or later. `--browse` needs `pysdrlib[remote]`.
+- Install pysdrlib 0.11.0 or later (on a pysdrlib server too) and, for the DSP plots, rpps 0.11.0 or later. `--browse` needs `pysdrlib[remote]`.
 
 ### Breaking
 
@@ -95,7 +95,8 @@ is on PyPI.
 - A radio on a server without `--allow-tx` can't transmit for Network and Loopback, and they say so.
 
 #### Display
-- Less CPU: the spectrum plots use pysdrlib's FFT, and VBW smoothing, the 3D spectrogram, tk drawing and the web view's persistence are faster.
+- Less CPU: pysdrlib's FFT, and faster VBW smoothing, 3D spectrogram, tk drawing and web persistence.
+- Persistence draws at most 1024 columns unless **Width** asks for more: large FFT sizes are several times faster and send less.
 - The web side panel follows the signal (Source, Tuning, Radio, Recording, Acquisition), with rare controls under **Expert** and shared ones under **All plots**.
 - A measurement bar shows what is being measured, and **Setup** (`o`) the signal chain, editable in place (tk and console too). Settings the mode does not use are greyed out with the reason.
 - A value the radio or FFT size cannot give says what it got (`asked 37 Hz, got 39.06 Hz`).
@@ -125,7 +126,7 @@ is on PyPI.
 - tk: axis ticks kept their old values after a limit changed.
 
 #### Radios and web view
-- A Sweep froze the other plots for the whole sweep: it is now taken in turns (**Steps a turn**, **Alternate**) and shows its progress.
+- A Sweep or EMI Scan froze the view and the other plots until it was done: it is now taken in turns (**Steps a turn**, **Alternate**) and shows its progress.
 - The **ms** unit key under Sweep time and Show time entered minutes, and **µs** was refused.
 - The ✕ of a marker's table row did nothing on a live plot.
 - The unit keys under a box stayed up after the panel redrew it.
@@ -133,6 +134,7 @@ is on PyPI.
 - A 3D surface plot off screen as its data came stayed blank, and so did a spectrogram of a very large FFT.
 - `--list` said 0 Hz for a hosted radio.
 - The console's `trigrec` command always failed.
+- Without tkinter or the `tk` extra, `--help` failed with a traceback.
 
 #### Security
 - Any web page open in your browser could drive a pyspecan it could reach, over its websocket. Only pyspecan's own page may now; a reverse proxy must pass `Host` through.

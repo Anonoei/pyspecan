@@ -31,12 +31,13 @@ before does not make it count as there.
   stored reference trace and trace math ("store ref" and the `math` setting, live - ref on its own axis), and a gate
   (`trig_mode` gated, see [below](#gated-spectrum-and-marker-trend)). With a live radio and a sweep time of 0.4 s or more (the
   block is as long as the FFT size and `max_fft` allow), the clear/write traces are painted from the left as the block arrives.
-- Persistence, FFT, and Cepstrum ([below](#cepstrum-and-modulation)).
+- Persistence, FFT, and Cepstrum ([below](#cepstrum-and-modulation)). Persistence draws a column a bin up to 1024 (each
+  the strongest of its bins); **Width** sets another number.
 - With a live radio, Sweep: a span wider than the sample rate. The radio is stepped across `start` to `stop`, the
   middle 80% of each step kept and joined into one trace with the PSD's traces and markers, then tuned back. Heavy:
   raise its "Update every" to keep the rest of a layout live. With other plots in the layout a sweep is taken in turns: **Steps a turn** (default: as many as take about 0.3 s) steps, then the other plots draw the next
   block, then the sweep's next turn, and the sweep's frame comes when its last turn is done. **Alternate** (on) makes it one turn
-  on every other block; alone, it sweeps whole. On a radio with a receive channel that tunes on its own (`Sweep on`: auto), the sweep
+  on every other block; alone, or while playback is stopped, turn follows turn until it is done. On a radio with a receive channel that tunes on its own (`Sweep on`: auto), the sweep
   runs on that channel (its own connector: it needs an antenna too), a turn on every block, and the streaming channel is never retuned. The readout says how far it has got (`Progress`, 23/79 steps), and a Sweep draws the
   steps measured so far over its last trace.
 - With a live radio, **Sweep Spectrogram** (Time-frequency): a waterfall of sweeps, one row a sweep (the same `start`, `stop`,
