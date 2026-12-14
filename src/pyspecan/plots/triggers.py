@@ -101,6 +101,7 @@ class TriggerMixin(DensityMixin):
     def reset_trigger(self):
         self._run = 0         # frames the condition has held up to the block's start (time qualification)
         self._wait = 0        # samples before the periodic trigger's next frame
+        self._wait_at: tuple = (None, 0) # (block, the wait it started with): drawn again, it starts the same
         self._over: bool | None = None  # whether the edge's level was over its threshold at the last frame
         self._info: list[tuple[str, str]] = []  # what the trigger says, shown in the readout
         self._lines: list[Trace] = []           # what the trigger draws over the spectrum
@@ -153,7 +154,10 @@ class TriggerMixin(DensityMixin):
             self._info = [("Periodic", "set the period")]
             return np.empty((0, n))
         x = np.asarray(self.source.samples) # type: ignore
-        starts, self._wait = trigger.periodic_starts(len(x), n, max(1, int(round(period * fs))), self._wait)
+        block = (self.source.epoch, self.source.seq) # type: ignore
+        if block != self._wait_at[0]:
+            self._wait_at = (block, self._wait)
+        starts, self._wait = trigger.periodic_starts(len(x), n, max(1, int(round(period * fs))), self._wait_at[1])
         self._info = [("Periodic", f"{len(starts)} frames, one every {fmt_time(period)}" if len(starts) else
                        f"waiting: no period starts in this block (every {fmt_time(period)})")]
         return self.rows_at(starts) if len(starts) else np.empty((0, n))

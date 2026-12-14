@@ -298,7 +298,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
             ax = dataclasses.replace(ax, traces=traces, markers=[*ax.markers])
         else:
             btm, top = self.y_range(ry[:cut])
-            xs = rx[:cut] if rx is not None else None
+            xs = rx[:cut] if rx is not None else self.bin_freqs(n)[:cut] # (None would stretch the part over the axis)
             ax = Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top,
                       traces=[Trace(ry[:cut], x=xs, color=TRACE_COLORS[0], name="t1")])
         ax.markers = [*ax.markers, Marker(fmin + fraction * (fmax - fmin), 0.0, "", "#ffffff", kind="vline")]

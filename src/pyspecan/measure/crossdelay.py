@@ -24,7 +24,7 @@ def correlation(a: np.ndarray, b: np.ndarray, phat: bool = True, oversample: int
     fa, fb = np.fft.fft(a[:n]), np.fft.fft(b[:n])
     cross = np.conj(fa) * fb # b = a delayed by d: fb = fa e^{-j w d}: its inverse transform peaks at +d
     if phat:
-        cross = cross / np.maximum(np.abs(cross), 1e-30 * max(float(np.abs(cross).max()), 1e-300))
+        cross = cross / np.maximum(np.abs(cross), max(1e-30 * float(np.abs(cross).max()), 1e-30)) # (1e-30 is not zero in single precision)
     over = max(1, int(oversample))
     if over > 1:
         shifted = np.fft.fftshift(cross)

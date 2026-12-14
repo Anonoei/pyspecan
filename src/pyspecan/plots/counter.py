@@ -46,9 +46,9 @@ class FrequencyCounter(Plot):
         cost=4.4,
     )
     SETTINGS = (
-        Setting("lo", "Search from", "text", default="", coerce=freq_text, hint="band edge", group="Measurement",
+        Setting("lo", "Search from", "text", default="", coerce=freq_text, hint="band edge", group="Measurement", reset=True,
                 help="the lowest frequency to look for the tone at, blank for the bottom of the band"),
-        Setting("hi", "Search to", "text", default="", coerce=freq_text, hint="band edge", group="Measurement",
+        Setting("hi", "Search to", "text", default="", coerce=freq_text, hint="band edge", group="Measurement", reset=True,
                 help="the highest frequency to look at, blank for the top of the band"),
         Setting("ppm", "Reference ppm", "text", default="", coerce=ppm_text, hint="not stated", group="Measurement",
                 help="the radio's reference accuracy, one standard deviation in parts per million (a TCXO is a few, a GPSDO "

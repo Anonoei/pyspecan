@@ -78,7 +78,8 @@ journalctl -u pyspecan -f
   does the same from a terminal.
 - **Restarts:** settings, layout and options are read at launch. Change them, then `systemctl restart pyspecan`.
 - **As yourself, without root:** the same file as `~/.config/systemd/user/pyspecan.service` (leave out `User=` and
-  `WantedBy=multi-user.target`, use `WantedBy=default.target`), then `systemctl --user enable --now pyspecan`.
+  `WantedBy=multi-user.target`, use `WantedBy=default.target`), and point `--record_dir` and `--layout` at paths you own, then
+  `systemctl --user enable --now pyspecan`.
   `loginctl enable-linger $USER` keeps it running when you are logged out.
 
 ## Who can reach it
@@ -128,7 +129,7 @@ protocol VISA uses for `TCPIP::host::hislip0::INSTR`, so lab software finds the 
 socket's `::5025::SOCKET`. It is protocol version 1.0 in synchronized mode: one command answered before the next, the status
 byte (bit 2 is the error queue), locks that are granted and keep nobody out, device clear and trigger (`*TRG`); no overlap, no
 TLS, no service requests. **It has no login, like the page and `--scpi`:** keep it on the machine or a private network. It
-was written from the specification and tested against a client written from it and against pyvisa-py's, not against a
+was written from the specification and tested against a client written from it and against pyvisa-py's, not against
 the VISA library of the instrument software you use: report what does not connect.
 
 ### VXI-11

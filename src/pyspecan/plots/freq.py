@@ -22,8 +22,10 @@ def to_psd(spectra: np.ndarray, fs: float, window: str = "blackman", unit: str =
 
 
 def noise_floor(levels: np.ndarray) -> float:
-    """The noise floor of `levels` (finite): their 5th percentile, over an even subsample of a large set"""
+    """The noise floor of `levels` (finite): their 5th percentile, over an even subsample of a large set. Levels over 200 dB
+    under the highest are left out: they are a silent block held by a min hold, not noise, and would take the axis with them"""
     v = levels.ravel()
+    v = v[v > v.max() - 200]
     if v.size > settings.measure_peaks.FLOOR_SAMPLE:
         v = v[:: v.size // settings.measure_peaks.FLOOR_SAMPLE]
     return float(np.percentile(v, 5))

@@ -683,3 +683,43 @@ def test_a_server_of_this_machine_is_one_server_whichever_address_names_it(monke
     assert radios.addresses(["198.51.100.7"], "127.0.0.1") == ["tcp://198.51.100.7:5555"] # the first name given is kept
     # a server on another machine, or on another port of this one, is another server
     assert len(radios.addresses("127.0.0.1", "192.0.2.10", "tcp://127.0.0.1:5556")) == 3
+
+
+def test_a_server_that_goes_away_does_not_end_the_playback_thread():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        address = f"tcp://127.0.0.1:{s.getsockname()[1]}"
+    proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "server", "--bind", address, "--devices", "sim", "--open", "sim", "--no-shm"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ctrl = None
+    try:
+        for _ in range(100):
+            try:
+                with remote.Client(address, 1.0) as c:
+                    if c.list():
+                        break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            pytest.skip("could not start a pysdrlib server")
+        ctrl = Recorder(make(address, claim=True), nfft=256)
+        ctrl.plots.add("PSD")
+        ctrl.command("start")
+        ctrl.start_stream()
+        for _ in range(100):
+            if ctrl.ticks:
+                break
+            time.sleep(0.05)
+        assert ctrl.ticks
+        stop(proc)
+        for _ in range(400):
+            if not ctrl.playing:
+                break
+            time.sleep(0.05)
+        assert not ctrl.playing and ctrl.message.startswith("ERROR")
+        time.sleep(0.5)
+        assert ctrl.thread.is_alive() and ctrl.get_state()["message"].startswith("ERROR")
+    finally:
+        if ctrl is not None:
+            ctrl.quit()
+        stop(proc)

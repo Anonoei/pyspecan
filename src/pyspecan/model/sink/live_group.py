@@ -34,11 +34,13 @@ class GroupEvents:
         group_clock: Any
         group_hardware: bool
         events: Any
+        _group_lost: float
         unlocked: dict[int, str]
         _cf: float
         _Fs: float
         EVENT_KINDS: frozenset
     GROUP_LEAD = 0.5 # [s] a group starts this far past its clocks
+    GROUP_LOST = "the two radios lost their common start: both are started again"
 
     def _start_group(self):
         """Open the second radio like the first, tuned the same, and start both at one instant of their shared clock"""
@@ -163,9 +165,11 @@ class GroupEvents:
         got = group.read(count, timeout=timeout, latest=latest)
         self.skipped += got.skipped[0] if got.skipped else 0
         if not got.ok:
-            self.dropped += sum(len(m.gaps) for m in got.meta)
-            self.note = "the two radios lost their common start: both are started again"
+            self.dropped += max((m.dropped for m in got.meta), default=0) # samples, as one radio's are counted
+            self.note, self._group_lost = self.GROUP_LOST, time.monotonic()
             self.log.warning(self.note)
             self._regroup()
             return None
+        if self.note == self.GROUP_LOST and time.monotonic() - self._group_lost > 10: # long enough to have been read
+            self.note = ""
         return tuple(got.samples), tuple(got.meta)

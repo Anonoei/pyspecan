@@ -36,7 +36,8 @@ says nothing is read as `cf32`, and pyspecan says so. `-fs` / `-cf` given win ov
 
 !!! note "pysdrlib renamed the formats"
     0.5 made the number the bits of one I or Q value: what was `cf64` is `cf32`. 0.9 took the common names: what was
-    `ci16t` is `ci16`, and `cui8` is `cu8`. A file named with an old name as its extension is still read by it.
+    `ci16t` is `ci16`, and `cui8` is `cu8`. Files with the extensions
+    `.ci16t`, `.cui8` and the like are still read; `.cf64` now means two float64.
 
 Files are seekable: the views step back and forward, jump, and play from any point.
 
@@ -63,18 +64,16 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
 - `--gapless` reads everything the radio delivers each tick (up to half a second of it) instead of showing the newest block and
   skipping what queued up, so no frame is skipped while the computer keeps up; a loss is counted, and the Persistence plot's `Gaps`
   readout and the [POI claim](verification.md#a-real-time-claim) use it. A backlog shows as lag.
-- `--allow-tx` lets a plot make the radio transmit (the Network plot's stimulus). It is off unless given; cable the transmitter to
+- `--allow-tx` lets a plot make the radio transmit (the Network and Loopback plots). It is off unless given; cable the transmitter to
   the receiver or a load, set the transmit gain, and stay within what you are licensed for.
 - **Radio controls**: the Radio section of the web view (and tkGUI), `radio [key [value]]` in the console, SCPI
-  `[SENSe:]RADio:OPTion "key",value` and `--gain` / `--option KEY=VALUE` at the start list what the radio has: pysdrlib's
+  `[SENSe:]RADio:OPTion "key",value` list and set what the radio has, and `--gain` / `--option KEY=VALUE` set it at the start: pysdrlib's
   controls (`pysdrlib.controls`, from what it says the device can do, so a radio without a control does not show it),
   with pyspecan's channel controls first:
 
     | Key | What |
     |---|---|
     | `channel` | which receive channel is shown, for a radio with several (a USRP B210 has two): `--channel N`; gain, filter, antenna and levels are that channel's |
-    | `browse` | listen for pysdrlib servers announcing themselves on the network (`--browse`, needs `pysdrlib[remote]`): the radio picker lists them as they come and go, besides those given with `--servers` |
-    | `device_b` | a second radio started with the first at one instant of a clock they share (`--device-b NAME`, with `--serial-b`, `--group-clock external`, and `--group-hardware` to allow real radios): it follows the first's frequency and rate, the Cross Spectrum and Phase Noise cross method compare them. Needs radios that start at a time, a shared reference and PPS (or two simulated radios on one air); not tried on hardware |
     | `pair` | `off`, or another channel received together with the shown one, at the same instants (`--pair N`): the Dual Gain and Cross Spectrum plots compare them, the others show the first |
     | `gain_b` | the second channel's gain, like `gain` |
     | `gain` | the total: `auto` (the least gain with about the best SNR), `auto-clip` (the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |

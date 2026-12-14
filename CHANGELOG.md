@@ -31,13 +31,16 @@ is on PyPI.
   doesn't clip, what `auto` was, use `auto-clip`.
 - The radio's own gain control is `gain_mode=agc` (was `auto`).
 - Bias-T is `set:bias_t` (`--option set:bias_t=on`), not `bias_t`.
+- The antenna port now follows the frequency (`auto`); choose a port to keep it.
+
+#### Display
+- Spectra are averaged in power everywhere: noise reads about 2.5 dB higher than before on the plots that averaged in dB, and agrees with PSD.
 
 #### Files and library
 - Format names are pysdrlib's: `ci16`, `ci8`, `cu8` (not `ci16t`, `ci8t`, `cui8`; those file extensions are still read).
 - `pyspecan.model.sink.options` is gone: `pysdrlib.options.add_device_args` and `pysdrlib.options.request`.
-
-#### Plots
-- Spectrogram Slices' `cut_time` is now the global `time_cursor` (`--time_cursor`), one time shared with Peak Track and Floor Trend.
+- `radio_options.Option` and `show` are `pysdrlib.controls.Control` and `show`, the radio pickers in `radios` are pysdrlib's,
+  and tuning constants moved to `pyspecan.settings`.
 
 ### Added
 
@@ -73,7 +76,7 @@ is on PyPI.
 - Network: S21, S11 with a short-open-load calibration, distance to fault and a Smith chart, on the radio's transmitter (`--allow-tx`). Untried on hardware.
 - Loopback: response, linearity, and image and LO leakage of the radio's own transmitter and receiver (`--allow-tx`). Untried on hardware.
 - Frequency Counter, Power Meter, Lock-in, IQ Quality and Channel Occupancy.
-- Phase Noise: `phase`, `cross` and `trend` methods. Frequency vs Time reads settling time (`settle_tol`, `settle_phase`).
+- Phase Noise: `phase` and `cross` methods, and a `trend` of the integrated noise. Frequency vs Time reads settling time (`settle_tol`, `settle_phase`).
 - The `acpr` marker takes `carriers` and `spacing` (multicarrier ACLR).
 - Scope: `measure`, automatic measurements of the newest sweep. Logic: a keyed carrier as a digital signal, with bits, UART or Manchester decode.
 
@@ -92,7 +95,6 @@ is on PyPI.
 - A radio on a server without `--allow-tx` can't transmit for Network and Loopback, and they say so.
 
 #### Display
-- Spectra are averaged in power everywhere: noise reads about 2.5 dB higher than before on the plots that averaged in dB, and agrees with PSD.
 - Less CPU: the spectrum plots use pysdrlib's FFT, and VBW smoothing, the 3D spectrogram and tk drawing are faster.
 - The web side panel follows the signal (Source, Tuning, Radio, Recording, Acquisition), with rare controls under **Expert** and shared ones under **All plots**.
 - A measurement bar shows what is being measured, and **Setup** (`o`) the signal chain, editable in place (tk and console too). Settings the mode does not use are greyed out with the reason.
@@ -124,13 +126,12 @@ is on PyPI.
 
 #### Radios and web view
 - A Sweep froze the other plots for the whole sweep: it is now taken in turns (**Steps a turn**, **Alternate**) and shows its progress.
-- A wide Sweep (a few GHz) made the page crawl.
+- The **ms** unit key under Sweep time and Show time entered minutes, and **µs** was refused.
 - The ✕ of a marker's table row did nothing on a live plot.
 - The unit keys under a box stayed up after the panel redrew it.
 - The web page froze when the radio stopped answering.
-- A strong out-of-band signal overloading the converter went unreported behind a DDC (still so over a server).
 - A 3D surface plot off screen as its data came stayed blank, and so did a spectrogram of a very large FFT.
-- `--list` and the radio picker said 0 Hz for a hosted radio.
+- `--list` said 0 Hz for a hosted radio.
 - The console's `trigrec` command always failed.
 
 #### Standalone executable

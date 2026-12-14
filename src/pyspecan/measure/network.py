@@ -8,7 +8,7 @@ reference), which is the hardware's part. Given the stimulus `tx` and the receiv
 - `delay` finds how late `rx` is, to a fraction of a sample, so the transmit to receive latency of a radio is measured and not guessed,
 - `transfer` is H(f) = Sxy / Sxx with its coherence: how much of what was received is the stimulus (1) and not noise (0),
 - `calibrate` corrects a one-port (reflection) measurement with its short, open and load,
-- `time_domain` turns H(f) into an impulse and a step response against distance, so a reflection is a peak at the length of cable
+- `time_domain` turns H(f) into an impulse response against distance, so a reflection is a peak at the length of cable
   that made it (a time domain reflectometer's trace, from a frequency sweep: the way a VNA's does).
 """
 from dataclasses import dataclass
@@ -77,8 +77,11 @@ def transfer(tx: np.ndarray, rx: np.ndarray, fs: float, nfft: int = 1024) -> Tra
     n = min(len(tx), len(rx))
     if n < nfft:
         raise ValueError(f"{n} samples are fewer than the {nfft} point segments")
+    # silence at both ends, so the first and last samples weigh as much as the others and no tail is left out: a chirp's
+    # band edges are at its ends
+    tx, rx = np.pad(tx[:n], nfft), np.pad(rx[:n], nfft)
     w = np.hanning(nfft)
-    starts = np.arange(0, n - nfft + 1, nfft // 2)
+    starts = np.arange(0, len(tx) - nfft + 1, nfft // 2)
     X = np.fft.fft(tx[starts[:, None] + np.arange(nfft)] * w, axis=1)
     Y = np.fft.fft(rx[starts[:, None] + np.arange(nfft)] * w, axis=1)
     sxx, syy, sxy = np.mean(np.abs(X) ** 2, axis=0), np.mean(np.abs(Y) ** 2, axis=0), np.mean(np.conj(X) * Y, axis=0)
@@ -106,13 +109,12 @@ def calibrate(measured: np.ndarray, short: np.ndarray, open_: np.ndarray, load: 
 class TimeDomain:
     distance: np.ndarray    # m along the line (one way: the round trip halved)
     impulse: np.ndarray     # the reflection coefficient against distance
-    step: np.ndarray        # its running sum: what a step would show, a level shift where the impedance changes
     resolution: float       # m: the finest two reflections are told apart at
 
 WINDOWS = {"hann": np.hanning, "hamming": np.hamming, "blackman": np.blackman, "none": np.ones}
 
 def time_domain(freq: np.ndarray, gamma: np.ndarray, velocity_factor: float = 0.66, zeros: int = 4, window: str = "hann") -> TimeDomain:
-    """The impulse and step response of the reflection coefficient `gamma` measured at `freq` (evenly spaced, from the center,
+    """The impulse response of the reflection coefficient `gamma` measured at `freq` (evenly spaced, from the center,
     covering a band of width B): the inverse FFT with a Hann window against the band (its edges would ring) and `zeros` times
     the points (padding, to draw the peaks smoothly). A reflection at distance d returns after 2 d / (vf c); a band B resolves
     vf c / (2 B)"""
@@ -133,32 +135,36 @@ def time_domain(freq: np.ndarray, gamma: np.ndarray, velocity_factor: float = 0.
     t = np.arange(n) / (n * df)
     dist = t * velocity_factor * C / 2.0
     keep = n // 2
-    return TimeDomain(dist[:keep], h[:keep], np.real(np.cumsum(h[:keep])) / (n / len(g)), velocity_factor * C / (2.0 * len(f) * df))
+    return TimeDomain(dist[:keep], h[:keep], velocity_factor * C / (2.0 * len(f) * df))
 
 def gate(freq: np.ndarray, gamma: np.ndarray, velocity_factor: float, start: float, stop: float, window: str = "hann", zeros: int = 16) -> np.ndarray:
     """`gamma` with only the reflections from `start` to `stop` metres kept: its time domain (as `time_domain`), everything outside
     the gate set to zero with a short taper at the edges, and back to the frequencies. What is left is the response of
-    what is in the gate, with its own band's window taken out again (the edges of the band, where it is small, are noisy)"""
+    what is in the gate, with its own band's window taken out again. The window is kept off zero at the band's edges (a
+    Hann becomes a Hamming), since dividing by nothing would blow the edges up: they are still the least accurate"""
     f = np.asarray(freq, dtype=np.float64)
     g = np.asarray(gamma, dtype=np.complex128)
     if not stop > start >= 0:
         raise ValueError("the gate runs from a distance to a farther one")
     df = float(np.mean(np.diff(f)))
     n = len(f) * zeros
-    w = np.maximum(WINDOWS[window](len(g)), 1e-3)
+    w = 0.08 + 0.92 * WINDOWS[window](len(g))
     spec = np.zeros(n, dtype=np.complex128)
     spec[:len(g)] = g * w
     h = np.fft.ifft(spec)
-    dist = np.arange(n) / (n * df) * velocity_factor * C / 2.0 # past n / 2 the time wraps: an aliased copy, not a reflection
+    dist = np.arange(n) / (n * df) * velocity_factor * C / 2.0
+    total = velocity_factor * C / (2.0 * df)
+    dist[n // 2:] -= total # past half the time wraps: distances before zero
     taper = max(1e-9, 0.1 * (stop - start))
-    mask = np.clip((dist - start) / taper + 1, 0, 1) * np.clip((stop - dist) / taper + 1, 0, 1)
-    mask[n // 2:] = 0.0
+    # a pulse at distance zero has half of itself before zero: a gate from zero keeps that half too
+    low = start if start > 0 else -8 * velocity_factor * C / (2.0 * len(f) * df)
+    mask = np.clip((dist - low) / taper + 1, 0, 1) * np.clip((stop - dist) / taper + 1, 0, 1)
     return np.fft.fft(h * mask)[:len(g)] / w
 
 def reflections(td: TimeDomain, threshold: float = 0.1) -> list[tuple[float, float]]:
     """(distance m, magnitude) of every local peak of |impulse| above `threshold`, nearest first"""
     m = np.abs(td.impulse)
-    idx = [i for i in range(1, len(m) - 1) if m[i] >= threshold and m[i] >= m[i - 1] and m[i] > m[i + 1]]
+    idx = [i for i in range(len(m) - 1) if m[i] >= threshold and (i == 0 or m[i] >= m[i - 1]) and m[i] > m[i + 1]]
     return [(float(td.distance[i]), float(m[i])) for i in idx]
 
 def impedance(gamma: np.ndarray, z0: float = 50.0) -> np.ndarray:

@@ -60,5 +60,5 @@ class LockIn(Plot):
         mean = complex(np.mean(lk.x) + 1j * np.mean(lk.y))
         readout = [("Reference", fmt_hz(src.cf + ref)), ("Time constant", fmt_time(tc)), ("Noise bandwidth", fmt_hz(lk.enbw)),
                    ("R", f"{20 * np.log10(max(abs(mean), 1e-12)):.2f} dBFS ({abs(mean):.4g} FS)"),
-                   ("Phase", f"{np.degrees(np.angle(mean)):.2f} deg" + ("" if at is not None else ", from the block's start")), ("Spread", f"R {np.std(lk.r):.3g} FS, phase {np.std(lk.theta):.3g} deg")]
+                   ("Phase", f"{np.degrees(np.angle(mean)):.2f} deg" + ("" if at is not None else ", from the block's start")), ("Spread", f"R {np.std(lk.r):.3g} FS, phase {np.std(np.degrees(np.angle((lk.x + 1j * lk.y) * np.conj(mean)))):.3g} deg")]
         return Frame(axes, title=self.TITLE, readout=readout)

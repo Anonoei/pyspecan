@@ -42,9 +42,9 @@ class PowerMeter(FreqPlot):
     SETTINGS = override(without(FreqPlot.SETTINGS, "vbw", "window", "rbw"),
         unit={"default": "dBm", "scope": "plot", "options": ("dBFS", "dBm", "dBmV", "dBuV")}, ref_level={"scope": "plot"}, scale_div={"scope": "plot"},
     ) + (
-        Setting("freq", "Frequency", "text", default="", coerce=freq_text, hint="center", group="Measurement",
+        Setting("freq", "Frequency", "text", default="", coerce=freq_text, hint="center", group="Measurement", reset=True,
                 help="the center of the band measured, blank for the center of the span"),
-        Setting("bw", "Bandwidth", "text", default="", coerce=freq_text, hint="whole span", group="Measurement",
+        Setting("bw", "Bandwidth", "text", default="", coerce=freq_text, hint="whole span", group="Measurement", reset=True,
                 help="the width of the band measured, blank for the whole sample rate"),
         Setting("aperture", "Aperture", "text", default="auto", coerce=time_text, hint="auto, 10u", group="Measurement",
                 help="the averaging time of the peak and minimum readings: 'auto' is one over the bandwidth"),

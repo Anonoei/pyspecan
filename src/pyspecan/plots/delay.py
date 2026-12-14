@@ -37,9 +37,9 @@ class CrossDelay(Plot):
         if not src.paired:
             return Frame([Axis()], title=self.TITLE, readout=[("Cross delay", "needs a second receiver: a second channel (the Radio controls, or --pair N) or a second radio (--device-b)")])
         a, b = np.asarray(src.samples), np.asarray(src.model.samples_b)
-        n = min(1 << (min(len(a), len(b)).bit_length() - 1), settings.delay.MAX_SAMPLES) # a power of two: the transforms are fast
-        if n < 64:
+        if min(len(a), len(b)) < 64:
             return None
+        n = min(1 << (min(len(a), len(b)).bit_length() - 1), settings.delay.MAX_SAMPLES) # a power of two: the transforms are fast
         lags, r = crossdelay.correlation(a[:n], b[:n], bool(self.phat), settings.delay.OVERSAMPLE) # type: ignore
         span = int(min(self.span, n // 2 - 2)) # type: ignore
         lag, height, ratio = crossdelay.peak(lags, r, span)

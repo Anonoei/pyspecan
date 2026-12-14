@@ -90,6 +90,8 @@ class RadioCapture:
         channel = self.sweep_channel() if aside else self.channel
         if channel is None:
             raise ValueError("no other channel of this radio tunes on its own: sweep on the channel that streams")
+        if aside and self.recorder is not None and channel not in self.dev.rx_channels:
+            raise ValueError(f"not while recording: adding channel {channel} restarts the stream (sweep once before recording)")
         out = []
         self.swept_clipped, self.swept_cals = [], {}
         timeout = max(2.0, 4*count/float(self._Fs))

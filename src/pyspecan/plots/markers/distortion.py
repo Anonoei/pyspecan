@@ -161,7 +161,8 @@ class Limit(MarkerKind):
             return super().act(ctx, mid, p, action)
         parts = [part for part in np.array_split(np.arange(ctx.n), self.SEGMENTS) if len(part)]
         pick = np.max if p["side"] == "upper" else np.min
-        pts = [(float(ctx.freqs[part[0]]), float(ctx.freqs[part[-1]]), float(pick(ctx.trace[part])) + float(p.get("offset", 0.0))) for part in parts]
+        away = np.ceil if p["side"] == "upper" else np.floor # to the 0.1 dB written, never to the trace's side
+        pts = [(float(ctx.freqs[part[0]]), float(ctx.freqs[part[-1]]), float(away((pick(ctx.trace[part]) + float(p.get("offset", 0.0))) * 10) / 10)) for part in parts]
         # a flat piece per part, so the line holds the whole of the part and not only its middle
         text = ", ".join(f"{a:.0f}:{lvl:.1f}, {b:.0f}:{lvl:.1f}" for a, b, lvl in pts)
         p["points"], p["preset"], p["freq"], p["span"] = text, "", "", ""

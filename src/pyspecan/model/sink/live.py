@@ -33,7 +33,7 @@ def args_live(sink):
     sink.add_argument("--gain", default=None, metavar="GAIN", help="receive gain: auto (the least with about the best SNR), auto-clip (the highest that does not clip), a fraction of the radio's range (0-1) or decibels (30dB)")
     sink.add_argument("--option", action="append", default=[], metavar="KEY=VALUE", help="a radio control, repeatable: bandwidth=1.5M, ppm=-1.2, gain:LNA=20, gain_mode=agc, clock=external, antenna=RX2, set:bias_t=on, dc=off, spectrum_inversion=off, set:<name>=value (`radio` in the console lists what the radio has)")
     sink.add_argument("--gapless", action="store_true", help="process every sample the radio delivers instead of showing the newest block: a tick reads what queued up (up to half a second), so no frame is skipped while the computer keeps up, and a loss is counted (Persistence's Gaps readout and the POI claim need it). If it can't keep up the backlog shows as lag, and the radio's own overflows as lost samples")
-    sink.add_argument("--allow-tx", action="store_true", help="let a plot transmit (the Network plot's stimulus): off unless given. Transmitting is yours to allow: cable the transmitter to the receiver or a load, set the transmit gain, and stay within what you are licensed for")
+    sink.add_argument("--allow-tx", action="store_true", help="let a plot transmit (the Network and Loopback plots): off unless given. Transmitting is yours to allow: cable the transmitter to the receiver or a load, set the transmit gain, and stay within what you are licensed for")
     sink.add_argument("--channel", type=int, default=0, metavar="N", help="the radio's receive channel to show, for a radio with several (a USRP B210 has two, 0 and 1): its controls and levels follow it")
     sink.add_argument("--pair", type=int, default=None, metavar="N", help="receive channel N together with --channel, at the same instants (a B210 has two): the Dual Gain and Cross Spectrum plots compare them, every other plot shows --channel")
     sink.add_argument("--device-b", default=None, metavar="NAME", help="a second radio received together with -d, started at one instant of a clock they share (pysdrlib's RxGroup: a shared 10 MHz reference and PPS, or two simulated radios on one air): the Cross Spectrum and Phase Noise cross method compare them. It follows the first one's frequency and sample rate; every other plot shows the first")
@@ -49,7 +49,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "changed", "swept_clipped", "swept_cals", "channel", "pair", "aside", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_gain_ref", "_gain_tracks", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "_controls_news", "browse", "_radio_watch", "_radio_watch_of", "_radio_watch_lock"
+        "changed", "swept_clipped", "swept_cals", "channel", "pair", "aside", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_gain_ref", "_gain_tracks", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "_controls_news", "browse", "_radio_watch", "_radio_watch_of", "_radio_watch_lock", "_group_lost"
     )
     EVENTS_KEEP = 50  # events kept for the views
     EVENT_KINDS = frozenset({"loss", "overload", "stall", "locked", "unlocked"}) # what `on_event` is asked for: the setting kinds come with the blocks (RxMeta.events)
@@ -89,6 +89,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self.target: str | None = None # what was asked for (-d), to reconnect to
         self.server = None    # address of the pysdrlib server in use, to list its radios
         self.gapless = bool(kwargs.get("gapless", False)) # read everything the radio delivers, never skipping to the newest: what it loses, it counts
+        self._group_lost = 0.0 # when two radios last lost their common start
         self.allow_tx = bool(kwargs.get("allow_tx", False)) # a plot may make the radio transmit (`stimulate`): off unless asked for
         self.device_b = kwargs.get("device_b") or None # a second radio started with the first at one instant (`--device-b`)
         self.serial_b, self.group_clock = kwargs.get("serial_b"), kwargs.get("group_clock")
@@ -153,7 +154,10 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             self.release_control()
             self._idle = "released"
         else:
-            self.stop_rx()
+            if self.group is not None:
+                self.group.stop()
+            else:
+                self.stop_rx()
             self._idle = "stopped"
         return True
 
@@ -162,7 +166,11 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         if how == "released":
             self.claim_control() # Busy when another program took it: the radio is watched, not controlled
         elif how == "stopped":
-            self.start_rx()
+            if self.group is not None:
+                self.group.start(lead=self.GROUP_LEAD)
+                self._next_index = None
+            else:
+                self.start_rx()
 
     @property
     def name(self) -> str:
@@ -320,7 +328,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             n = max(count, min(self.dev.wait_available(0, channel=self.channel), int((self.GAPLESS_READ_S if self.gapless else self.RECORD_READ_S) * fs))) if drain else count
             try:
                 if self.group is not None:
-                    got = self._read_group(count, timeout, latest=not drain)
+                    got = self._read_group(n, timeout, latest=not drain)
                     if got is None: # both were started again: read from there (False would end playback, as a file's end does)
                         if attempt < 3:
                             continue
@@ -429,21 +437,29 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             self.channel, self.pair, self.aside = old
             raise
 
+    def _no_group(self, what: str):
+        if self.group is not None:
+            raise ValueError(f"not with --device-b: the two radios receive on channel 0 ({what})")
+
     def set_channel(self, channel: int):
         """Show another receive channel: the radio streams it from now on, and every control and level is that channel's"""
         self._valid_channel(channel)
+        self._no_group("channel")
         self._need_control()
         self._restream(int(channel), None if self.pair == int(channel) else self.pair)
         self._adopt_tuning()
         self.gain_frac = self.dev.get_rx_gain(channel=self.channel)
         self._opts = self._cal = self._reach = None
         self._next_index = None
+        self.forget_gain() # the reference blocks are put on was the other channel's
         return self.channel
     def set_pair(self, channel):
         """Receive another channel together with the one shown (None, "" or "off": only the one shown), at the same instants"""
         off = channel in (None, "", "off")
         if not off:
             self._valid_channel(channel)
+        if not off:
+            self._no_group("pair")
         if not off and int(channel) == self.channel:
             raise ValueError(f"channel {channel} is the one shown: pick the other")
         self._need_control()

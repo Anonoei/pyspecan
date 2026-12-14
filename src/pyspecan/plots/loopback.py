@@ -68,6 +68,8 @@ class Loopback(Plot):
         elif test == "linearity":
             points = [(off, amp * 10 ** (-d / 20)) for d in np.linspace(float(self.range), 0.0, steps)] # type: ignore
         else:
+            if not off:
+                raise ValueError("the image of a tone at the center is the tone itself: set Tone offset away from 0")
             points = [(off, amp)]
         rows = []
         for f, a in points:

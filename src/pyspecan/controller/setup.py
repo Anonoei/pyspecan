@@ -98,7 +98,11 @@ def measurement(c: "Host", pid: str | None = None) -> list[dict]:
     if plot is not None:
         have = plot.settings()
         if "rbw" in have and hasattr(plot, "bin_rbw"):
-            out.append({"name": "RBW", "value": fmt_hz(plot.bin_rbw()), "field": "rbw", "scope": "plot"})
+            try:
+                rbw = fmt_hz(plot.bin_rbw())
+            except ValueError: # a Sweep's segments may each have their own
+                rbw = "mixed"
+            out.append({"name": "RBW", "value": rbw, "field": "rbw", "scope": "plot"})
         if "vbw" in have:
             out.append({"name": "VBW", "value": str(have["vbw"]), "field": "vbw", "scope": "plot"})
     out += [{"name": "Sweep", "value": f"{model.get_sweep_time():g} ms", "field": "sweep", "scope": "global"},

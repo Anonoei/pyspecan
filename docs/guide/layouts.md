@@ -30,14 +30,16 @@ stacked beside it:
   **Trigger** (only what its mode uses), then **All plots** (calibration, cursor, analysis). Less used controls are folded under
   **Expert**, and each section stays as you left it. The bar under the tabs shows what is being measured (center, span, RBW,
   VBW, sweep, FFT size, reference level, trigger, gain, antenna): click one to go to its control. **Setup** (`o`; its blocks can be edited in place, and a click on a block's name goes to its panel) shows the
-  signal chain from input to display, and a click on a block goes to its settings.
-- Web: ⤢ in a plot's header fills the tab with it until you click it again.
+  signal chain from input to display.
+- Web: ⤢ in a plot's header fills the tab with it until you click it again. Settings the mode does not use are greyed out,
+  with the reason as a tooltip. Drag a plot type from **+ Add plot** onto the layout to dock it where you drop it.
 - Phone (a screen under 760 px wide, a phone on its side, or a touch screen up to 900 px wide): one plot fills the screen, the chips under the tabs switch between the tab's plots,
   "Source" and "Inspector" open as sheets (tap outside to close), and ⋮ holds Reset, Report, Trigger and the layout files.
   Plots not shown keep their last frame. On its side, a phone also drops the measurement bar,
   the plot's readouts and the file time, to leave the height to the plot.
 - Console: `layout` prints the tabs and the shown one's tree, `tab <n>` shows a tab, `tab new|rename|del`, and
-  `move <id> left|right|above|below <target>`, `move <id> end`, `move <id> tab <n>`. Settings the mode does not use are greyed out, with the reason as a tooltip. Drag a plot type from **+ Add plot** onto the layout to dock it where you drop it. The tk GUI has the same line and a **Setup** button; the console has `setup`.
+  `move <id> left|right|above|below <target>`, `move <id> end`, `move <id> tab <n>`.
+  The tk GUI has the same measurement bar and a **Setup** button; the console has `setup`.
 
 ## From the command line
 

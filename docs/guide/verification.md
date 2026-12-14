@@ -42,8 +42,8 @@ pass the table you hold to `checks.pulse_response` for a verification that matte
 pulse through the band's filter (1 / RBW):
 
 - Band A is inside the tolerance at every rate of the table (1 Hz to 100 Hz).
-- Band B is 1 to 4 dB outside it between 1 and 20 Hz, and C/D about 2 dB outside at 10 and 20 Hz, in the same direction: the
-  weighting reads slow pulse trains lower, relative to fast ones, than the standard's receiver does. A quasi-peak of a slowly
+- Band B is 1 to 4 dB off the table between 2 and 20 Hz (outside tolerance by up to 2 dB; 1 Hz passes, 1000 Hz misses by
+  0.1 dB), and C/D about 2 dB off at 10 and 20 Hz (outside by up to 1.1 dB), in the same direction: the weighting reads slow pulse trains lower, relative to fast ones, than the standard's receiver does. A quasi-peak of a slowly
   repeating disturbance here can read lower than a compliant receiver's, which is not the safe direction for screening.
 - The weighting steps once a frame, so a frame much wider than a pulse reads differently again (the result names the frame
   it used): the EMI Scan's frames are the FFT's, and wider than that.
@@ -76,12 +76,14 @@ count of lost samples, those results say they were not measured.
 received signal to a fraction of a sample (so a link's transmit to receive latency is measured, not assumed), the `transfer`
 function with its coherence, a one-port `calibrate` from a short, an open and a load, and `time_domain` with `reflections`: the
 distance to each reflection, which is what a time domain reflectometer shows. They are tested against simulated cables and
-filters. Using them on a device needs the hardware's part: a transmitter and a receiver on one clock, and a transmit that starts
-at a known time, which pysdrlib does not have yet. Until then they run on a recording of one.
+filters. The [Network plot](plots.md#network) does this on a radio's own transmitter and receiver, with `--allow-tx`. It is
+untried on hardware.
 
 ## From Python
 
+```python
 --8<-- "examples/verify.py"
+```
 
 A readings file is `{"meta": {...}, "checks": [{"check": "level_accuracy", "args": {...}}, ...]}`, each `args` the keyword
 arguments of a function in `pyspecan.verify.CHECKS`. The exit status is 0 for a pass and 1 otherwise (2 for an error).

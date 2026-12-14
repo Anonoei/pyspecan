@@ -185,20 +185,24 @@ class PlaybackMixin(Host):
     def _stream(self):
         paused = False
         while self.running:
-            self.watch_idle()
-            self.watch_radios()
-            self.watch_controls(not self.playing or not self.can_stream())
-            if not self.playing or not self.can_stream():
-                paused = True
-                if self.console is not None:
-                    self.console.update()
-                time.sleep(0.05)
-                continue
-            if paused:
-                paused = False
-                with self.lock:
-                    self.sink.resume()
-            self.tick()
+            try:
+                self.watch_idle()
+                self.watch_radios()
+                self.watch_controls(not self.playing or not self.can_stream())
+                if not self.playing or not self.can_stream():
+                    paused = True
+                    if self.console is not None:
+                        self.console.update()
+                    time.sleep(0.05)
+                    continue
+                if paused:
+                    paused = False
+                    with self.lock:
+                        self.sink.resume()
+                self.tick()
+            except Exception as e: # whatever it was, the thread goes on: without it nothing plays until a restart
+                self.report_error("playback failed", e)
+                time.sleep(0.5)
 
     _radios_told = 0 # the sink's count of changes to the radios there are, as the views were last told of it
     def watch_radios(self):

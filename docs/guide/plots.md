@@ -72,7 +72,7 @@ the strongest with the frequency spacing each is. The **modulation** mode is the
 - **3D Spectrogram** (a waterfall of lines) and **Surface Spectrogram** (the same as a solid surface colored by level).
 - **Scalogram**: a wavelet transform, frequency on a log axis against time, sharp in time at high frequencies and in frequency at low ones.
 
-Five more look at the rows of an RT Spectrogram differently:
+Seven more look at the rows of an RT Spectrogram differently:
 
 - **Spectrogram Slices**: the image with two cuts through it, the spectrum at one time (the global `time_cursor`, back from the newest row) and the
   level at one frequency (`cut_freq`, blank for the strongest bin) against time, each marked on the plots: read a burst's level and
@@ -283,7 +283,7 @@ response, and the Smith chart (and the impedance and return loss) is that of wha
 from the rest of the cable.
 
 To try it without hardware, a simulated radio on pysdrlib's air hears its own transmission: `-d sim --allow-tx --arg air=lab --arg transmit=true`
-with `Capture after` at 300 ms (the sim hears the air 100 ms late). With a pysdrlib whose sim transmits at a time, the delay repeats to the sample, so the air's `delay`, `phase` and `loss_db` serve as a delayed
+with `Capture after` at 300 ms (the sim hears the air 100 ms late). The sim transmits at a time, so the delay repeats to the sample, so the air's `delay`, `phase` and `loss_db` serve as a delayed
 reflection and the S11 calibration is tested on them. Not tried against a real radio yet.
 
 ## Loopback
@@ -457,11 +457,10 @@ it), let trace 1 average, and press **store flat** on a PSD: it fits a smooth re
 ignores narrow carriers), 0 dB in the middle of the band. With **Flatness correction** on (Calibration settings, on by
 default, `--no-flat_corr` to start without it) the spectrum plots have it taken out: PSD, persistence, spectrograms,
 Sweep, the EMI Scan's sweep (not its final measurement), Dual Gain and Cross Spectrum.
-It belongs to the sample rate, radio, channel and filter (or file) it was measured through, and is not applied to another.
 A second store through the correction refines it; **clear flat** forgets it.
 
-It belongs to the sample rate it was measured at (another rate is another filter): at another rate it is not applied and
-the readout says so. Only the shape is taken out, not noise, so the noise floor at the very edges rises with the correction,
+It belongs to the sample rate, radio, channel and filter (or file) it was measured through: under others it is not applied
+and the readout says so. Only the shape is taken out, not noise, so the noise floor at the very edges rises with the correction,
 which is held at 20 dB. The two-channel plots are not corrected (the second channel has filters of its own), and the
 response is not part of a saved state.
 
@@ -473,8 +472,8 @@ bin over time instead, as an EMC receiver does: **quasi-peak** charges towards a
 weaker, so a slow pulse train reads under its peak and a steady carrier at it, and **cispr average** is the meter's
 smoothing of the envelope. Their time constants are the CISPR band's (`cispr_band`: A for 9 to 150 kHz, B up to 30 MHz,
 C/D above, `auto` from the center frequency) and the readout says when the plot's RBW is not the one the band measures
-with (200 Hz, 9 kHz, 120 kHz). These are the detectors' time constants, not a calibrated receiver: it is checked against
-the standard's pulse response curves, and this is not.
+with (200 Hz, 9 kHz, 120 kHz). These are the detectors' time constants, not a calibrated receiver. `selftest --pulse-response`
+compares them with the standard's pulse response ([Verification](verification.md)).
 
 ## Levels, units and calibration
 

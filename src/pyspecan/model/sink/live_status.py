@@ -125,7 +125,14 @@ class RadioStatus:
     def options(self) -> list[dict]:
         """The radio's controls for a view (`radio_options.options`), asked of it again when one was set (pysdrlib's
         `get_controls_revision`)"""
-        rev = self.dev.get_controls_revision() if self.dev is not None else 0
+        try:
+            rev = self.dev.get_controls_revision() if self.dev is not None else 0
+            self._read_options(rev)
+        except Exception as e: # a radio or server that is gone: what it last had, and the views still get the rest
+            self.log.debug("controls: %s", e)
+        return [] if self._opts is None else self._opts[1]
+
+    def _read_options(self, rev):
         if self._opts is None or self._opts[0] != rev:
             found = [_control_json(o) for o in radio_options.options(self)]
             values = {o["key"]: o["value"] for o in found}
@@ -138,7 +145,6 @@ class RadioStatus:
                 if why:
                     o["inactive"] = why
             self._opts = (rev, found)
-        return self._opts[1]
 
     def take_controls_news(self) -> bool:
         """Was a control of a radio on a server set since last asked (pysdrlib's `on_event`, read by us or not)"""

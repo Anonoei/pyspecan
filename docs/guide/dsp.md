@@ -44,7 +44,7 @@ even when it is installed).
   (and skips the work the others need); failed checks are listed with `failed`. The readout has the decoder's state
   (measuring, searching, locked, lost) and its load: over 100% it can not keep up. Messages carry the radio's time
   (its clock when it has a date, else the host's), or a SigMF recording's. **Standard** is the quick way in: pick
-  BLE (advertising, coded), Bluetooth BR / EDR, Wi-Fi 2.4 / 5 GHz (11a, 11b, 11n, 11ac, 11ax and 11be headers), ZigBee
+  BLE (advertising, 2M, coded), Bluetooth BR / EDR, Wi-Fi 2.4 / 5 GHz (11a, 11b, 11n, 11ac, 11ax and 11be headers), ZigBee
   802.15.4, DECT or a tuned-frequency one (802.15.4g, Z-Wave, LoRa, Sigfox, GPS L1 C/A, L1C, L2C and L5, TETRA, GSM, UMTS,
   cdma2000, LTE, NR) and the profile follows; with a **channel number** (Wi-Fi 6, BLE 38, Bluetooth 12, ZigBee 15, DECT 3) so
   does the frequency, which must be inside the span (tune the center frequency near it). Those without a channel plan decode

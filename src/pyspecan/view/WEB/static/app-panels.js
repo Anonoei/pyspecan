@@ -352,7 +352,7 @@ function section(key, title, dflt, children, cls = "") {
 // it took, or the old one with an error) shows once the field is left
 // a field that takes a quantity with a unit (100M, 2.4 GHz, 10u, 5 ms): unit keys under it while it has the focus (a phone's
 // keyboard has no easy letters), and the arrows or the wheel step it by one in its leading digit (Shift: ten times, Alt: a tenth)
-const UNIT_KEYS = {hz: [["Hz", ""], ["k", "k"], ["M", "M"], ["G", "G"]], time: [["µs", "u"], ["ms", "m"], ["s", "s"]]};
+const UNIT_KEYS = {hz: [["Hz", ""], ["k", "k"], ["M", "M"], ["G", "G"]], time: [["µs", "us"], ["ms", "ms"], ["s", "s"]]}; // ("m" alone is minutes in Sweep and Show time)
 let unitBar = null, unitInput = null, unitWatch = null;
 // the keys belong to the box that has the focus: a box that was rebuilt under them (the panels redraw as the radio changes) or
 // left some other way never says it lost the focus, so while they are up the focus is looked at
@@ -399,7 +399,7 @@ function quantity(input, unit) {
     input.addEventListener("wheel", (ev) => {
         if (document.activeElement === input && stepQuantity(input, ev.deltaY < 0 ? 1 : -1, ev)) ev.preventDefault();
     }, {passive: false});
-    input.title = (input.title ? input.title + ". " : "") + (unit === "hz" ? "Units: k, M, G (100M, 2.4 GHz)" : "Units: u, m, s (10u, 2 ms)") + ". Arrows or the wheel step it.";
+    input.title = (input.title ? input.title + ". " : "") + (unit === "hz" ? "Units: k, M, G (100M, 2.4 GHz)" : "Units: us, ms, s (10us, 2 ms)") + ". Arrows or the wheel step it.";
 }
 
 function commitOn(input, f, send_) {

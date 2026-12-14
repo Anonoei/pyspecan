@@ -27,7 +27,7 @@ def options(sink) -> list[Control]:
         return []
     found, ch = [], sink.channel
     count = sink.channels()
-    if count > 1:
+    if count > 1 and sink.group is None: # (a group receives on channel 0 of each)
         found.append(Control("channel", "Channel", "choice", str(ch), choices=tuple(str(i) for i in range(count)), group="Tuning",
                              doc="which of the radio's receive channels is shown: its gain, filter, antenna and levels are that channel's"))
         found.append(Control("pair", "Second channel", "choice", "off" if sink.pair is None else str(sink.pair),

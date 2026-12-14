@@ -134,7 +134,14 @@ class OpenRadio:
             raise ValueError(f"{what} {n}: the radio has receive channels 0-{count - 1}")
 
     def _check_channels(self):
-        """--channel and --pair name receive channels the radio has, two different ones"""
+        """--channel and --pair name receive channels the radio has, two different ones. One picked later that lacks what the
+        last radio was set to starts on channel 0"""
+        if not self._starting:
+            count = self.channels()
+            if not 0 <= self.channel < count:
+                self.channel = 0
+            if self.pair is not None and (not 0 <= self.pair < count or self.pair == self.channel):
+                self.pair = None
         self._valid_channel(self.channel, "--channel")
         if self.pair is not None:
             self._valid_channel(self.pair, "--pair")

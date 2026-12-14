@@ -4,7 +4,7 @@ import numpy as np
 
 from ..measure import network
 from .base import About, Plot, plot
-from .frame import GREEN, RED, YELLOW, Axis, Band, Frame, Marker, Trace, fmt_time
+from .frame import GREEN, YELLOW, Axis, Band, Frame, Marker, Trace, fmt_time
 from .parse import fmt_hz
 from .settings import Setting
 
@@ -118,7 +118,7 @@ class Network(Plot):
         got = self._measure()
         if isinstance(got, Frame):
             raise ValueError(dict(got.readout)["Network"])
-        self._shot = got
+        self._shot, self._shot_at = got, (self.source.cf, self.source.fs)
         if self.mode in MODES[2:]: # type: ignore
             self._shot_new = True # a reflection's capture is kept as the standard chosen now
 
@@ -134,6 +134,8 @@ class Network(Plot):
                 got = self._empty(why or "step or play to transmit")
         else:
             got = getattr(self, "_shot", None)
+            if got is not None and self._shot_at != (self.source.cf, self.source.fs):
+                got = self._shot = None # it was of another band
             if got is None:
                 return self._empty("single capture: cable the transmitter, turn Transmit on and press Capture (for S11, once for each short, open and load)")
         if isinstance(got, Frame):
@@ -194,7 +196,7 @@ class Network(Plot):
         mag = np.abs(td.impulse)
         axes = [Axis(xmin=0.0, xmax=float(td.distance[-1]), ymin=0.0, ymax=float(max(mag.max(), 0.1)) * 1.1, xlabel="Distance (m)",
                      ylabel="|reflection|" if calibrated else "|reflection| (uncalibrated, relative)",
-                     traces=[Trace(mag, td.distance, color=GREEN, name="reflection"), Trace(td.step - td.step.min(), td.distance, color=RED, name="step")],
+                     traces=[Trace(mag, td.distance, color=GREEN, name="reflection")],
                      bands=[Band(g0, g1, color=YELLOW)] if gated else [])]
         peaks = network.reflections(td, float(self.threshold)) # type: ignore
         axes[0].markers = [Marker(d, m, f"{i + 1}", YELLOW) for i, (d, m) in enumerate(peaks[:5])]

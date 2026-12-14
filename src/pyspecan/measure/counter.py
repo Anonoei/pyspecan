@@ -41,7 +41,7 @@ def count(x: np.ndarray, fs: float, lo: float | None = None, hi: float | None = 
     width = 16
     off = np.arange(-4 * width, 4 * width + 1)
     mask = np.zeros(n)
-    mask[(k + off) % n] = np.exp(-0.5 * (off / width) ** 2)
+    np.maximum.at(mask, (k + off) % n, np.exp(-0.5 * (off / width) ** 2)) # (a short block wraps onto itself)
     y = np.fft.ifft(np.fft.fft(x) * mask)
     y = y * np.exp(-2j * np.pi * f0 * np.arange(n) / fs)
     cut = min(n // 4, int(2 * n / width))

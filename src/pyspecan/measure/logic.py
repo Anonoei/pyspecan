@@ -15,7 +15,7 @@ def thresholds(env: np.ndarray, hysteresis: float = 0.1) -> tuple[float, float, 
     """(base, top, low, high): the envelope's off and on levels (the modes of the lower and upper half of its range) and the two
     thresholds, `hysteresis` of the amplitude either side of the middle"""
     from .pulse import levels
-    base, top = levels(np.asarray(env, dtype=np.float64))
+    base, top = levels(np.nan_to_num(np.asarray(env, dtype=np.float64)))
     mid, half = (base + top) / 2.0, hysteresis * (top - base)
     return base, top, mid - half, mid + half
 
