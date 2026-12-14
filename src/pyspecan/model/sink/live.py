@@ -390,7 +390,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
             x = self._on_one_gain(block, meta, shown)
             # behind a DDC the output hides a strong out-of-band signal that overloads the converter: meta.overload sees it
             self.clip = max(clip, meta.overload or 0.0)
-            self.gain_db = meta.gain_db
+            self.gain_db = meta.gain_end_db # (as the reads follow it: `gain_db` is only of a read put on a gain)
             # the stream index counts lost samples too: a block follows the last one shown when it starts where that
             # ended (meta.next_index), with nothing lost inside it
             start = meta.index_at(shown)

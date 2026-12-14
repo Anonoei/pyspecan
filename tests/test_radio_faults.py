@@ -112,3 +112,12 @@ def test_a_sweep_that_fails_part_way_says_so_and_is_not_swept_whole(monkeypatch)
         assert len(calls) == 1 and not plot.unfinished
     finally:
         ctrl.quit()
+
+
+def test_the_status_says_the_gain_the_block_was_received_at():
+    sink = radio(gain="20dB").sink
+    try:
+        sink.next(1000)
+        assert sink.status()["gain_db"] == pytest.approx(sink.dev.get_rx_gain_db())
+    finally:
+        sink.close()
