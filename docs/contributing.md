@@ -47,7 +47,7 @@ Branch from `dev`, merge back into it; `main` is released.
 | `docker/` | the release image, one built from the checkout, compose files ([Docker](guide/docker.md)) |
 | `examples/` | one self-checking script per recommended usage; the guides embed them |
 | `tests/` | the suite: `test_plots.py`, `test_measure.py`, `test_dsp.py`, `test_layout.py`, the views (`test_tk.py`, `test_web_*.py`, `test_controller.py`), `test_examples.py`, `test_docs.py` |
-| `tools/` | `builder.py` (setup, tests, docs, release), `gen_docs.py` (API and reference pages, llms files), `benchmark.py` (cost of each plot), `screenshots.py` (`media/`), `demo.py` (their synthetic capture) |
+| `tools/` | `builder.py` (setup, tests, docs, release), `gen_docs.py` (API and reference pages, llms files), `benchmark.py` (cost of each plot; `_bench.py` keeps its baselines), `screenshots.py` (`media/`), `demo.py` (their synthetic capture) |
 | `docs/` | the site: guides, gallery, examples index, this page; `docs/api/` and `docs/llms*.txt` are generated |
 | `media/` | screenshots |
 
