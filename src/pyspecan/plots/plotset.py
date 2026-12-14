@@ -309,7 +309,12 @@ class PlotSet(TabsMixin, LinksMixin):
                     frames[pid] = frame
         return frames
 
-    def update(self, on_error=None) -> dict:
+    def unfinished(self) -> list[str]:
+        """The plots of the active tab with work left that another `update` goes on with (a sweep taken in turns)"""
+        with self.lock:
+            return [pid for pid in self.visible() if self._plots[pid].enabled and getattr(self._plots[pid], "unfinished", False)]
+
+    def update(self, on_error=None, only=None) -> dict:
         """Run the plots of the active tab on the source's current block, returns {pid: Frame}. A plot that fails is
         skipped, on_error(what, exception) says so (without it the traceback goes to stderr: failures are not silent)"""
         frames = {}
@@ -322,6 +327,8 @@ class PlotSet(TabsMixin, LinksMixin):
                 self._block = block
                 self._turn += 1
             for pid in pids:
+                if only is not None and pid not in only:
+                    continue
                 plot = self._plots[pid]
                 if pid in sweeps:
                     setattr(plot, "company", company)

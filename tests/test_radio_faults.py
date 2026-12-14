@@ -1,4 +1,6 @@
 """What goes wrong around a radio: a server that goes away, another channel, another radio, two radios on one clock"""
+import time
+
 import pytest
 
 pytest.importorskip("pysdrlib")
@@ -62,3 +64,51 @@ def test_segments_of_different_rbws_are_shown_as_mixed():
         assert {m["name"]: m["value"] for m in setup.measurement(c, pid)}["RBW"] == "mixed"
     finally:
         c.sink.close()
+
+
+def test_a_long_sweep_takes_turns_while_stopped_and_frees_the_controller():
+    """An EMI Scan of all a radio tunes is minutes: stopped or alone, it shows its progress and holds nothing else up"""
+    ctrl = Recorder(radio(Fs="1M", cf="100M"))
+    try:
+        ctrl.start_stream()
+        pid = ctrl.add_plot("Sweep")
+        ctrl.set_plot(pid, "start", "90M")
+        ctrl.set_plot(pid, "stop", "190M") # 125 steps: more than one turn's
+        ctrl.command("next")
+        progress, end = [], time.monotonic() + 60
+        while time.monotonic() < end:
+            with ctrl.lock: # free between the turns
+                frame = ctrl.latest.get(pid)
+                done = frame is not None and not ctrl.plots.unfinished()
+                if frame is not None:
+                    progress.append(dict(frame.readout).get("Progress"))
+            if done:
+                break
+            time.sleep(0.01)
+        assert not ctrl.playing and done and progress[-1] is None
+        assert any(p is not None for p in progress), progress
+        assert len(ctrl.plots.get(pid).last) > 1000
+    finally:
+        ctrl.quit()
+
+
+def test_a_sweep_that_fails_part_way_says_so_and_is_not_swept_whole(monkeypatch):
+    ctrl = Recorder(radio(Fs="1M", cf="100M"))
+    try:
+        ctrl.thread = None
+        pid = ctrl.add_plot("Sweep")
+        plot = ctrl.plots.get(pid)
+        calls = []
+
+        def lost(job, steps):
+            calls.append(steps)
+            raise RuntimeError("unplugged")
+        monkeypatch.setattr(plot, "advance", lost)
+        ctrl.source.can_sweep = lambda: True
+        ctrl.source.continues = True
+        ctrl.source.playing = False
+        frame = plot.update()
+        assert dict(frame.readout)["Sweep"] == "RuntimeError: unplugged"
+        assert len(calls) == 1 and not plot.unfinished
+    finally:
+        ctrl.quit()

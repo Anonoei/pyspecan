@@ -193,7 +193,10 @@ class PlaybackMixin(Host):
                     paused = True
                     if self.console is not None:
                         self.console.update()
-                    time.sleep(0.05)
+                    if not self.playing and self.can_stream() and self.go_on():
+                        time.sleep(self.YIELD)
+                    else:
+                        time.sleep(0.05)
                     continue
                 if paused:
                     paused = False
@@ -203,6 +206,15 @@ class PlaybackMixin(Host):
             except Exception as e: # whatever it was, the thread goes on: without it nothing plays until a restart
                 self.report_error("playback failed", e)
                 time.sleep(0.5)
+
+    def go_on(self) -> bool:
+        """While stopped, another turn for what the plots left unfinished (a sweep longer than one), False when none has"""
+        with self.lock:
+            left = self.plots.unfinished()
+            if not left or self.playing:
+                return False
+            self.deliver(self.render(left), self.get_status())
+        return True
 
     _radios_told = 0 # the sink's count of changes to the radios there are, as the views were last told of it
     def watch_radios(self):

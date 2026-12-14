@@ -143,56 +143,88 @@ class SweepBase(FreqPlot):
     mine = True    # PlotSet: with other sweeps on the radio, whether this block is this one's turn
 
     def update(self) -> Frame | None:
-        """The frame of the block. With other plots in the layout a sweep is taken in turns of `Steps a turn` steps, one turn
-        a block (every other block with `Alternate`): the other plots draw the blocks between, and the sweep's frame is the
-        one of its last turn. Alone, or while playback is stopped (no more blocks are coming for the turns left), it sweeps
-        whole. "Update every" counts the turns that are this plot's"""
+        """The frame of the block. A sweep that shares the layout, or that a controller keeps going (`source.continues`), is
+        taken in turns, one a block, so it holds nothing else up: with other plots a turn of `Steps a turn` steps (every
+        other block with `Alternate`), the other plots drawing the blocks between; alone, about `TURN` seconds of steps.
+        While playback is stopped the controller asks for the turns left. The sweep's frame is the one of its last turn.
+        With neither, it sweeps whole. "Update every" counts the turns that are this plot's"""
         if not self.enabled:
             return None
         block = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
-        if not self.company or not self.source.can_sweep() or not self.source.playing:
+        playing, continues = self.source.playing, getattr(self.source, "continues", False)
+        company = self.company and playing # other plots that read the radio get the blocks between
+        if not self.source.can_sweep() or not (company or continues):
             if self.skips_block():
                 return None
             self._job = None
             return self.swept(block)
-        if block == self._swept_block:  # a block it swept whole, drawn again (a marker moved while stopped): from what it measured
-            return self.swept(block)
-        if block == self._turn_block:   # the block it took a turn on, drawn again: its last frame stays
-            return None
-        if not self.mine:               # another sweep's turn on the radio
-            return None
-        if self._skip:                  # the block it leaves to the others
-            self._skip = False
-            self._turn_block = block
-            return None
-        if self.skips_block():          # counted on the blocks offered to it: with another sweep every Nth block could never be one
-            self._turn_block = block
-            return None
-        if self._job is not None and self._job["fs"] != self.source.fs: # the rate changed under a sweep half taken
+        if self._job is not None and self.stale(self._job):
             self._job = None
-        if self._job is None:
-            self._job = self.start_job()
+        if self._job is None and self._measured is not None and self._measured[0] == self.measured_key():
+            return self.swept(block)    # a block it swept whole, drawn again (a marker moved while stopped): from what it measured
+        if playing:
+            if block == self._turn_block:   # the block it took a turn on, drawn again: its last frame stays
+                return None
+            if not self.mine:               # another sweep's turn on the radio
+                return None
+            if company and self._skip:      # the block it leaves to the others
+                self._skip = False
+                self._turn_block = block
+                return None
+            if self.skips_block():          # counted on the blocks offered to it: with another sweep every Nth block could never be one
+                self._turn_block = block
+                return None
         self._turn_block = block
         aside = self.on_other_channel()
-        self._skip = bool(self.alternate) and not aside and not self.shared # type: ignore  (not when the stream is not retuned, or another sweep has the blocks between)
-        began = time.monotonic()
-        steps = int(self.steps) or self._turn_steps # type: ignore
+        self._skip = company and bool(self.alternate) and not aside and not self.shared # type: ignore  (not when the stream is not retuned, or another sweep has the blocks between)
         try:
-            self.advance(self._job, steps)
-        except Exception: # the radio is not ours, recording, a bad span: the whole sweep says so on the plot
+            if self._job is None:
+                self._job = self.start_job()
+            began = time.monotonic()
+            while True:
+                self.turn(self._job, self.TURN_ASIDE if aside and company else self.TURN)
+                # alone, a turn goes on until it has had its time: a sweep that fits in one is whole in its first block
+                if company or self._job["at"] >= len(self._job["work"]) or time.monotonic() - began >= self.TURN:
+                    break
+        except Exception as e: # the radio is not ours, recording, a bad span: the plot says so (not swept again to find out)
             self._job = None
+            self._failed = e
             return self.swept(block)
-        took = time.monotonic() - began # a turn has the radio's retune back to the center in it, whatever its steps: the steps a turn are found, not computed
-        turn = self.TURN_ASIDE if aside else self.TURN
-        if took < 0.7 * turn:
-            self._turn_steps = min(256, self._turn_steps * 2)
-        elif took > 1.5 * turn:
-            self._turn_steps = max(1, self._turn_steps // 2)
         if self._job["at"] < len(self._job["work"]):
             return self.progress(self._job)
         self._ready = self.finish_job(self._job)
         self._job = None
         return self.swept(block)
+
+    def turn(self, job: dict, length: float):
+        """`Steps a turn` steps of the job, or about `length` seconds of them: the steps are found by what the last took,
+        not computed (a turn has the radio's retune back to the center in it, whatever its steps)"""
+        began = time.monotonic()
+        self.advance(job, int(self.steps) or self._turn_steps) # type: ignore
+        took = time.monotonic() - began
+        if took < 0.7 * length:
+            self._turn_steps = min(256, self._turn_steps * 2)
+        elif took > 1.5 * length:
+            self._turn_steps = max(1, self._turn_steps // 2)
+
+    @property
+    def unfinished(self) -> bool:
+        """A sweep is half taken: it has turns left"""
+        return self._job is not None
+
+    def job_of(self) -> tuple:
+        """What a job's steps were planned from: one planned from something else is started over"""
+        return (self.source.fs, tuple((seg, self.seg_nfft(seg)) for seg in self.ranges()))
+
+    def stale(self, job: dict) -> bool:
+        """Retuned, another rate or FFT size under a sweep half taken: it is started over"""
+        try:
+            return job["of"] != self.job_of()
+        except ValueError: # no longer a sweep there is: starting over says why
+            return True
+
+    def measured_key(self) -> tuple:
+        return (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0), repr(self.settings()))
 
     def readout_calibration(self) -> dict | None:
         if not self.on_other_channel():
@@ -213,7 +245,7 @@ class SweepBase(FreqPlot):
         try:
             frame = self.render()
         finally:
-            self._ready = None # what a job finished is for this render only
+            self._ready = self._failed = None # what a job came to is for this render only
         self._swept_block = block
         self._shown = frame
         return frame
@@ -249,6 +281,7 @@ class SweepBase(FreqPlot):
         super().reset()
         self._swept_block = None   # the block last swept
         self._job = None           # the sweep being taken in turns
+        self._failed: Exception | None = None # what stopped a job, for `measure`
         self._measured: tuple | None = None # (block and settings, the sweep): what a redraw of the block shows
         self._shown: Frame | None = None  # the frame of the last whole sweep
         self._ready = None         # a finished job's result, for `measure`
@@ -349,7 +382,7 @@ class SweepBase(FreqPlot):
             centers, keep = plan(seg.start, seg.stop, self.source.fs, nfft)
             parts[i] = []
             work += [(i, seg, float(c), nfft, keep) for c in centers]
-        return {"work": work, "at": 0, "parts": parts, "clipped": [], "cals": {}, "fs": self.source.fs}
+        return {"work": work, "at": 0, "parts": parts, "clipped": [], "cals": {}, "of": self.job_of()}
 
     def advance(self, job: dict, steps: int):
         """The next `steps` steps of the job: the radio retuned to each, the frames' spectra kept"""
@@ -403,7 +436,10 @@ class SweepBase(FreqPlot):
     def measure(self) -> tuple[np.ndarray, np.ndarray]:
         """One sweep: (frequencies, level in the plot's unit), and what each bin's width and RBW are kept as. The one a job
         finished, or a whole one now"""
-        key = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0), repr(self.settings()))
+        key = self.measured_key()
+        if self._failed is not None:
+            failed, self._failed = self._failed, None
+            raise failed
         if self._ready is not None:
             ready, self._ready = self._ready, None
             self._measured = (key, ready)

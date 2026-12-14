@@ -114,7 +114,8 @@ class Source:
     def __init__(self, model):
         self.model = model
         self.seq = 0
-        self.playing = True # the controller says when it is not: a sweep is then not taken in turns
+        self.playing = True     # the controller says when it is not
+        self.continues = False  # a controller that draws again what a plot left unfinished (a sweep's turns), also stopped
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
         self._asked = 0     # the largest FFT size a plot asked for this tick

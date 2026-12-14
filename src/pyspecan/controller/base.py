@@ -324,10 +324,12 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
             self._markers(pid).set(mid, key, value)
             self.redraw()
 
-    def render(self) -> dict:
-        """The plots' frames for the current block, kept as each one's latest"""
+    def render(self, only=None) -> dict:
+        """The plots' frames for the current block, kept as each one's latest (`only`: those of these plots)"""
         self.source.playing = self.playing
-        frames = self.plots.update(self.report_error)
+        thread = getattr(self, "thread", None)
+        self.source.continues = thread is not None and thread.is_alive()
+        frames = self.plots.update(self.report_error) if only is None else self.plots.update(self.report_error, only)
         overload = getattr(self.sink, "overload", None)
         over = [("Input", "OVERLOAD")] if callable(overload) and overload() else [] # on the plots too, where the trace is read
         for pid, frame in frames.items(): # all the plot's limits in one word, where the trace is read

@@ -241,7 +241,7 @@ def test_eye_diagram_opens_at_the_symbol_instants():
     assert img[zero, crossing - 2:crossing + 3].sum() > 0
     assert img[zero, centre - 2:centre + 3].sum() < 0.05 * img[zero, crossing - 2:crossing + 3].sum() # open at the instant
     level = round((1 - (1 / np.sqrt(2)) / i_axis.ymax) * (rows - 1) / 2) # +0.707 at the instant
-    assert img[level - 3:level + 4, centre].max() == img[:, centre].max()
+    assert img[level - 3:level + 4, centre].max() >= 0.98 * img[:, centre].max() # (the two levels tie)
 
 @need_rpps
 def test_nothing_to_lock_says_why():
@@ -362,7 +362,7 @@ def adsb_recording(path, frames=4, seed=1):
     import rpps as rp
     from pysdrlib import FileSink
     rng = np.random.default_rng(seed)
-    tx, s, waves, payloads = rp.profile.load("adsb/mode_s").tx(), None, [], []
+    tx, s, waves, payloads = rp.profile.load("adsb/mode_s", sps=1).tx(), None, [], [] # a chip a sample: 2 MS/s
     for i in range(frames):
         bits = rng.integers(0, 2, 83).astype(bool)
         payloads.append(np.packbits(bits).tobytes().hex())

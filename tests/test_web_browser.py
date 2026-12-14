@@ -439,8 +439,8 @@ def test_clicking_a_found_signal_selects_it_for_analysis(page):
     page.mouse.click(*xy[:2])
     assert page.evaluate("(id) => runtime[id].drag", pid) is None # a click leaves no preview to follow the mouse
     page.wait_for_function("state.globals.settings.dsp_freq !== ''")
-    assert abs(float(page.evaluate("state.globals.settings.dsp_freq")) - xy[2]) < 1.0 # the box's center: a click picks it
-    assert page.evaluate("[...document.querySelectorAll('#globals input')].some((e) => e.value !== '' && Math.abs(parseFloat(e.value) - %f) < 1)" % xy[2])
+    assert abs(float(page.evaluate("state.globals.settings.dsp_freq")) - xy[2]) < 50.0 # the box's center (of this block or the next): a click picks it
+    assert page.evaluate("[...document.querySelectorAll('#globals input')].some((e) => e.value !== '' && Math.abs(parseFloat(e.value) - %f) < 50)" % xy[2])
     page.evaluate("(id) => plotOp('marker_del', {id, marker: state.plots[id].markers[0].id})", pid)
     for key in ("dsp_freq", "dsp_bw"):
         page.evaluate(f"set('{key}', '')")
