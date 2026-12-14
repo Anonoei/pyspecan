@@ -4,6 +4,7 @@ from collections import deque
 
 import numpy as np
 
+from .. import settings
 from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import BLUE, GREEN, IMAGE, LINE, RED, THREE_D, YELLOW, Axis, Frame, Image, Levels, Surface, Trace, fmt_time
@@ -12,20 +13,16 @@ from .parse import ref_level
 from .settings import SETTING_CAMERA, SETTING_CMAP, Setting, parse_time
 from .source import MODES, RT, SWEPT
 
-MAX_ROWS = 4096 # the most rows a spectrogram keeps
-HIST_STEP = 0.5  # dB: the bins of the level histogram a spectrogram keeps of its history
-HIST_LO, HIST_HI = -400.0, 400.0 # the levels it counts, the ones past held at the ends
-
 
 class LevelHistogram:
     """How many bins of a spectrogram's history are at each level, kept row by row (a row in, the oldest out)"""
     def __init__(self):
-        self.counts = np.zeros(int((HIST_HI - HIST_LO) / HIST_STEP), dtype=np.int64)
+        self.counts = np.zeros(int((settings.spg.HIST_HI - settings.spg.HIST_LO) / settings.spg.HIST_STEP), dtype=np.int64)
 
     def _bins(self, rows) -> np.ndarray:
         v = np.asarray(rows, dtype=np.float32).ravel()
         v = v[np.isfinite(v)]
-        return np.bincount(np.clip(((v - HIST_LO) / HIST_STEP).astype(np.int64), 0, len(self.counts) - 1),
+        return np.bincount(np.clip(((v - settings.spg.HIST_LO) / settings.spg.HIST_STEP).astype(np.int64), 0, len(self.counts) - 1),
                            minlength=len(self.counts))
 
     def add(self, rows):
@@ -43,7 +40,7 @@ class LevelHistogram:
         if not len(nz):
             return Levels(lo, hi, edit=edit)
         a, b = nz[0], nz[-1] + 1
-        return Levels(lo, hi, start=HIST_LO + a * HIST_STEP, step=HIST_STEP, counts=self.counts[a:b], edit=edit)
+        return Levels(lo, hi, start=settings.spg.HIST_LO + a * settings.spg.HIST_STEP, step=settings.spg.HIST_STEP, counts=self.counts[a:b], edit=edit)
 
 
 def history_value(value) -> int | str:
@@ -51,8 +48,8 @@ def history_value(value) -> int | str:
     s = str(value).strip()
     if re.fullmatch(r"\d+", s):
         n = int(s)
-        if not 1 <= n <= MAX_ROWS:
-            raise ValueError(f"History is 1 to {MAX_ROWS} rows, or a time like 10s")
+        if not 1 <= n <= settings.spg.MAX_ROWS:
+            raise ValueError(f"History is 1 to {settings.spg.MAX_ROWS} rows, or a time like 10s")
         return n
     if parse_time(s) <= 0:
         raise ValueError(f"{value!r} is not a History: rows (256) or a time (10s, 500ms)")
@@ -127,7 +124,7 @@ class _Spectrogram(LevelRange, FreqPlot):
     SETTINGS = FreqPlot.SETTINGS + LevelRange.SETTINGS + (
         SETTING_CMAP,
         Setting("max_count", "History", "text", default=256, coerce=history_value, group="Display", hint="rows or time",
-                help=f"what the spectrogram keeps: a number of rows (up to {MAX_ROWS}), or the time they span, like 10s or 500ms"),
+                help=f"what the spectrogram keeps: a number of rows (up to {settings.spg.MAX_ROWS}), or the time they span, like 10s or 500ms"),
     )
 
     def reset(self):
@@ -169,7 +166,7 @@ class _Spectrogram(LevelRange, FreqPlot):
         if isinstance(h, int):
             return h
         dt = getattr(self, "_dt", None)
-        return MAX_ROWS if not dt else int(min(MAX_ROWS, max(1, math.ceil(parse_time(h) / dt))))
+        return settings.spg.MAX_ROWS if not dt else int(min(settings.spg.MAX_ROWS, max(1, math.ceil(parse_time(h) / dt))))
 
     def _resize(self):
         """Keep the history at history_rows(), the newest rows: a change sends the view the whole history again"""

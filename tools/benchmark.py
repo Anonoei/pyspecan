@@ -5,7 +5,8 @@
     python tools/benchmark.py --plots psd,scope,scalogram
     python tools/benchmark.py --markers                  # also what each marker kind adds to a PSD
     python tools/benchmark.py --set "Scope trig_mode=roll" --set "PSD points=0"
-    python tools/benchmark.py --json benchmark.json        # the numbers, to compare runs
+    python tools/benchmark.py --update-baseline            # keep this run as this machine's baseline
+    python tools/benchmark.py --check                      # compare with it; exit 1 on a regression
 
 Each plot runs alone on its own source, so it pays for everything it needs (in a layout, plots share the source's
 FFT frames and the DSP plots one signal search and lock). The first blocks are a warm-up (caches, the DSP plots' full
@@ -19,7 +20,6 @@ The blocks come from tools/demo.py's synthetic capture (QPSK, FM, tones, a burst
 QPSK at 150 kHz.
 """
 import argparse
-import json
 import pathlib
 import shlex
 import statistics
@@ -31,6 +31,7 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from _bench import Record, add_args, finish  # noqa: E402
 from demo import capture  # noqa: E402
 
 REFERENCE = "PSD"
@@ -111,7 +112,7 @@ def main():
     ap.add_argument("--set", action="append", default=[], metavar="'PLOT key=value ...'", help="settings for a plot")
     ap.add_argument("--markers", action="store_true", help="also time each marker kind on a PSD")
     ap.add_argument("--sort", choices=("cost", "name"), default="cost")
-    ap.add_argument("--json", default=None, metavar="FILE", help="write the numbers here")
+    add_args(ap)
     a = ap.parse_args()
     from pyspecan.plots import MARKER_KINDS, PLOTS, layout
     a.block = int(round(a.fs * a.sweep / 1000))
@@ -190,11 +191,15 @@ def main():
         mrows.sort(key=lambda r: -float(r[1]) if r[1] != "-" else 1e9)
         print(table(mrows, ["Marker", "+ x PSD", "+ ms", "PSD with it, ms"]))
 
-    if a.json:
-        out = {"config": {"fs": a.fs, "nfft": a.nfft, "overlap": a.overlap, "block": a.block, "blocks": a.blocks, "warmup": a.warmup},
-               "reference": {"plot": REFERENCE, "median": ref}, "plots": results, "markers": marks}
-        pathlib.Path(a.json).write_text(json.dumps(out, indent=2))
-        print(f"\nwrote {a.json}", file=sys.stderr)
+    rec = Record("plots")
+    rec.add(f"{REFERENCE} ms", ref * 1e3, "ms", better="lower")
+    for name, r in results.items():
+        if name != REFERENCE: # one that failed has no value: --check counts that as worse
+            rec.add(f"{name} x PSD", r["median"] / ref if "median" in r else None, "x", better="lower")
+    for kind, m in marks.items():
+        if "extra" in m:
+            rec.add(f"marker {kind}", m["extra"] / ref, "x PSD", better="lower", tol=0.5) # (near zero and noisy: absolute)
+    return finish(a, rec)
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

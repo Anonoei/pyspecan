@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from pysdrlib import controls, units
 
-from ...model.base import ModelConfig, check_nfft
+from ...model.base import ModelConfig
 from ...model.sink.radio_options import GROUP_ORDER
 from ...plots.parse import fmt_hz
 from ..setup import measurement
@@ -199,9 +199,7 @@ class SourceCommands(Host):
     def cmd_nfft(self, args):
         self._need(args, 1, "nfft <n>")
         n = int(args[0])
-        if n > ModelConfig.nfft_exp_max: # a size, not an exponent
-            n = check_nfft(n).bit_length() - 1
-        self.setting("nfft_exp", n)
+        self.setting("nfft" if n > ModelConfig.nfft_exp_max else "nfft_exp", n) # a size, else its exponent
 
     def cmd_sweep(self, args):
         self._need(args, 1, "sweep <ms>")

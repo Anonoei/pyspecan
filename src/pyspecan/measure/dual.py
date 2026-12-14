@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .peaks import floor_of
+
 _LN10_10 = math.log(10.0) / 10.0
 
 
@@ -20,11 +22,6 @@ class Merged:
     from_low: np.ndarray
     internal: np.ndarray
     floor: float
-
-
-def floor_of(db: np.ndarray) -> float:
-    """The noise floor of a spectrum in dB: its median, which signals sparse in the span do not move"""
-    return float(np.median(db))
 
 
 def merge(high: np.ndarray, low: np.ndarray, margin: float = 10.0, tolerance: float = 6.0) -> Merged:

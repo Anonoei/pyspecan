@@ -8,6 +8,8 @@ is not one). For two channels of one radio (same clock and sample rate) the dela
 speed of light, which an antenna spacing turns into an angle of arrival (`angle`)."""
 import numpy as np
 
+from . import peaks
+
 C = 299_792_458.0
 
 
@@ -40,13 +42,8 @@ def peak(lags: np.ndarray, r: np.ndarray, within: int | None = None) -> tuple[fl
     r = np.asarray(r, dtype=np.float64)
     keep = np.ones(len(r), bool) if within is None else np.abs(lags) <= within
     i = int(np.argmax(np.where(keep, r, -np.inf)))
-    lag, height = float(lags[i]), float(r[i])
-    if 0 < i < len(r) - 1:
-        a, b, c = r[i - 1], r[i], r[i + 1]
-        den = a - 2 * b + c
-        if den != 0:
-            d = 0.5 * (a - c) / den
-            lag, height = lag + d * float(lags[1] - lags[0]), float(b - 0.25 * (a - c) * d)
+    at, height = peaks.interp(r, i)
+    lag = float(lags[i]) + (at - i) * float(lags[1] - lags[0])
     rest = np.delete(r, i)
     return lag, height, height / max(float(rest.mean()), 1e-300)
 

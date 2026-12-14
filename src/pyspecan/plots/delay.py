@@ -1,14 +1,11 @@
 """Cross Delay: the delay between two receivers' samples of one signal, and from it the path difference and the angle of arrival"""
 import numpy as np
 
+from .. import settings
 from ..measure import crossdelay
 from .base import About, Plot, plot
 from .frame import GREEN, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .settings import Setting
-
-OVERSAMPLE = 8 # points a sample in the correlation: a delay between samples is found at its place
-MAX_SAMPLES = 1 << 14
-PEAK_RATIO = 4.0 # a peak below this many times the rest of the correlation is not a delay
 
 
 @plot("Cross Delay")
@@ -40,16 +37,16 @@ class CrossDelay(Plot):
         if not src.paired:
             return Frame([Axis()], title=self.TITLE, readout=[("Cross delay", "needs a second receiver: a second channel (the Radio controls, or --pair N) or a second radio (--device-b)")])
         a, b = np.asarray(src.samples), np.asarray(src.model.samples_b)
-        n = min(1 << (min(len(a), len(b)).bit_length() - 1), MAX_SAMPLES) # a power of two: the transforms are fast
+        n = min(1 << (min(len(a), len(b)).bit_length() - 1), settings.delay.MAX_SAMPLES) # a power of two: the transforms are fast
         if n < 64:
             return None
-        lags, r = crossdelay.correlation(a[:n], b[:n], bool(self.phat), OVERSAMPLE) # type: ignore
+        lags, r = crossdelay.correlation(a[:n], b[:n], bool(self.phat), settings.delay.OVERSAMPLE) # type: ignore
         span = int(min(self.span, n // 2 - 2)) # type: ignore
         lag, height, ratio = crossdelay.peak(lags, r, span)
         fs = src.fs
         keep = np.abs(lags) <= span
         x, y = lags[keep] / fs, r[keep] / max(float(r.max()), 1e-300)
-        found = ratio >= PEAK_RATIO
+        found = ratio >= settings.delay.PEAK_RATIO
         marks = [Marker(lag / fs, height / max(float(r.max()), 1e-300), "peak", YELLOW)] if found else []
         axis = Axis(xmin=float(x[0]), xmax=float(x[-1]), ymin=0.0, ymax=1.1, xfmt="time", xlabel="Lag (the second receiver after the first)",
                     ylabel="Correlation (of the peak)", traces=[Trace(y, x, color=GREEN, name="correlation")], markers=marks)

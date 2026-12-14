@@ -12,14 +12,13 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
+from .. import settings
 from ..measure import scopemeas, settling, trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .parse import fmt_hz, freq_text, hz
-from .reduce import COLS, envelope
+from .reduce import envelope
 from .settings import Setting, parse_time, time_text
-
-MAX_SPAN = 1 << 22  # most samples one screen holds, bounds the carried history
 
 CHANNELS = ("I/Q", "I", "Q", "Mag", "Phase")
 MODES = ("auto", "normal", "single", "roll")
@@ -99,7 +98,7 @@ class Scope(Plot):
         fs = self.source.fs or 1.0
         td = parse_time(self.time_div)
         n = int(round(td * 10 * fs)) if td > 0 else self.source.nfft
-        n = min(max(n, 2), MAX_SPAN)
+        n = min(max(n, 2), settings.scope.MAX_SPAN)
         pre = min(int(round(n * self.trig_pos / 100)), n - 1)
         return fs, n, pre, int(round(parse_time(self.holdoff) * fs))
 
@@ -209,7 +208,7 @@ class Scope(Plot):
 
     def _roll(self, new):
         fs, n, _, _ = self.geometry()
-        spc = n / COLS # samples per column
+        spc = n / settings.reduce.COLS # samples per column
         if spc <= 1: # fine timebase: the last screen as it is
             if new is not None:
                 self.buf = np.concatenate((self.buf, new))[-n:]
@@ -222,23 +221,23 @@ class Scope(Plot):
                 data = np.concatenate((self.pending, new)) if len(self.pending) else new
                 ncols = int(len(data) / spc)
                 if ncols:
-                    first = max(0, ncols - COLS) # columns that would scroll straight off are not computed
+                    first = max(0, ncols - settings.reduce.COLS) # columns that would scroll straight off are not computed
                     edges = (np.arange(first, ncols + 1) * spc).astype(np.int64)
                     starts = edges[:-1] - edges[0]
                     for name, y, _ in components(data[edges[0]:edges[-1]], self.channel):
                         mn, mx = np.minimum.reduceat(y, starts), np.maximum.reduceat(y, starts)
                         env = self.env.get(name)
                         if env is None:
-                            env = self.env[name] = np.zeros((2, COLS), dtype=np.float64)
-                        k = min(ncols, COLS)
+                            env = self.env[name] = np.zeros((2, settings.reduce.COLS), dtype=np.float64)
+                        k = min(ncols, settings.reduce.COLS)
                         env[:, :-k] = env[:, k:].copy()
                         env[0, -k:], env[1, -k:] = mn[-k:], mx[-k:]
-                    self.filled = min(COLS, self.filled + ncols)
+                    self.filled = min(settings.reduce.COLS, self.filled + ncols)
                     self.pending = data[edges[-1]:].copy()
                 else:
                     self.pending = data.copy()
             f = self.filled
-            x = (np.arange(COLS - f, COLS) - (COLS - 1)) * spc / fs
+            x = (np.arange(settings.reduce.COLS - f, settings.reduce.COLS) - (settings.reduce.COLS - 1)) * spc / fs
             traces, shown = [], []
             for name, _, color in components(np.zeros(1, np.complex64), self.channel):
                 env = self.env.get(name)

@@ -15,12 +15,10 @@ handle nearer the pointer, which moves along the scale's levels ("scale"), a ste
 from dataclasses import dataclass, replace
 from typing import Callable
 
+from .. import settings
 from .frame import GREEN, Axis, Band, Levels
 
 TOOLS = ("channel", "acpr", "obw", "point", "off") # what dragging over empty space draws, a click draws a point
-EDGE_PX = 6     # how near (pixels) a band edge or marker has to be to grab it
-MIN_DRAG_PX = 6 # a drag narrower than this draws nothing
-MARK_PX = 12    # how near (pixels, vertically) a point marker's triangle has to be
 
 @dataclass
 class Drag:
@@ -86,7 +84,7 @@ def _in_y(b: Band, axis: Axis, py: float | None, level_py: Px | None) -> bool:
     if lo is None or hi is None:
         return True
     a, z = sorted((level_py(lo), level_py(hi)))
-    return a - EDGE_PX <= py <= z + EDGE_PX
+    return a - settings.drag.EDGE_PX <= py <= z + settings.drag.EDGE_PX
 
 def hit_test(axis: Axis, i: int, to_px: Px, px: float, py: float | None = None, to_py: Px | None = None,
              level_py: Px | None = None) -> Drag | None:
@@ -97,18 +95,18 @@ def hit_test(axis: Axis, i: int, to_px: Px, px: float, py: float | None = None, 
     with a y span is only hit inside it"""
     image = axis.image is not None or to_py is None or py is None
     for m in axis.markers:
-        if not m.edit or m.kind == "hline" or abs(to_px(m.x) - px) > EDGE_PX:
+        if not m.edit or m.kind == "hline" or abs(to_px(m.x) - px) > settings.drag.EDGE_PX:
             continue
-        if m.kind == "vline" or image or abs(to_py(m.y) - py) <= MARK_PX: # type: ignore[misc]
+        if m.kind == "vline" or image or abs(to_py(m.y) - py) <= settings.drag.MARK_PX: # type: ignore[misc]
             return Drag(i, "marker", m.x, m.x, m.owner, m.edit)
     if level_py is not None and py is not None:
         for m in axis.markers:
-            if m.edit and m.kind == "hline" and abs(level_py(m.y) - py) <= EDGE_PX:
+            if m.edit and m.kind == "hline" and abs(level_py(m.y) - py) <= settings.drag.EDGE_PX:
                 return Drag(i, "level", m.y, m.y, m.owner, m.edit)
     bands = [b for b in axis.bands if b.edit and _in_y(b, axis, py, level_py)][::-1]
     for b in bands:
         a, z = to_px(b.lo), to_px(b.hi)
-        near_a, near_z = abs(a - px) <= EDGE_PX, abs(z - px) <= EDGE_PX
+        near_a, near_z = abs(a - px) <= settings.drag.EDGE_PX, abs(z - px) <= settings.drag.EDGE_PX
         if near_a and (not near_z or abs(a - px) <= abs(z - px)):
             return Drag(i, "left", b.lo, b.hi, b.owner, b.edit)
         if near_z:

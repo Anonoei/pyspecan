@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from conftest import FakeModel
+from pyspecan import settings
 from pyspecan.plots import PLOTS, PlotSet, Source
 from pyspecan.plots.settings import HAVE_RPPS
 
@@ -191,7 +192,7 @@ def test_constellation_finds_the_modulation_and_rate(mod, points):
 @need_rpps
 def test_a_lock_is_followed_and_found_again_when_the_modulation_changes(monkeypatch):
     from pyspecan.plots.dsp import analyzer as an_mod
-    monkeypatch.setattr(an_mod, "RECHECK_S", 0.0) # every block: the test does not wait a second
+    monkeypatch.setattr(settings.dsp_analyzer, "RECHECK_S", 0.0) # every block: the test does not wait a second
     model, src, (con,) = setup("Constellation")
     qpsk = capture(QPSK, baud=40e3, tone=False, seed=3)
     psk8 = capture(np.exp(2j * np.pi * np.arange(8) / 8), baud=40e3, tone=False, seed=4)
@@ -214,7 +215,7 @@ def test_followed_locks_are_bounded_and_dropped_on_reset(monkeypatch):
     src.reset()
     an.selection() # the first ask after a reset
     assert not an.following # nothing carries over a reset
-    monkeypatch.setattr(an_mod, "KEEP_LOCKS", 1)
+    monkeypatch.setattr(settings.dsp_analyzer, "KEEP_LOCKS", 1)
     run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3))
     run(model, src, [con], capture(QPSK, baud=40e3, tone=False, seed=3), blocks=1)
     assert an.following <= 1
@@ -584,7 +585,7 @@ def test_frame_raster_draws_a_period_only_once_it_repeats():
     """One search's chance period does not flash a raster up, nor one miss take a confirmed one away"""
     from types import SimpleNamespace as NS
 
-    from pyspecan.plots.dsp.structure.frames import DROP, Confirmer
+    from pyspecan.plots.dsp.structure.frames import Confirmer
     fr = Confirmer()
     res = lambda P: (NS(period=P) if P else None, None, None, [], 1000)
     for P in (257, 242, None, 6902):
@@ -594,7 +595,7 @@ def test_frame_raster_draws_a_period_only_once_it_repeats():
     assert fr.shown[0].period == 6903
     fr.feed(res(None)); fr.feed(res(4000))
     assert fr.shown is not None # missed fewer than DROP times: kept
-    for _ in range(DROP):
+    for _ in range(settings.dsp_structure_frames.DROP):
         fr.feed(res(None))
     assert fr.shown is None
 
@@ -602,7 +603,7 @@ def test_frame_raster_draws_a_period_only_once_it_repeats():
 def test_found_signals_keep_their_numbers():
     """A signal is numbered by its survey id, the same however others come and go; one the search misses is still
     shown for HOLD blocks"""
-    from pyspecan.plots.dsp.analyzer import HOLD, analyzer
+    from pyspecan.plots.dsp.analyzer import analyzer
     model, src, _ = setup("PSD")
     an = analyzer(src)
     rng = np.random.default_rng(3)
@@ -625,7 +626,7 @@ def test_found_signals_keep_their_numbers():
     assert gone[250] == s250 and gone[100] == (first[100][0], 1)
     back = block(-450e3, -300e3, 100e3, 250e3) # a new one: a number of its own, nobody renumbered
     assert back[100] == first[100] and back[250] == s250 and back[-450][0] == 4
-    for _ in range(HOLD + 1):
+    for _ in range(settings.dsp_analyzer.HOLD + 1):
         shown = block(-300e3, 250e3)
     assert 100 not in shown and -450 not in shown and shown[250] == s250
 

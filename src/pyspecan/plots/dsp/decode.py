@@ -4,6 +4,7 @@ from collections import deque
 
 import numpy as np
 
+from ... import settings
 from ..base import About, Plot, plot
 from ..frame import GREEN, LINE, RED, Axis, Frame, Table, TableRow, Trace
 from ..parse import baud_text, fmt_hz, freq_text, hz
@@ -11,7 +12,6 @@ from ..settings import Setting
 from . import standards
 from .analyzer import analyzer, baud_of, fmt_baud
 
-HISTORY = 200 # blocks the message counts are drawn over
 EPOCH_PLAUSIBLE = 946684800.0 # 2000-01-01: a time later than this is a date, earlier is seconds into a file
 
 _CATALOGUE: list = []
@@ -99,7 +99,7 @@ class Decode(Plot):
         self._key = None
         self._error = ""
         self.msgs: deque = deque(maxlen=1000)
-        self.counts: deque = deque(maxlen=HISTORY) # (good, failed) per block
+        self.counts: deque = deque(maxlen=settings.dsp_decode.HISTORY) # (good, failed) per block
 
     def close(self):
         dec = getattr(self, "_dec", None)
@@ -182,7 +182,7 @@ class Decode(Plot):
         counts = np.asarray(self.counts, dtype=float).reshape(-1, 2)
         k = np.arange(len(counts), dtype=float) - (len(counts) - 1)
         top = max(1.0, float(counts.max()) if len(counts) else 1.0) * 1.2
-        ax = Axis(xmin=-(HISTORY - 1.0), xmax=0.0, ymin=0.0, ymax=top, xlabel="Blocks ago", ylabel="Messages",
+        ax = Axis(xmin=-(settings.dsp_decode.HISTORY - 1.0), xmax=0.0, ymin=0.0, ymax=top, xlabel="Blocks ago", ylabel="Messages",
                   traces=[Trace(counts[:, 0], k, color=GREEN, name="good"), Trace(counts[:, 1], k, color=RED, name="failed")]
                   if len(counts) else [])
         readout = [("Profile", self.active_profile())]
@@ -223,6 +223,6 @@ class Decode(Plot):
             else:
                 fits = f"needs {fmt_hz(req['bw'])} of span"
             rows.append(TableRow(p.name, [p.name, fits, (p.comment or "").split(". ")[0][:80]]))
-        return Frame([Axis(xmin=-(HISTORY - 1.0), xmax=0.0, ymin=0.0, ymax=1.0, xlabel="Blocks ago", ylabel="Messages")],
+        return Frame([Axis(xmin=-(settings.dsp_decode.HISTORY - 1.0), xmax=0.0, ymin=0.0, ymax=1.0, xlabel="Blocks ago", ylabel="Messages")],
                      title=self.TITLE, readout=[("Profile", "none: choose one in the settings")],
                      table=Table(["Profile", f"At {fmt_hz(fs).replace('Hz', 'S/s')}", "What"], rows))

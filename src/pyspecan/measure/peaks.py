@@ -1,5 +1,10 @@
 """Peak search"""
+import math
+
 import numpy as np
+
+from .. import settings
+from . import windows
 
 
 def _walk_min(y: np.ndarray, i: int, step: int) -> float:
@@ -46,13 +51,36 @@ def find_peaks(y: np.ndarray, n: int, threshold: float | None = None, excursion_
                 break
     return np.array(found, dtype=np.intp)
 
-def interp(y: np.ndarray, i: int) -> tuple[float, float]:
-    """Parabolic refinement around bin i -> (fractional index, level)"""
-    if i <= 0 or i >= len(y) - 1:
+def interp(y: np.ndarray, i: int, circular: bool = False, log: bool = False) -> tuple[float, float]:
+    """Parabolic refinement around bin i -> (fractional index, level). circular: bin 0 follows the last (a spectrum, a
+    circular correlation), else an end bin is returned as it is. log: the parabola goes through the logarithms (a window's
+    main lobe in power is nearly a gaussian), the level returned as y's are"""
+    n = len(y)
+    if not circular and (i <= 0 or i >= n - 1):
         return float(i), float(y[i])
-    a, b, c = float(y[i-1]), float(y[i]), float(y[i+1])
+    a, b, c = float(y[(i - 1) % n]), float(y[i]), float(y[(i + 1) % n])
+    if log:
+        a, b, c = math.log(a + 1e-300), math.log(b + 1e-300), math.log(c + 1e-300)
     den = a - 2*b + c
     if den == 0:
-        return float(i), b
+        return float(i), float(y[i])
     d = 0.5 * (a - c) / den
-    return i + d, b - 0.25 * (a - c) * d
+    level = b - 0.25 * (a - c) * d
+    return i + d, math.exp(level) if log else level
+
+def tone_power(x: np.ndarray) -> np.ndarray:
+    """|FFT|^2 of the hann windowed `x`, bin 0 first: what the strongest tone of a block is looked for in"""
+    return np.abs(np.fft.fft(x * windows.window("hanning", len(x)))) ** 2
+
+def wrapped_hz(bins: float, n: int, fs: float) -> float:
+    """The frequency of (fractional) bin `bins` of an `n` point transform, in +-fs/2"""
+    f = bins * fs / n
+    return float(f - fs if f > fs / 2 else f)
+
+def floor_of(db: np.ndarray, sample: int = settings.measure_peaks.FLOOR_SAMPLE) -> float:
+    """The noise floor of levels in dB: their median, which signals sparse in the span do not move. A large set is read at
+    an even subsample (an odd step, so it does not keep to the same bins of every row)"""
+    v = np.ravel(db)
+    if v.size > sample:
+        v = v[:: (v.size // sample) | 1]
+    return float(np.median(v))

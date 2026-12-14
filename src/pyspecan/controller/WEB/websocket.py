@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 
 from fastapi import WebSocket
 
-MAX_IN_FLIGHT = 2 # frames sent to a client that it has not acknowledged yet
-STALL = 2.0        # [s] without an ack and the client is treated as not acknowledging at all
+from ... import settings
+
 
 @dataclass
 class Client:
@@ -94,7 +94,7 @@ class WebSocketManager:
     @staticmethod
     def _takes_frames(client: "Client") -> bool:
         """The client shows frames and has not too many in flight (or stopped acknowledging: it is sent to again)"""
-        return client.visible and (client.in_flight < MAX_IN_FLIGHT or time.monotonic() - client.last_ack >= STALL)
+        return client.visible and (client.in_flight < settings.web_websocket.MAX_IN_FLIGHT or time.monotonic() - client.last_ack >= settings.web_websocket.STALL)
 
     def ready(self) -> bool:
         """Some client would take a frame now: when none does, nothing is worth encoding"""
@@ -148,8 +148,8 @@ class WebSocketManager:
             if frame:
                 if not client.visible:
                     continue
-                if client.in_flight >= MAX_IN_FLIGHT:
-                    if time.monotonic() - client.last_ack < STALL:
+                if client.in_flight >= settings.web_websocket.MAX_IN_FLIGHT:
+                    if time.monotonic() - client.last_ack < settings.web_websocket.STALL:
                         continue # still busy, this frame is skipped
                     self.log.debug("client %s stopped acknowledging frames, sending again", client.id)
                     client.in_flight = 0 # it stopped acknowledging, don't starve it

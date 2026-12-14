@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from pyspecan import measure as m
+from pyspecan import settings
 from pyspecan.measure import channel, windows
 
 N = 4096
@@ -520,7 +521,7 @@ def test_channel_power_on_bins_of_different_width():
     assert channel.obw(dens, f, -5, 2000, 50.0, w)[2] == pytest.approx(2000.0)
 
 def test_flatness_fits_a_roll_off_and_ignores_carriers():
-    from pyspecan.measure.flatness import MAX_DB, Flatness, fit
+    from pyspecan.measure.flatness import Flatness, fit
     n = 1024
     x = (np.arange(n) - n // 2) / (n / 2)              # -1 .. 1 across the band
     roll = -12.0 * np.abs(x) ** 8                      # a filter rolling off 12 dB at the edges
@@ -531,7 +532,7 @@ def test_flatness_fits_a_roll_off_and_ignores_carriers():
     assert abs(np.median(got[n // 4: 3 * n // 4])) < 0.2
     assert abs(got[310] - roll[310]) < 1.0            # the carrier is ignored
     assert abs(got[8] - roll[8]) < 2.5 and abs(got[-8] - roll[-8]) < 2.5
-    assert fit(trace - 100 * (np.abs(x) > 0.99)).min() >= -MAX_DB   # held at MAX_DB
+    assert fit(trace - 100 * (np.abs(x) > 0.99)).min() >= -settings.measure_flatness.MAX_DB   # held at MAX_DB
     flat = Flatness.measure(1e6, trace)
     assert flat.at(2e6, 512) is None                   # another rate: another filter
     assert len(flat.at(1e6, 4096)) == 4096             # any FFT size

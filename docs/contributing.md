@@ -159,6 +159,9 @@ The standalone executable builds locally with `pip install ".[tk]" pyinstaller`,
   `units.Quantity`, `plots.parse.parse_baud`) and shown with `units.format`; there is no value class of our own.
 - **I/O through pysdrlib:** file formats, radios, servers and TCP IQ are pysdrlib's; fix them there, not here.
 - **No aliases:** a rename or move drops the old name and fixes the callers.
+- **Tuning numbers in `pyspecan/settings.py`:** how much is kept, looked at or waited for, read where used as
+  `settings.<module>.NAME`. Protocol and format constants stay beside their code. `tests/test_settings.py` checks both;
+  `tests/test_encapsulation.py` that no `_private` name is imported from another module.
 - **Failures are never silent:** a view shows an error in its status line, and it is printed (the logger is off by
   default).
 - **Docs live with what they describe:** concepts in the package / module docstring, usage in a guide that embeds an

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-HEAD = TAIL = 0.1 # the share of the record the first and the final value are read over
+from .. import settings
 
 
 @dataclass
@@ -37,7 +37,7 @@ def frequency(f: np.ndarray, fs: float, tol: float, final: float | None = None) 
     n = len(f)
     if n < 10:
         return None
-    k = max(1, int(n * HEAD))
+    k = max(1, int(n * settings.measure_settling.HEAD))
     initial = float(np.mean(f[:k]))
     end = float(np.mean(f[-k:])) if final is None else float(final)
     away = np.flatnonzero(np.abs(f - initial) > tol)
@@ -62,7 +62,7 @@ def phase(samples: np.ndarray, fs: float, tol_deg: float, start: int | None = No
     if tol_deg <= 0:
         raise ValueError("the tolerance is over 0")
     ph = np.degrees(np.unwrap(np.angle(x)))
-    k = max(1, int(n * TAIL))
+    k = max(1, int(n * settings.measure_settling.TAIL))
     tail = np.arange(n - k, n)
     slope, offset = np.polyfit(tail, ph[tail], 1) if k > 1 else (0.0, float(ph[-1]))
     err = ph - (slope * np.arange(n) + offset)

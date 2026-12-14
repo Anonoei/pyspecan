@@ -11,6 +11,7 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import FixedLocator, FuncFormatter, ScalarFormatter
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+from ... import settings
 from ...backend.mpl.color import cmap
 from ...backend.mpl.plot import BlitPlot
 from ...plots.format import fmt_log10
@@ -31,10 +32,8 @@ def hz_tick(v: float) -> str:
     return f"{v:.4g}"
 
 
-MARK_TOP_PX = 22 # a point marker's triangle stays this far below the top, so its label shows
 DIVS = 10 # divisions across and up, as an analyzer's screen (and the web view)
 DIV_LINE = (1.0, 1.0, 1.0, 0.22) # the division lines, over the data
-NARROW_PX = 220 # a narrower image keeps its tick labels and gives up its y title and level scale
 
 
 def label_room(*labels: str) -> float:
@@ -57,7 +56,7 @@ def mark_y(ax, v: float) -> float:
     """The level a point marker's triangle is drawn at: on the plot even when its level is off the range"""
     lo, hi = sorted(ax.get_ylim())
     v = float(min(max(v, lo), hi)) if np.isfinite(v) else float(lo)
-    top = ax.transData.transform((0.0, hi))[1] - MARK_TOP_PX
+    top = ax.transData.transform((0.0, hi))[1] - settings.tkgui_axes.MARK_TOP_PX
     if ax.transData.transform((0.0, v))[1] > top:
         v = float(ax.transData.inverted().transform((0.0, top))[1])
     return v
@@ -136,7 +135,7 @@ class AxesMixin(Host):
         """Too narrow for an image beside its labels (the layout gives up and cuts them off): without the y
         title and the level scale"""
         fig = self.plotter.fig # type: ignore[union-attr]
-        wide = fig.get_size_inches()[0] * fig.dpi >= NARROW_PX
+        wide = fig.get_size_inches()[0] * fig.dpi >= settings.tkgui_axes.NARROW_PX
         for i in images:
             self.plotter.ax(i).ax.yaxis.label.set_visible(wide) # type: ignore[union-attr]
             if self.plotter.has_ax(("scale", i)): # type: ignore[union-attr]

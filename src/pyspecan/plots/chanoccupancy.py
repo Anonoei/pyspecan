@@ -1,6 +1,7 @@
 """Channel Occupancy: the duty cycle of each channel of a plan, from the overlapped frames"""
 import numpy as np
 
+from .. import settings
 from ..measure import units
 from .base import About, plot
 from .frame import GREEN, YELLOW, Axis, Frame, Marker, Table, TableRow, Trace
@@ -8,8 +9,6 @@ from .freq import FreqPlot
 from .parse import fmt_hz, freq_text, hz, ref_level
 from .settings import Setting, override
 from .source import RT
-
-MAX_CHANNELS = 256
 
 
 @plot("Channel Occupancy")
@@ -47,7 +46,7 @@ class ChannelOccupancy(FreqPlot):
         """The first bin of each channel (and the end) of an `n` bin spectrum"""
         width = hz(self.channel_width, 0) if self.channel_width else 0.0 # type: ignore
         k = int(round(self.source.fs / width)) if width > 0 else 16
-        k = int(np.clip(k, 1, min(MAX_CHANNELS, n)))
+        k = int(np.clip(k, 1, min(settings.chanoccupancy.MAX_CHANNELS, n)))
         return np.linspace(0, n, k + 1).astype(int)
 
     def render(self):

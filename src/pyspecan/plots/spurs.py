@@ -1,14 +1,13 @@
 """Spur Finder: lines that stay at one frequency block after block, told from signals that come and go"""
 import numpy as np
 
+from .. import settings
 from .base import About, plot
 from .frame import GREEN, Axis, Frame, Marker, Table, TableRow, Trace
 from .freq import FreqPlot
 from .parse import fmt_hz
 from .settings import Setting
 from .source import RT
-
-LISTED = 12
 
 
 @plot("Spur Finder")
@@ -70,7 +69,7 @@ class SpurFinder(FreqPlot):
         f = np.asarray(self.bin_freqs(len(y)))
         fmin, fmax = self.source.freq_range()
         keep = np.flatnonzero(pct >= float(self.persistence)) # type: ignore
-        keep = keep[np.argsort(-self.levels[keep])][:LISTED]
+        keep = keep[np.argsort(-self.levels[keep])][:settings.spurs.LISTED]
         lo, hi = float(y.min()), float(y.max())
         pad = max(3.0, 0.1 * (hi - lo))
         frame = Frame([

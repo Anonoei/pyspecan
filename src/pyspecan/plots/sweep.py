@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 from pysdrlib import units as hzunits
 
+from .. import settings
 from ..measure import cispr, units, windows
 from ..utils import fft
 from .base import About, plot
@@ -18,14 +19,13 @@ from .settings import SETTING_CMAP, Setting
 from .spg import LevelRange, _Spectrogram, encode, history_value
 from .traces import TraceMixin
 
-KEEP = 0.8 # of each step's span is used: the edges roll off in the radio's filters
 
 def plan(start: float, stop: float, fs: float, nfft: int) -> tuple[np.ndarray, int]:
     """(the frequencies to tune to, bins kept around each) so the kept bins cover start..stop on one grid of fs / nfft. None
     of the frequencies is beyond stop (a radio refuses what it can't tune): the last step's bins then overlap the one before"""
     if not stop > start:
         raise ValueError(f"the sweep stops ({fmt_hz(stop)}) where it starts ({fmt_hz(start)}) or below")
-    keep = max(2, int(nfft * KEEP) // 2 * 2) # even: a step's bins sit symmetric about its center
+    keep = max(2, int(nfft * settings.sweep.KEEP) // 2 * 2) # even: a step's bins sit symmetric about its center
     df = fs / nfft
     step = keep * df
     steps = max(1, math.ceil((stop - start) / step))

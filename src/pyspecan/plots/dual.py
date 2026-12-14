@@ -11,6 +11,7 @@ The two channels of a radio such as the B210 share their tuning but have a gain 
 """
 import numpy as np
 
+from .. import settings
 from ..measure import dual, units, windows
 from .base import About, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Band, Frame, Trace
@@ -18,8 +19,6 @@ from .freq import FreqPlot
 from .parse import fmt_hz
 from .settings import Setting, without
 from .source import SWEPT
-
-POINTS = 2000 # points drawn of a longer spectrum
 
 
 class PairPlot(FreqPlot):
@@ -47,7 +46,7 @@ class PairPlot(FreqPlot):
                      readout=[("Second channel", "off: choose it in the Radio controls (or start with --pair N)")])
 
     def line(self, y: np.ndarray, **kw) -> Trace:
-        x, y = self.reduced(y, POINTS) if len(y) > 2 * POINTS else (None, y)
+        x, y = self.reduced(y, settings.dual.POINTS) if len(y) > 2 * settings.dual.POINTS else (None, y)
         return Trace(y, x, **kw)
 
 

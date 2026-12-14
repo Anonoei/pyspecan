@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import peaks
+
 C = 299_792_458.0
 
 
@@ -69,12 +71,7 @@ def peak(angles: np.ndarray, power: np.ndarray) -> tuple[float, float]:
     p = np.asarray(power, float)
     angles = np.asarray(angles, float)
     i = int(np.argmax(p))
-    ang = float(angles[i])
-    if 0 < i < len(p) - 1:
-        a, b, d = p[i - 1], p[i], p[i + 1]
-        den = a - 2 * b + d
-        if den != 0:
-            ang += 0.5 * (a - d) / den * float(angles[1] - angles[0])
+    ang = float(angles[i]) + (peaks.interp(p, i)[0] - i) * float(angles[1] - angles[0])
     half = p[i] / 2.0
     lo = i
     while lo > 0 and p[lo - 1] >= half:

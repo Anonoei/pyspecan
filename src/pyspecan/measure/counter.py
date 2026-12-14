@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import peaks
+
 
 @dataclass
 class Count:
@@ -24,7 +26,7 @@ def count(x: np.ndarray, fs: float, lo: float | None = None, hi: float | None = 
     if n < 64:
         raise ValueError("too few samples for a frequency count: raise the sweep time (-st)")
     freqs = np.fft.fftfreq(n, 1 / fs)
-    p = np.abs(np.fft.fft(x * np.hanning(n))) ** 2
+    p = peaks.tone_power(x)
     keep = np.ones(n, dtype=bool)
     if lo is not None:
         keep &= freqs >= lo
@@ -60,11 +62,7 @@ def count(x: np.ndarray, fs: float, lo: float | None = None, hi: float | None = 
 
 def strongest_near(p: np.ndarray, k: int, fs: float) -> float:
     """The frequency of bin `k` of the power spectrum `p`, refined between it and its neighbours [Hz, wrapped to +-fs/2]"""
-    n = len(p)
-    a, b, c = np.log(p[(k - 1) % n] + 1e-300), np.log(p[k] + 1e-300), np.log(p[(k + 1) % n] + 1e-300)
-    d = a - 2 * b + c
-    f = (k + (0.5 * (a - c) / d if d != 0 else 0.0)) * fs / n
-    return float(f - fs if f > fs / 2 else f)
+    return peaks.wrapped_hz(peaks.interp(p, k, circular=True, log=True)[0], len(p), fs)
 
 def absolute(sigma: float, freq_hz: float, ppm: float | None) -> float | None:
     """The standard uncertainty of a frequency of `freq_hz` (the radio's tuning plus the offset) [Hz]: the statistical

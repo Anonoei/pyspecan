@@ -1,14 +1,13 @@
 """Frame Raster: the period the symbols repeat with, and its unique word"""
 import numpy as np
 
+from .... import settings
 from ...base import About, plot
 from ...frame import GREEN, IMAGE, LINE, RED, YELLOW, Axis, Band, Frame, Image, Marker, Table, TableRow, Trace, fmt_time
 from ...settings import SETTING_CMAP, Setting
 from ..analyzer import analyzer, fmt_baud
 from ..common import DSPPlot, Job
 
-CONFIRM = 2 # frame searches in a row that must find a period before it is drawn
-DROP = 3    # searches in a row that do not find the period drawn before it is dropped
 
 class Confirmer:
     """Which period to draw: one search's chance period does not flash a raster up, nor one miss take it away"""
@@ -23,15 +22,15 @@ class Confirmer:
         """Take a new search's result: draw its period once CONFIRM searches in a row found it, drop the one drawn
         once DROP in a row did not"""
         P = res[0].period if res is not None and res[0] is not None else None
-        self.streak = (self.streak + [P])[-max(CONFIRM, DROP):]
+        self.streak = (self.streak + [P])[-max(settings.dsp_structure_frames.CONFIRM, settings.dsp_structure_frames.DROP):]
         same = lambda a, b: a is not None and b is not None and abs(a - b) <= max(1, 2e-3 * b)
-        last = self.streak[-CONFIRM:]
-        if len(last) == CONFIRM and all(same(q, P) for q in last):
+        last = self.streak[-settings.dsp_structure_frames.CONFIRM:]
+        if len(last) == settings.dsp_structure_frames.CONFIRM and all(same(q, P) for q in last):
             self.shown = res
         elif self.shown is not None:
             if same(P, self.shown[0].period):
                 self.shown = res # still there: the newest frames
-            elif len(self.streak) >= DROP and not any(same(q, self.shown[0].period) for q in self.streak[-DROP:]):
+            elif len(self.streak) >= settings.dsp_structure_frames.DROP and not any(same(q, self.shown[0].period) for q in self.streak[-settings.dsp_structure_frames.DROP:]):
                 self.shown = None
 
 # --- frames --- #

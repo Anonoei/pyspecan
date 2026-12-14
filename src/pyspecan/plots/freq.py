@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from .. import settings
 from ..measure import correction, detector, units, windows
 from ..measure.windows import WindowLUT
 from ..utils.notes import asked_note
@@ -18,14 +19,13 @@ def to_psd(spectra: np.ndarray, fs: float, window: str = "blackman", unit: str =
     """(k, nfft) complex spectra of x * `window` -> dB in `unit`, corrected for the window's power"""
     return units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain_db)
 
-FLOOR_SAMPLE = 16384 # the most levels the noise floor's percentile is taken over (a persistence block holds 100k)
 
 
 def noise_floor(levels: np.ndarray) -> float:
     """The noise floor of `levels` (finite): their 5th percentile, over an even subsample of a large set"""
     v = levels.ravel()
-    if v.size > FLOOR_SAMPLE:
-        v = v[:: v.size // FLOOR_SAMPLE]
+    if v.size > settings.measure_peaks.FLOOR_SAMPLE:
+        v = v[:: v.size // settings.measure_peaks.FLOOR_SAMPLE]
     return float(np.percentile(v, 5))
 
 

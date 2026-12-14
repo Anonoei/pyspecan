@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 from typing import Any, Literal
 
-from ... import logger
+from ... import logger, settings
 from ...plots import tree
 from ...view.tkGUI.panels import Panel, PanelView
 from .inspector import Inspector
@@ -17,7 +17,6 @@ from .plot import PlotPane
 
 Edge = Literal["left", "right", "above", "below"] # the side of a plot another is docked on
 
-BAR = 10 # [px] thickness of the drop indicator
 
 class PanelController:
     def __init__(self, ctrl, panel: PanelView):
@@ -284,10 +283,10 @@ class PanelController:
             return
         _, where, frame = target # an opaque bar on the edge the plot will go to, tk widgets can't be see-through
         bar: dict[str, Any] = {
-            "left": dict(relx=0, rely=0, relheight=1, width=BAR, anchor=tk.NW),
-            "right": dict(relx=1, rely=0, relheight=1, width=BAR, anchor=tk.NE),
-            "above": dict(relx=0, rely=0, relwidth=1, height=BAR, anchor=tk.NW),
-            "below": dict(relx=0, rely=1, relwidth=1, height=BAR, anchor=tk.SW),
+            "left": dict(relx=0, rely=0, relheight=1, width=settings.tkgui_panels.BAR, anchor=tk.NW),
+            "right": dict(relx=1, rely=0, relheight=1, width=settings.tkgui_panels.BAR, anchor=tk.NE),
+            "above": dict(relx=0, rely=0, relwidth=1, height=settings.tkgui_panels.BAR, anchor=tk.NW),
+            "below": dict(relx=0, rely=1, relwidth=1, height=settings.tkgui_panels.BAR, anchor=tk.SW),
         }[where]
         self.overlay.place(in_=frame, **bar)
         self.overlay.lift()

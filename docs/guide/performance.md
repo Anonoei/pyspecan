@@ -11,8 +11,11 @@ python tools/benchmark.py --plots psd,scope,scalogram
 python tools/benchmark.py --runs 5                   # median of 5 passes (default 3)
 python tools/benchmark.py --markers                  # also what each marker kind adds to a PSD
 python tools/benchmark.py --set "Scope trig_mode=roll" --set "PSD points=0"
-python tools/benchmark.py --json benchmark.json      # the numbers, to compare runs
+python tools/benchmark.py --update-baseline          # keep this run as this machine's baseline
+python tools/benchmark.py --check                    # compare with it; exit 1 on a regression
 ```
+
+Baselines and saved runs (`--save`) are kept in `.benchmarks/`, out of git: timings are of one machine.
 
 Timings on a shared machine vary by a third from run to run, so a cost is a guide to within that: run the benchmark a few times and
 take the median (`--runs`, default 3, does this) before changing a declared one, and leave it alone when it is within about a quarter.

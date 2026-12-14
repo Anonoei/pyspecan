@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pysdrlib import units
 
+from ... import settings
 from ..parse import hz, parse_baud
 from ..settings import ANALYSIS_SETTINGS, by_key
 
@@ -34,13 +35,6 @@ _MOD = by_key(ANALYSIS_SETTINGS, "dsp_mod")
 assert _MOD is not None
 MODULATIONS = _MOD.options
 AUTO = MODULATIONS[1:]  # what "auto" tries
-DETECT_SAMPLES = 4096   # baseband samples the full search looks at (its time grows with them)
-HISTORY = 8192          # baseband samples kept for the plots
-SPAN = 8                # matched filter half length, symbols
-MIN_SAMPLES = 512       # baseband samples needed to look for symbols
-HOLD = 2                # blocks a signal the search missed is still shown
-KEEP_LOCKS = 32         # locks followed at once: the least recently used is let go
-RECHECK_S = 1.0         # seconds between checks that the modulation is still the one found (about half a follow's cost)
 
 def baud_of(text) -> float | None:
     """A symbol rate setting ("50k", blank: not given) as Bd, None when it is not given"""
@@ -171,7 +165,7 @@ class Analyzer:
         sv = self.survey()
         if sv is None:
             return None
-        out = [Shown(s.id + 1, s) for s in sv] + [Shown(s.id + 1, s, age) for s, age in sv.lost if age <= HOLD]
+        out = [Shown(s.id + 1, s) for s in sv] + [Shown(s.id + 1, s, age) for s, age in sv.lost if age <= settings.dsp_analyzer.HOLD]
         return sorted(out, key=lambda t: t.signal.freq)
 
     def selection(self, freq_text: str = "", bw_text: str = "") -> Selection | None:
@@ -231,7 +225,7 @@ class Analyzer:
         x = np.asarray(out.data, dtype=np.complex64)
         x = x[settle:]
         self._bb_block = x
-        self._bb = np.concatenate((self._bb, x))[-HISTORY:]
+        self._bb = np.concatenate((self._bb, x))[-settings.dsp_analyzer.HISTORY:]
         self._bb_key, self._bb_seq = key, src.seq
         return self._bb, self._bb_Fs
 
@@ -249,7 +243,7 @@ class Analyzer:
         from rpps.sync import Lock as RppsLock
         self._new_tick()
         x, Fs = self.baseband(sel)
-        if len(x) < MIN_SAMPLES:
+        if len(x) < settings.dsp_analyzer.MIN_SAMPLES:
             return None
         baud = baud_of(baud_text)
         key = (sel.key, mod, baud, Fs)
@@ -262,7 +256,7 @@ class Analyzer:
         try:
             if prev is not None and not prev.stale:
                 now = time.monotonic()
-                recheck = now - self._checked.get(key, 0.0) >= RECHECK_S
+                recheck = now - self._checked.get(key, 0.0) >= settings.dsp_analyzer.RECHECK_S
                 if recheck:
                     self._checked[key] = now
                 try:
@@ -273,7 +267,7 @@ class Analyzer:
                     prev = None
             if prev is None or prev.stale:
                 names = list(AUTO) if mod == "auto" else [mod]
-                lk = RppsLock.find(x[-DETECT_SAMPLES:], Fs, names=names, span=SPAN, baud=baud).update(x, recheck=False)
+                lk = RppsLock.find(x[-settings.dsp_analyzer.DETECT_SAMPLES:], Fs, names=names, span=settings.dsp_analyzer.SPAN, baud=baud).update(x, recheck=False)
                 self._checked[key] = time.monotonic()
         except RppsNoLock as e:
             self._found.pop(key, None)
@@ -282,7 +276,7 @@ class Analyzer:
         assert lk is not None # found, or kept from the last block
         self._found.pop(key, None)
         self._found[key] = lk # last in the dict: the most recently used
-        while len(self._found) > KEEP_LOCKS:
+        while len(self._found) > settings.dsp_analyzer.KEEP_LOCKS:
             old = next(iter(self._found))
             del self._found[old]
             self._checked.pop(old, None)

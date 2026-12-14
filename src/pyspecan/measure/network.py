@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import peaks
+
 C = 299_792_458.0   # m/s
 
 
@@ -43,10 +45,7 @@ def delay(tx: np.ndarray, rx: np.ndarray, fs: float) -> tuple[float, float]:
     r = np.fft.ifft(np.fft.fft(rx, size) * np.conj(np.fft.fft(tx, size)))
     mag = np.abs(r)
     k = int(np.argmax(mag))
-    a, b, c = mag[(k - 1) % size], mag[k], mag[(k + 1) % size]
-    d = a - 2 * b + c
-    frac = 0.5 * (a - c) / d if d != 0 else 0.0
-    lag = k + frac
+    lag, b = peaks.interp(mag, k, circular=True)[0], mag[k]
     if lag > size / 2:
         lag -= size
     peak = float(b / (np.linalg.norm(tx) * np.linalg.norm(rx) + 1e-30))

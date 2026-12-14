@@ -1,6 +1,7 @@
 """Pulse measurements: the envelope of a block, its pulses and their timing and levels"""
 import numpy as np
 
+from .. import settings
 from ..measure import detector, pulse, trigger, units
 from .base import About, plot
 from .frame import BLUE, GREEN, Axis, Band, Frame, Marker, Table, TableRow, Trace, fmt_time
@@ -8,7 +9,6 @@ from .freq import FreqPlot
 from .parse import fmt_hz
 from .settings import Setting, override, without
 
-MAX_ROWS = 40
 
 @plot("Pulse")
 class Pulse(FreqPlot):
@@ -65,7 +65,7 @@ class Pulse(FreqPlot):
             readout += [("Top", f"{_db(top) + off:.2f} {self.unit}"), ("Base", f"{_db(base) + off:.2f} {self.unit}")]
         rows = []
         for i, p in enumerate(pulses):
-            if i < MAX_ROWS:
+            if i < settings.pulse.MAX_ROWS:
                 bands.append(Band(p.start, p.start + p.width, GREEN, 0.15, owner=""))
                 rows.append(TableRow(f"P{i + 1}", [fmt_time(p.start), fmt_time(p.width), fmt_time(p.rise), fmt_time(p.fall),
                                                   "" if p.period is None else fmt_time(p.period),

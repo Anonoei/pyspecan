@@ -40,12 +40,11 @@ from typing import cast
 
 import numpy as np
 
-from .. import __version__
+from .. import __version__, settings
 
 ERRORS = {-100: "Command error", -102: "Syntax error", -108: "Parameter not allowed", -109: "Missing parameter",
           -113: "Undefined header", -200: "Execution error", -222: "Data out of range", -224: "Illegal parameter value",
           -350: "Queue overflow"}
-MAX_LINE = 1 << 16
 MULT = {"": 1.0, "HZ": 1.0, "KHZ": 1e3, "MHZ": 1e6, "GHZ": 1e9, "S": 1.0, "MS": 1e-3, "US": 1e-6, "NS": 1e-9,
         "DB": 1.0, "DBM": 1.0, "DBMV": 1.0, "DBUV": 1.0}
 NUMBER = re.compile(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([A-Za-z]*)\s*$")
@@ -335,9 +334,10 @@ class Scpi:
             if q:
                 return self.fmt(c.model.get_nfft())
             n = int(number(self.arg(args)))
-            if n < 2 or n & (n - 1):
-                raise ScpiError(-224, f"FFT length is a power of two, not {n}")
-            c.setting("nfft_exp", n.bit_length() - 1)
+            try:
+                c.setting("nfft", n)
+            except ValueError as e:
+                raise ScpiError(-224, str(e)) from None
         def radio_option(ns, args, q):
             key = text(self.arg(args))
             if q:
@@ -511,10 +511,10 @@ class _Handler(socketserver.StreamRequestHandler):
         scpi = Scpi(self.scpi_server.controller) # an error queue of its own for each connection
         self.request.settimeout(None)
         while True:
-            raw = self.rfile.readline(MAX_LINE + 1)
+            raw = self.rfile.readline(settings.scpi.MAX_LINE + 1)
             if not raw:
                 return
-            if len(raw) > MAX_LINE:
+            if len(raw) > settings.scpi.MAX_LINE:
                 scpi.push(-102, "line too long")
                 return
             line = raw.decode("utf-8", "replace").strip()

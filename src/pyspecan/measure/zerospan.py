@@ -6,7 +6,8 @@ tone at the frequency reads its true level: the filter has unity gain at 0 Hz. T
 length, so that much of each end of the block is dropped."""
 import numpy as np
 
-SIGMAS = 4.0                # the filter reaches this many time-domain standard deviations each side
+from .. import settings
+
 ENBW_PER_RBW = float(np.sqrt(np.pi / (4.0 * np.log(2.0))))  # a Gaussian's noise bandwidth over its -3 dB width, 1.064
 
 def sigma_t(rbw: float) -> float:
@@ -17,7 +18,7 @@ def sigma_t(rbw: float) -> float:
 
 def taps(fs: float, rbw: float) -> np.ndarray:
     """The Gaussian filter's samples at rate `fs`, unity gain at 0 Hz"""
-    half = max(1, int(np.ceil(SIGMAS * sigma_t(rbw) * fs)))
+    half = max(1, int(np.ceil(settings.measure_zerospan.SIGMAS * sigma_t(rbw) * fs)))
     t = np.arange(-half, half + 1) / fs
     h = np.exp(-0.5 * (t / sigma_t(rbw)) ** 2)
     return h / h.sum()

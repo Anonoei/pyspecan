@@ -6,12 +6,13 @@ import pathlib
 import re
 from typing import TYPE_CHECKING
 
+from .. import settings
+
 if TYPE_CHECKING:
     from .host import Host
 else:
     Host = object
 
-REGISTERS = 10 # numbered registers, 1 to 10 (SCPI's *SAV and *RCL)
 
 # the layouts that come with pyspecan: they change the plots and leave the tuning, and what a plot holds, alone
 FACTORY = {
@@ -97,9 +98,9 @@ class PresetMixin(Host):
         try:
             n = int(n)
         except (TypeError, ValueError):
-            raise ValueError(f"a register is a number 1 to {REGISTERS}, not {n!r}") from None
-        if not 1 <= n <= REGISTERS:
-            raise ValueError(f"a register is a number 1 to {REGISTERS}, not {n}")
+            raise ValueError(f"a register is a number 1 to {settings.presets.REGISTERS}, not {n!r}") from None
+        if not 1 <= n <= settings.presets.REGISTERS:
+            raise ValueError(f"a register is a number 1 to {settings.presets.REGISTERS}, not {n}")
         return folder() / "registers" / f"{n}.json"
 
     def registers(self) -> list[int]:

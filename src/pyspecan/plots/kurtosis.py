@@ -3,6 +3,7 @@ from collections import deque
 
 import numpy as np
 
+from .. import settings
 from ..measure import kurtosis, units
 from ..measure.dual import mean_db
 from .base import About, plot
@@ -11,8 +12,6 @@ from .freq import FreqPlot
 from .parse import fmt_hz
 from .settings import Setting
 from .source import SWEPT
-
-SIGMAS = 4.0 # how far over what noise gives a bin must be to be called non-Gaussian
 
 
 @plot("Spectral Kurtosis")
@@ -34,7 +33,7 @@ class SpectralKurtosis(FreqPlot):
     )
     SETTINGS = FreqPlot.SETTINGS + (
         Setting("blocks", "Blocks", "int", default=3, min=1, max=64, group="Kurtosis", reset=True, hint="blocks", help="how many blocks' frames the estimate uses"),
-        Setting("sigmas", "Threshold", "number", default=SIGMAS, min=1.0, max=20.0, step=0.5, group="Kurtosis",
+        Setting("sigmas", "Threshold", "number", default=settings.kurtosis.SIGMAS, min=1.0, max=20.0, step=0.5, group="Kurtosis",
                 help="bins over this many times the scatter noise gives are called impulsive"),
     )
 

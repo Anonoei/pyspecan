@@ -14,8 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-MAX_DB = 20.0       # the most a correction lifts a bin
-CENTER = 0.5        # the middle share of the band that is 0 dB
+from .. import settings
 
 
 def _running_median(y: np.ndarray, width: int) -> np.ndarray:
@@ -44,8 +43,8 @@ def fit(trace_db) -> np.ndarray:
     if not good.all():
         y = np.interp(np.arange(n), np.flatnonzero(good), y[good])
     shape = _smooth(_running_median(y, max(5, n // 32)), max(1.0, n / 128))
-    lo, hi = int(n * (1 - CENTER) / 2), int(n * (1 + CENTER) / 2)
-    return np.maximum(shape - np.median(shape[lo:hi]), -MAX_DB)
+    lo, hi = int(n * (1 - settings.measure_flatness.CENTER) / 2), int(n * (1 + settings.measure_flatness.CENTER) / 2)
+    return np.maximum(shape - np.median(shape[lo:hi]), -settings.measure_flatness.MAX_DB)
 
 
 @dataclass(frozen=True)
@@ -66,7 +65,7 @@ class Flatness:
         if base is not None:
             prior = base.at(fs, n)
             if prior is not None:
-                gain = np.maximum(gain + prior, -MAX_DB)
+                gain = np.maximum(gain + prior, -settings.measure_flatness.MAX_DB)
         return cls(float(fs), offsets, gain)
 
     def matches(self, fs: float) -> bool:

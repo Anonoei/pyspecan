@@ -13,7 +13,7 @@ from tkinter import ttk
 
 from pysdrlib import units
 
-from ... import logger
+from ... import logger, settings
 from ...backend.tk import theme as theme_tk
 from ...model.model import Model
 from ...plots import GLOBAL_SETTINGS
@@ -28,7 +28,6 @@ from ..setup import measurement
 from .panels import PanelController
 from .sink import Sink
 
-POLL = 20 # [ms] between checks for new frames
 LAYOUT_FILES = [("pyspecan layout", "*.json"), ("All files", "*")]
 
 def args_ctrl(parser):
@@ -90,7 +89,7 @@ class Controller(_Controller):
             # Ctrl-C: tk's loop runs in C and would swallow the KeyboardInterrupt in a callback, quit from the loop instead
             signal.signal(signal.SIGINT, lambda *_: self.view.root.after(0, self.quit))
         self.start_stream()
-        self._poll_id = self.view.root.after(POLL, self._poll)
+        self._poll_id = self.view.root.after(settings.tkgui_base.POLL, self._poll)
 
     # --- core hooks --- #
     def deliver(self, frames: dict[str, Frame], status: dict):
@@ -129,7 +128,7 @@ class Controller(_Controller):
                 self.refresh() # the radio was retuned elsewhere, or went away
             else:
                 self.draw_tb()
-            self._poll_id = self.view.root.after(POLL, self._poll)
+            self._poll_id = self.view.root.after(settings.tkgui_base.POLL, self._poll)
         except tk.TclError:
             if self.running:
                 raise
@@ -144,10 +143,10 @@ class Controller(_Controller):
         groups: dict[str, list] = {}
         for g in GLOBAL_SETTINGS:
             groups.setdefault(g.group, []).append(g)
-        for name, settings in groups.items():
+        for name, items in groups.items():
             fr = ttk.LabelFrame(self.view.fr_cl, text=name)
             fr.pack(padx=2, pady=2, fill=tk.X)
-            for row, g in enumerate(settings):
+            for row, g in enumerate(items):
                 ttk.Label(fr, text=g.label).grid(row=row, column=0, sticky=tk.W)
                 var = tk.StringVar(fr)
                 ent = ttk.Entry(fr, textvariable=var, width=8)

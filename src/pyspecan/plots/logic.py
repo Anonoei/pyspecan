@@ -1,13 +1,13 @@
 """Logic: the digital signal in a keyed carrier's envelope, with its edges, bit time and a decode"""
 import numpy as np
 
+from .. import settings
 from ..measure import logic, trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, Axis, Band, Frame, Marker, Table, TableRow, Trace, fmt_time
 from .parse import fmt_hz
 from .settings import Setting, parse_time, time_text
 
-MAX_ROWS = 40
 DECODES = ("none", "bits", "uart", "manchester")
 
 def _db(a) -> np.ndarray:
@@ -94,7 +94,7 @@ class Logic(Plot):
             seq = logic.nrz(start, length, value, tb)
             text = "".join("1" if b else "0" for b in seq)
             readout.append(("Bits", f"{len(seq)}"))
-            for k in range(0, min(len(seq), MAX_ROWS * 8), 8):
+            for k in range(0, min(len(seq), settings.logic.MAX_ROWS * 8), 8):
                 chunk = text[k:k + 8]
                 rows.append((f"B{k // 8 + 1}", [f"bit {k}", chunk, f"0x{int(chunk.ljust(8, '0'), 2):02x}", ""]))
             return text
@@ -102,7 +102,7 @@ class Logic(Plot):
             got, errors = logic.manchester(length[1:-1], value[1:-1], 2 * tb, bool(self.rising_one)) # type: ignore
             text = "".join(map(str, got))
             readout += [("Bits", str(len(got))), ("Errors", str(errors))]
-            for k in range(0, min(len(got), MAX_ROWS * 8), 8):
+            for k in range(0, min(len(got), settings.logic.MAX_ROWS * 8), 8):
                 chunk = text[k:k + 8]
                 rows.append((f"B{k // 8 + 1}", [f"bit {k}", chunk, f"0x{int(chunk.ljust(8, '0'), 2):02x}", ""]))
             return text
@@ -113,7 +113,7 @@ class Logic(Plot):
             return ""
         bad = sum(not b.ok for b in out)
         readout += [("Bytes", str(len(out))), ("Errors", str(bad))]
-        for i, b in enumerate(out[:MAX_ROWS]):
+        for i, b in enumerate(out[:settings.logic.MAX_ROWS]):
             ch = chr(b.value) if 32 <= b.value < 127 else "."
             bands.append(Band(b.at / fs, (b.at + (1 + int(self.data_bits)) * tb) / fs, GREEN if b.ok else RED, 0.18, label=f"{b.value:02x}")) # type: ignore
             rows.append((f"U{i + 1}", [fmt_time(b.at / fs), f"0x{b.value:02x}", ch, "ok" if b.ok else b.why]))

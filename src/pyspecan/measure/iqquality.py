@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import peaks
+
 
 @dataclass
 class Quality:
@@ -48,7 +50,7 @@ def tone(x: np.ndarray, guard: int = 8, span: int = 2) -> Quality:
     x = np.asarray(x, dtype=np.complex128)
     n = len(x)
     base = blind(x)
-    p = np.abs(np.fft.fft(x * np.hanning(n))) ** 2
+    p = peaks.tone_power(x)
     ctr = np.fft.fftshift(p)
     mid = n // 2
     off = np.arange(n) - mid

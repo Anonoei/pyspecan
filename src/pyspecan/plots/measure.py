@@ -7,8 +7,10 @@ from collections import deque
 
 import numpy as np
 
+from .. import settings
 from ..measure import CCDF as _CCDF
 from ..measure import channel, correlate, units
+from ..measure.peaks import floor_of
 from ..measure.units import POWER_UNIT
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
@@ -148,7 +150,7 @@ class Occupancy(FreqPlot):
         if not len(rows):
             return None
         if self.thr is None:
-            self.thr = float(np.median(rows) + 10.0) if self.threshold == "auto" else float(self.threshold)
+            self.thr = floor_of(rows) + 10.0 if self.threshold == "auto" else float(self.threshold)
         if self.counts is None or len(self.counts) != rows.shape[-1]:
             self.counts, self.frames = np.zeros(rows.shape[-1]), 0
         self.counts += (rows > self.thr).sum(axis=0)
@@ -173,7 +175,6 @@ class Occupancy(FreqPlot):
         ])
 
 TREND_COLORS = (YELLOW, RED, BLUE, GREEN, "#c678dd", "#56b6c2", "#e5a04b", "#a0a0a0")
-TREND_AXES = 3 # most value axes (one per unit), the rest share the last
 
 @plot("Marker Trend")
 class MarkerTrend(PSD):
@@ -238,7 +239,7 @@ class MarkerTrend(PSD):
 
     def trend_axes(self, now: float) -> list[Axis]:
         units_ = list(dict.fromkeys(u for _, _, u in self.trend.values()))
-        groups = units_[:TREND_AXES - 1] + (["/".join(units_[TREND_AXES - 1:])] if len(units_) >= TREND_AXES else [])
+        groups = units_[:settings.measure.TREND_AXES - 1] + (["/".join(units_[settings.measure.TREND_AXES - 1:])] if len(units_) >= settings.measure.TREND_AXES else [])
         def group(u):
             return u if u in groups else groups[-1]
         span = max((now - t[0][0] for t in self.trend.values() if t[0]), default=0.0)

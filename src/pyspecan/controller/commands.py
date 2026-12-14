@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from pysdrlib import controls, units
 
-from ..model.base import ModelConfig
+from ..model.base import ModelConfig, check_nfft
 from ..model.sink.file import FORMATS, SinkFile
 from ..model.sink.live import SinkLive
 from ..plots import GLOBAL_SETTINGS
@@ -28,7 +28,7 @@ class CommandMixin(Host):
                 "claim": "_cmd_claim", "release": "_cmd_release", "reconnect": "_cmd_reconnect",
                 "next": "_cmd_next", "prev": "_cmd_prev", "trigger": "_cmd_trigger"}
     SETTINGS = {"fs": "_set_tuning", "cf": "_set_tuning", "device": "_set_device", "antenna": "_set_antenna",
-                "nfft_exp": "_set_nfft_exp", "overlap": "_set_overlap", "sweep": "_set_sweep", "show": "_set_show",
+                "nfft": "_set_nfft", "nfft_exp": "_set_nfft_exp", "overlap": "_set_overlap", "sweep": "_set_sweep", "show": "_set_show",
                 "samp": "_set_samp", "path": "set_path", "fmt": "_set_fmt", "record_note": "_set_record_note"}
 
     def command(self, cmd: str):
@@ -210,6 +210,10 @@ class CommandMixin(Host):
         self.reset_plots() # a chain with another converter retunes it
         self.message = f"antenna {value}"
         self.state_changed()
+
+    def _set_nfft(self, value):
+        """The FFT size itself (`nfft_exp`: its exponent, as a view's slider gives it)"""
+        self._set_nfft_exp(check_nfft(value).bit_length() - 1)
 
     def _set_nfft_exp(self, value):
         exp = int(value)

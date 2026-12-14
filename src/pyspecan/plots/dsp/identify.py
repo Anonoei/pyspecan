@@ -3,13 +3,12 @@ Profile (every step that processes it, as far as rpps' analysis can tell). Both 
 their searches take a second or more"""
 import numpy as np
 
+from ... import settings
 from ..base import About, plot
 from ..frame import BLUE, GREEN, LINE, YELLOW, Axis, Band, Frame, Table, TableRow, Trace, fmt_time
 from ..settings import Setting
 from .analyzer import NoLock, analyzer, fmt_baud
 from .common import SETTING_DECAY, DSPPlot, Job, welch
-
-SPECTRUM_BINS = 512
 
 
 def identify(x: np.ndarray, Fs: float, syms: np.ndarray | None):
@@ -107,7 +106,7 @@ class WaveformID(DSPPlot):
         return Frame(axes, title=self.TITLE, readout=readout, table=Table(["Test", "Result"], rows))
 
     def spectrum_axis(self, x: np.ndarray, Fs: float, f0: float) -> Axis:
-        n = SPECTRUM_BINS if len(x) >= SPECTRUM_BINS else 1 << max(4, int(np.log2(max(len(x), 16))) - 1)
+        n = settings.dsp_identify.SPECTRUM_BINS if len(x) >= settings.dsp_identify.SPECTRUM_BINS else 1 << max(4, int(np.log2(max(len(x), 16))) - 1)
         p = welch(x, n)
         if self.spec is not None and len(self.spec) == n:
             p = self.decay * self.spec + (1 - self.decay) * p # type: ignore
@@ -140,7 +139,6 @@ class WaveformID(DSPPlot):
         return out
 
 
-MAX_CAPTURE = 1 << 24 # samples a profile's capture holds at most (128 MB)
 MARK = {"found": "", "guess": "?", "unsolved": "!"}
 
 def run_profile(x: np.ndarray, fs: float, cf: float, signals, blind: bool):
@@ -212,7 +210,7 @@ class SignalProfile(DSPPlot):
             self.parts.append(x.copy())
             self.have += len(x)
         self._seq = (src.seq, key)
-        return self.have >= min(self.capture * src.fs, MAX_CAPTURE) # type: ignore
+        return self.have >= min(self.capture * src.fs, settings.dsp_identify.MAX_CAPTURE) # type: ignore
 
     def render(self):
         if not len(self.source.samples):
@@ -226,19 +224,19 @@ class SignalProfile(DSPPlot):
                 if sel is None:
                     return Frame([Axis(xfmt="freq", ylabel="dB")], title=self.TITLE, readout=[("Signal", "none found")])
             if self._capture() and self.job.busy: # a run cleared by "run" still ends: keep the capture, do not lose it
-                x = np.concatenate(self.parts)[-MAX_CAPTURE:]
+                x = np.concatenate(self.parts)[-settings.dsp_identify.MAX_CAPTURE:]
                 self.parts, self.have = [x], len(x)
                 readout.append(("Status", "waiting for the earlier run to end"))
                 self.spec = self.spectrum(x[:1 << 20])
-            elif self.have >= min(self.capture * src.fs, MAX_CAPTURE): # type: ignore
-                x = np.concatenate(self.parts)[:MAX_CAPTURE]
+            elif self.have >= min(self.capture * src.fs, settings.dsp_identify.MAX_CAPTURE): # type: ignore
+                x = np.concatenate(self.parts)[:settings.dsp_identify.MAX_CAPTURE]
                 self.parts = []
                 self.capturing = False
                 self.spec = self.spectrum(x[:1 << 20])
                 self.profiled = [] if sel is None else [(sel.freq - sel.width / 2, sel.freq + sel.width / 2)]
                 self.job.submit(run_profile, x, src.fs, src.cf, None if sel is None else [sel.signal], self.blind)
             else:
-                want = min(self.capture * src.fs, MAX_CAPTURE) # type: ignore
+                want = min(self.capture * src.fs, settings.dsp_identify.MAX_CAPTURE) # type: ignore
                 readout.append(("Status", f"capturing {100 * self.have / want:.0f}% of {fmt_time(want / src.fs)}"))
                 if not self.job.result: # the block meanwhile (a profile on screen keeps its capture's spectrum)
                     self.spec = self.spectrum(np.asarray(src.samples))

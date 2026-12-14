@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from .. import settings
 from ..measure import cispr, limits, peaks, units, windows
 from ..utils import fft
 from ..utils.units import parse_ms
@@ -23,7 +24,6 @@ def dwell_text(value) -> str:
         raise ValueError(f"the dwell is above 0, not {text!r}")
     return text
 
-MAX_SAMPLES = 1 << 23 # a dwell is cut to this many samples
 LIMIT_NONE = "none"
 
 @plot("EMI Scan")
@@ -117,7 +117,7 @@ class EmiScan(Sweep):
         fs = self.source.fs
         nfft = cispr.nfft(fs, band.bw6, self.window)
         hop = max(nfft // 4, 1) # overlapped, so the weighting sees frames well inside its time constants
-        count = int(min(max(self.dwell_s() * fs, nfft * 8), MAX_SAMPLES))
+        count = int(min(max(self.dwell_s() * fs, nfft * 8), settings.emi.MAX_SAMPLES))
         # not tuned onto the signal: a radio's DC offset (and its removal) sits at the middle of the band, so pysdrlib tunes fs/4 off
         # and shifts the samples back: the signal is at the middle of what comes, the spike a quarter of the band away
         ((_, x),) = self.source.sweep([f], count, offset=fs / 4.0)

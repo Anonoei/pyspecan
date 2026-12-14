@@ -3,14 +3,13 @@ from collections import deque
 
 import numpy as np
 
+from .. import settings
 from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import BLUE, GREEN, LINE, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot
 from .settings import Setting, parse_time
 from .source import RT
-
-MIN_SPAN = 5.0 # [s] of history before a drift is quoted
 
 
 @plot("Floor Trend")
@@ -60,7 +59,7 @@ class FloorTrend(FreqPlot):
             return None
         a = np.array(self._log)
         t = a[:, 0] - a[-1, 0]
-        long = len(a) > 2 and t[-1] - t[0] >= MIN_SPAN # a fit over a fraction of a second is the noise of the blocks, not a drift
+        long = len(a) > 2 and t[-1] - t[0] >= settings.floortrend.MIN_SPAN # a fit over a fraction of a second is the noise of the blocks, not a drift
         drift = float(np.polyfit(t, a[:, 1], 1)[0] * 60.0) if long else None
         lo, hi = float(a[:, 1].min()), float(a[:, 3].max())
         pad = max(2.0, 0.1 * (hi - lo))
@@ -71,5 +70,5 @@ class FloorTrend(FreqPlot):
                     traces=[Trace(a[:, 3], t, color=BLUE, name="peak"), Trace(a[:, 2], t, color=GREEN, name="median"), Trace(a[:, 1], t, color=YELLOW, name="floor")],
                     markers=[Marker(-age, 0.0, "cursor", RED, "vline", edit="time_cursor")])
         readout = [("Floor", f"{a[-1, 1]:.2f} dB"), ("Median", f"{a[-1, 2]:.2f} dB"), ("Peak", f"{a[-1, 3]:.2f} dB"),
-                   ("Floor range", f"{a[:, 1].min():.2f} to {a[:, 1].max():.2f} dB over {fmt_time(float(a[-1, 0] - a[0, 0]))}"), ("Cursor", f"{fmt_time(age)} ago: floor {a[j, 1]:.2f}, median {a[j, 2]:.2f}, peak {a[j, 3]:.2f} dB"), ("Floor drift", f"{drift:+.3f} dB/min" if drift is not None else f"needs {MIN_SPAN:g} s of history")]
+                   ("Floor range", f"{a[:, 1].min():.2f} to {a[:, 1].max():.2f} dB over {fmt_time(float(a[-1, 0] - a[0, 0]))}"), ("Cursor", f"{fmt_time(age)} ago: floor {a[j, 1]:.2f}, median {a[j, 2]:.2f}, peak {a[j, 3]:.2f} dB"), ("Floor drift", f"{drift:+.3f} dB/min" if drift is not None else f"needs {settings.floortrend.MIN_SPAN:g} s of history")]
         return Frame([axis], title=self.TITLE, readout=readout)

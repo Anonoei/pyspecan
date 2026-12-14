@@ -3,15 +3,13 @@ from collections import deque
 
 import numpy as np
 
+from .. import settings
 from ..measure import bearing as measure
 from .base import About, Plot, plot
 from .frame import GREEN, IMAGE, LINE, YELLOW, Axis, Frame, Image, Marker, Trace
 from .parse import fmt_hz, freq_text, hz
 from .settings import SETTING_CMAP, Setting
 from .source import SWEPT
-
-RANGE = 90.0 # degrees either side of broadside
-FLOOR = -30.0 # dB under the peak where the history's colors start
 
 
 @plot("Bearing")
@@ -78,7 +76,7 @@ class Bearing(Plot):
         self.set("phase_offset", round(float(off), 2))
 
     def not_ready(self, why: str) -> Frame:
-        return Frame([Axis(xmin=-RANGE, xmax=RANGE, xlabel="Angle off broadside (deg)")], title=self.TITLE, readout=[("Bearing", why)])
+        return Frame([Axis(xmin=-settings.bearing.RANGE, xmax=settings.bearing.RANGE, xlabel="Angle off broadside (deg)")], title=self.TITLE, readout=[("Bearing", why)])
 
     def band(self, freqs: np.ndarray) -> np.ndarray:
         """The bins of the band asked for (all of them with none)"""
@@ -112,7 +110,7 @@ class Bearing(Plot):
         used = cross.select(sel)
         self._cross = used
         step = float(self.step) # type: ignore
-        angles = np.arange(-RANGE, RANGE + step / 2, step)
+        angles = np.arange(-settings.bearing.RANGE, settings.bearing.RANGE + step / 2, step)
         power = measure.pattern(used, spacing, angles, np.radians(float(self.phase_offset))) # type: ignore
         top = max(float(power.max()), 1e-300)
         db = 10 * np.log10(np.maximum(power / top, 1e-6))
@@ -124,14 +122,14 @@ class Bearing(Plot):
         self._block = block
         high = float(np.max(np.abs(used.freqs)))
         axes = [Axis(
-            xmin=-RANGE, xmax=RANGE, ymin=min(float(db.min()), FLOOR) - 2, ymax=3.0, xlabel="Angle off broadside (deg)", ylabel="Power (dB of the peak)",
+            xmin=-settings.bearing.RANGE, xmax=settings.bearing.RANGE, ymin=min(float(db.min()), settings.bearing.FLOOR) - 2, ymax=3.0, xlabel="Angle off broadside (deg)", ylabel="Power (dB of the peak)",
             traces=[Trace(db, angles, color=GREEN, name="bearing")],
             markers=[Marker(ang, 0.0, f"{ang:+.1f}°", YELLOW, kind="point")],
         )]
         if int(self.history) > 0 and self._rows: # type: ignore
             grid = np.asarray(self._rows)[::-1] # newest on top
-            data = (np.clip((grid - FLOOR) / -FLOOR, 0.0, 1.0) * 255).astype(np.uint8)
-            axes.append(Axis(xmin=-RANGE, xmax=RANGE, xlabel="Angle off broadside (deg)", ylabel="scans, newest on top", zmin=FLOOR, zmax=0.0,
+            data = (np.clip((grid - settings.bearing.FLOOR) / -settings.bearing.FLOOR, 0.0, 1.0) * 255).astype(np.uint8)
+            axes.append(Axis(xmin=-settings.bearing.RANGE, xmax=settings.bearing.RANGE, xlabel="Angle off broadside (deg)", ylabel="scans, newest on top", zmin=settings.bearing.FLOOR, zmax=0.0,
                              image=Image(data, cmap=self.cmap))) # type: ignore
         readout = [("Bearing", f"{ang:+.1f} deg from broadside" + (" (to the right of the first antenna)" if ang > 0 else "")),
                    ("Beam width", f"{width:.1f} deg (-3 dB)"),

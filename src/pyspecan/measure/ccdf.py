@@ -3,6 +3,8 @@ import numpy as np
 
 PERCENTS = (10.0, 1.0, 0.1, 0.01)
 
+
+
 class CCDF:
     """Histogram of instantaneous power in absolute dB (|x|^2, clipped to [lo, hi]).
     The mean power is tracked separately, so the curve is reported in dB above the mean."""

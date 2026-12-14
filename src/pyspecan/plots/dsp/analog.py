@@ -1,6 +1,7 @@
 """Analog demodulation on rpps (rpps.wave.demod): AM, FM, PM and SSB of a carrier, with its measurements"""
 import numpy as np
 
+from ...measure import peaks
 from ..base import About, Plot, plot
 from ..frame import BLUE, GREEN, YELLOW, Axis, Frame, Trace
 from ..parse import fmt_hz, freq_text, hz
@@ -42,7 +43,7 @@ class AnalogDemod(Plot):
         if self.carrier:
             return hz(self.carrier, 0) - self.source.cf
         n = len(x)
-        P = np.abs(np.fft.fft(x * np.hanning(n)))**2
+        P = peaks.tone_power(x)
         f = np.fft.fftfreq(n, 1 / fs)
         k = int(np.argmax(P))
         near = np.abs(f - f[k]) <= (hz(self.demod_bw, 0) / 2 if self.demod_bw else fs / 2)

@@ -7,6 +7,7 @@ import time
 import numpy as np
 from numpy.typing import NDArray
 
+from ... import settings
 from ...measure import windows
 from ...utils import fft
 from ..base import Plot
@@ -16,7 +17,7 @@ from ..frame import (
 )
 from ..parse import fmt_hz
 from ..settings import Setting
-from .analyzer import SPAN, Lock, NoLock, Selection, analyzer, fmt_baud
+from .analyzer import Lock, NoLock, Selection, analyzer, fmt_baud
 
 SETTING_DECAY = Setting("decay", "Decay", "number", default=0.6, min=0.0, max=1.0, step=0.05, group="Display",
                         help="how much of the earlier blocks stays each refresh, 0 shows only the latest")
@@ -102,7 +103,6 @@ def welch(x: np.ndarray, nfft: int) -> np.ndarray:
     return fft.mean_power(x, nfft, nfft // 2, windows.window("hanning", nfft))
 
 
-PATH_UP = 32 # matched filter points a symbol for the paths between symbols
 
 
 def eye_points(lk: Lock, cols: int = 128) -> tuple[np.ndarray, NDArray[np.complexfloating]]:
@@ -115,7 +115,7 @@ def eye_points(lk: Lock, cols: int = 128) -> tuple[np.ndarray, NDArray[np.comple
 
 def pair(lk: Lock) -> tuple[np.ndarray, np.ndarray]:
     """(received, ideal) waveforms without their ends, where the ideal lacks the symbols outside the record"""
-    cut = int(np.ceil(2 * SPAN * lk.sps))
+    cut = int(np.ceil(2 * settings.dsp_analyzer.SPAN * lk.sps))
     x, r = lk.rpps.derotated(), lk.rpps.reference() # type: ignore
     return (x[cut:-cut], r[cut:-cut]) if len(x) > 4 * cut else (x, r)
 

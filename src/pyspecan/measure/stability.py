@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import peaks
+
 
 @dataclass
 class Stability:
@@ -17,12 +19,8 @@ class Stability:
 def strongest(x: np.ndarray, fs: float) -> float:
     """The frequency of the strongest tone of `x` from its center [Hz], refined between bins"""
     n = len(x)
-    p = np.abs(np.fft.fft(x * np.hanning(n))) ** 2
-    k = int(np.argmax(p))
-    a, b, c = p[(k - 1) % n], p[k], p[(k + 1) % n]
-    d = a - 2 * b + c
-    f = (k + (0.5 * (a - c) / d if d != 0 else 0.0)) * fs / n
-    return float(f - fs if f > fs / 2 else f)
+    p = peaks.tone_power(x)
+    return peaks.wrapped_hz(peaks.interp(p, int(np.argmax(p)), circular=True)[0], n, fs)
 
 def allan(phase_s: np.ndarray, tau0: float, octaves: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """(tau, overlapping Allan deviation) of time-error data `phase_s` [s] taken every `tau0` seconds, at tau = m * tau0 for

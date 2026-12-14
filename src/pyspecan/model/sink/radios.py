@@ -4,13 +4,12 @@ import os
 import pysdrlib
 from pysdrlib import targets as _targets
 
-from ... import logger
+from ... import logger, settings
 
 _log = logger.new("radios")
 
 SERVERS_ENV = "PYSPECAN_SERVERS" # known pysdrlib servers when --servers is not given (else pysdrlib's PYSDRLIB_SERVERS)
 ANY_SERVER = "*/" # pysdrlib's target for a radio of any of the servers given
-PROBE_TIMEOUT = 2.0 # [s] a known server has to answer in when looking for a radio, else it is skipped
 
 def parse_servers(value=None) -> list[str]:
     """Known pysdrlib servers as endpoints (pysdrlib's `targets.servers`): 'radiohost, tcp://other:5556' (commas or
@@ -67,7 +66,7 @@ def list_devices(address: str | list[str] | None = None, local: bool = True) -> 
     attached here are not looked for"""
     servers = addresses(address)
     errors = []
-    found = discover(servers, local=local, timeout=PROBE_TIMEOUT if len(servers) > 1 else 5.0, errors=errors)
+    found = discover(servers, local=local, timeout=settings.model_sink_radios.PROBE_TIMEOUT if len(servers) > 1 else 5.0, errors=errors)
     if len(servers) == 1 and errors: # the one server asked about: say why
         raise errors[0][1]
     down = dict(errors)

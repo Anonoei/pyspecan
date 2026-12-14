@@ -2,6 +2,7 @@
 an eye diagram and a symbol table"""
 import numpy as np
 
+from ... import settings
 from ..base import About, plot
 from ..frame import (
     BLUE,
@@ -20,9 +21,7 @@ from ..frame import (
 )
 from ..reduce import accumulate, density, log_image
 from ..settings import SETTING_CAMERA, SETTING_CMAP, Setting
-from .common import PATH_UP, SETTING_DECAY, DSPPlot, error_summary, eye_points
-
-LIM = 1.5 # half range of an empty constellation
+from .common import SETTING_DECAY, DSPPlot, error_summary, eye_points
 
 
 @plot("Constellation")
@@ -48,7 +47,7 @@ class Constellation(DSPPlot):
     )
 
     def empty_axes(self) -> list[Axis]:
-        return [Axis(xmin=-LIM, xmax=LIM, ymin=-LIM, ymax=LIM, square=True, xlabel="I", ylabel="Q")]
+        return [Axis(xmin=-settings.dsp_demod.LIM, xmax=settings.dsp_demod.LIM, ymin=-settings.dsp_demod.LIM, ymax=settings.dsp_demod.LIM, square=True, xlabel="I", ylabel="Q")]
 
     def compute(self, sel, lk):
         s = lk.syms[-self.count:]
@@ -82,12 +81,12 @@ class VectorDiagram(DSPPlot):
     )
 
     def empty_axes(self) -> list[Axis]:
-        return [Axis(xmin=-LIM, xmax=LIM, ymin=-LIM, ymax=LIM, square=True, xlabel="I", ylabel="Q")]
+        return [Axis(xmin=-settings.dsp_demod.LIM, xmax=settings.dsp_demod.LIM, ymin=-settings.dsp_demod.LIM, ymax=settings.dsp_demod.LIM, square=True, xlabel="I", ylabel="Q")]
 
     def compute(self, sel, lk):
         n = min(self.count, len(lk.syms))
         k0 = len(lk.syms) - n
-        t, z = lk.rpps.matched(PATH_UP) # type: ignore
+        t, z = lk.rpps.matched(settings.dsp_common.PATH_UP) # type: ignore
         on = (t >= k0 - 0.5) & (t <= len(lk.syms) - 0.5)
         path = z[on]
         lim = max(1.5, 1.1 * float(np.max(np.abs(path))) if len(path) else 1.5)
@@ -137,7 +136,7 @@ class ConstellationDensity(DSPPlot):
             self.hist = None
 
     def empty_axes(self) -> list[Axis]:
-        return [Axis(xmin=-LIM, xmax=LIM, ymin=-LIM, ymax=LIM, square=True, xlabel="I", ylabel="Q")]
+        return [Axis(xmin=-settings.dsp_demod.LIM, xmax=settings.dsp_demod.LIM, ymin=-settings.dsp_demod.LIM, ymax=settings.dsp_demod.LIM, square=True, xlabel="I", ylabel="Q")]
 
     def compute(self, sel, lk):
         lim = max(1.5, 1.3 * float(np.max(np.abs(lk.points))))
@@ -171,7 +170,7 @@ class Constellation3D(DSPPlot):
     )
 
     def empty_axes(self) -> list[Axis]:
-        return [Axis(projection="3d", aspect=(3, 1, 1), camera=self.camera, xmin=0, xmax=1, ymin=-LIM, ymax=LIM, zmin=-LIM, zmax=LIM, xlabel="Symbols", ylabel="I")]
+        return [Axis(projection="3d", aspect=(3, 1, 1), camera=self.camera, xmin=0, xmax=1, ymin=-settings.dsp_demod.LIM, ymax=settings.dsp_demod.LIM, zmin=-settings.dsp_demod.LIM, zmax=settings.dsp_demod.LIM, xlabel="Symbols", ylabel="I")]
 
     def compute(self, sel, lk):
         lim = max(1.5, 1.2 * float(np.max(np.abs(lk.points))))
@@ -181,7 +180,7 @@ class Constellation3D(DSPPlot):
         s = lk.syms[k0:]
         traces = []
         if self.path:
-            t, z = lk.rpps.matched(PATH_UP) # type: ignore
+            t, z = lk.rpps.matched(settings.dsp_common.PATH_UP) # type: ignore
             on = (t >= k0) & (t <= k0 + n - 1)
             traces.append(Trace(z.real[on], t[on] - k0, z=z.imag[on], color=BLUE, alpha=0.6, width=1.0, name="path"))
         traces.append(Trace(s.real, k, z=s.imag, color=YELLOW, kind=SCATTER, name="syms"))

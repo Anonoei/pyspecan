@@ -8,6 +8,7 @@ has gone still leaves its mark; `Occupancy Map` shows the share of the block's f
 import numpy as np
 
 from ..measure.dual import mean_db
+from ..measure.peaks import floor_of
 from .base import About, plot
 from .frame import GREEN, IMAGE, LINE, Axis, Marker, Trace, fmt_time
 from .parse import fmt_hz, freq_text, hz
@@ -218,7 +219,7 @@ class OccupancyMap(_Cached, _Spectrogram):
             if not len(frames):
                 return np.empty((0, 0), np.float32)
             auto = self.threshold in ("", "auto") # type: ignore
-            level = float(np.median(frames)) + float(self.margin) if auto else float(self.threshold) # type: ignore
+            level = floor_of(frames) + float(self.margin) if auto else float(self.threshold) # type: ignore
             self._level = level
             return (frames > level).mean(axis=0, dtype=np.float32)[None]
         return self.cached(make)

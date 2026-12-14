@@ -31,15 +31,14 @@ import zlib
 
 import numpy as np
 
+from ... import settings
 from ...plots.frame import Frame, Image, Surface, Trace, levels_dict
 
 _TYPES = {"f8": "<f8", "f4": "<f4", "u1": "u1", "q2": "<i2", "d2": "<i2"}
 Q_STEP = 0.01    # q2's finest step
 Q_NAN = -32768   # q2's "not finite"
 Q_MAX = 32767
-DELTA_MAX = 0.5  # a d2 is sent while fewer than this share of the values changed, else the q2 is smaller
 DEFLATED = 0xFFFFFFFF
-LEVEL = 6        # zlib level: 1 is barely faster on these sizes and compresses less
 
 def _pad8(n: int) -> int:
     return (n + 7) & ~7
@@ -103,7 +102,7 @@ def pack(header: dict, blobs: _Blobs | None = None) -> bytes:
     return b"".join([struct.pack("<I", len(head)), head, b" " * pad, *(blobs.parts if blobs else ())]) # spaces: valid json
 
 def deflate(msg: bytes) -> bytes:
-    return struct.pack("<I", DEFLATED) + zlib.compress(msg, LEVEL)
+    return struct.pack("<I", DEFLATED) + zlib.compress(msg, settings.web_wire.LEVEL)
 
 def encode_json(message: dict) -> bytes:
     """A message without arrays (the state), deflated"""
@@ -172,7 +171,7 @@ class Encoder:
         changed = np.count_nonzero(d)
         if changed == 0:
             return plain, ("keep",)
-        if changed < DELTA_MAX * q.size:
+        if changed < settings.web_wire.DELTA_MAX * q.size:
             return plain, (shuffle(d), q.size, "d2")
         return plain, plain
 

@@ -1,6 +1,7 @@
 """The `signals` marker kind: rpps' signal search on a spectrum, a box on every signal it finds"""
 import numpy as np
 
+from ...measure.peaks import floor_of
 from ..frame import BLUE, GREEN, Band
 from ..markers import MarkerKind, Result, marker_kind
 from ..parse import fmt_hz
@@ -24,7 +25,7 @@ class Signals(MarkerKind):
             return Result([["-", "no samples"]])
         sel = an.selection(ctx.globals.get("dsp_freq", ""), ctx.globals.get("dsp_bw", ""))
         trace = np.asarray(ctx.shown if ctx.shown is not None and len(ctx.shown) == ctx.n else ctx.trace)
-        floor = float(np.median(trace))
+        floor = floor_of(trace)
         rows, bands, chosen_any = [], [], False
         for t in sv:
             s, k, held = t.signal, t.number, t.missed > 0

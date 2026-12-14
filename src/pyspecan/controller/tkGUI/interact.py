@@ -3,7 +3,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ...plots.drag import MIN_DRAG_PX, Drag, commit, hit_test, scale_hit
+from ... import settings
+from ...plots.drag import Drag, commit, hit_test, scale_hit
 from ...plots.format import fmt_log10
 from ...plots.frame import Frame, fmt_time
 from ...plots.parse import fmt_hz
@@ -159,7 +160,7 @@ class InteractionMixin(Host):
             return
         to_px = self._to_px(d.i)
         lo, hi = d.span
-        action = commit(self.keep["tool"], d, d.mode == "scale" or abs(to_px(hi) - to_px(lo)) >= MIN_DRAG_PX)
+        action = commit(self.keep["tool"], d, d.mode == "scale" or abs(to_px(hi) - to_px(lo)) >= settings.drag.MIN_DRAG_PX)
         if action is None:
             self.drag = None
         else:
