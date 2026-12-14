@@ -2,12 +2,13 @@
 its antenna ports and its controls (`radio_options`). It uses what `SinkLive` holds (`dev`, `clip`, `_opts`, ...); nothing here is
 used on its own."""
 import math
-import time
 from typing import TYPE_CHECKING, Any
+
+import pysdrlib
 
 from ...utils.when import inactive
 from . import radio_options
-from .radios import radio_antennas, radio_choices
+from .radios import radio_choices
 
 
 class RadioStatus:
@@ -38,18 +39,21 @@ class RadioStatus:
 
     # --- antennas --- #
     def antennas(self) -> list[dict]:
-        """The receive antenna ports the radio has: [{port, antenna, label, selected, inverted}]. `antenna` says what is fitted
-        on the port when the operator described it (pysdrlib server --frontends), [] when the radio has just the one. With
-        several ports "auto" comes first (the default: the port best at each frequency, the one in use in its label), and is
-        the one selected until a port is chosen"""
-        ports = radio_antennas(self.dev, self.channel)
-        if len(ports) < 2:
-            return ports
-        picked = self.antenna_auto
-        now = next((a["port"] for a in ports if a["selected"]), None)
-        auto = {"port": "auto", "antenna": "", "selected": picked, "inverted": False,
-                "label": "auto" + (f" ({now})" if now else "")}
-        return [auto, *({**a, "selected": a["selected"] and not picked} for a in ports)]
+        """The receive antenna ports the radio has: [{port, antenna, label, selected, inverted}], pysdrlib's `rx_antenna_info`:
+        `antenna` says what is fitted on the port when the operator described it (pysdrlib server --frontends), [] when the
+        radio has just the one and nothing is said of it. With several ports "auto" comes first, its label naming the port in use"""
+        if self.dev is None:
+            return []
+        try:
+            info = self.dev.rx_antenna_info(self.channel, auto=True)
+        except Exception as e:
+            self.log.debug("rx_antenna_info: %s", e)
+            return []
+        now = self.get_antenna()
+        return [{"port": a["port"] or "", "antenna": pysdrlib.format_antenna(a["antenna"]) if a["antenna"] else "",
+                 "label": a["label"] + (f" ({now})" if a["port"] == "auto" and now else ""),
+                 "selected": bool(a["port"]) and bool(a["selected"]), "inverted": a["inverted"]}
+                for a in info if a["port"] or a["antenna"] or a["inverted"]]
 
     def status(self) -> dict:
         """What the views show about the radio"""
@@ -119,10 +123,10 @@ class RadioStatus:
         return found
 
     def options(self) -> list[dict]:
-        """The radio's controls for a view (`radio_options.options`). A radio on a server, which answers each with a round trip,
-        is asked again when somebody changed one (`controls_rev`); one here when the answers are OPTIONS_TTL s old"""
-        now, rev = time.monotonic(), self.controls_rev()
-        if self._opts is None or self._opts[0] != rev or (not self.remote and now - self._opts[1] > self.OPTIONS_TTL):
+        """The radio's controls for a view (`radio_options.options`), asked of it again when one was set (pysdrlib's
+        `get_controls_revision`)"""
+        rev = self.dev.get_controls_revision() if self.dev is not None else 0
+        if self._opts is None or self._opts[0] != rev:
             found = [_control_json(o) for o in radio_options.options(self)]
             values = {o["key"]: o["value"] for o in found}
             labels = {o["key"]: o["label"] for o in found}
@@ -133,12 +137,13 @@ class RadioStatus:
                 why = inactive(o.get("when"), values, labels)
                 if why:
                     o["inactive"] = why
-            self._opts = (rev, now, found)
-        return self._opts[2]
+            self._opts = (rev, found)
+        return self._opts[1]
 
-    def controls_rev(self) -> int:
-        """Moves when anybody sets a control of a radio on a server, streaming or not (0 for a radio here)"""
-        return self.dev.get_controls_revision() if self.remote and self.dev is not None else 0
+    def take_controls_news(self) -> bool:
+        """Was a control of a radio on a server set since last asked (pysdrlib's `on_event`, read by us or not)"""
+        r, self._controls_news = self._controls_news, False
+        return r
 
     def follow_controls(self):
         """Its controller changed something while nothing is read here: take the tuning it has now"""

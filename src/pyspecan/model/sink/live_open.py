@@ -48,8 +48,7 @@ class OpenRadio:
             dev = cast("RemoteDevice", pysdrlib.open(_targets.format_target(address, device, serial), program=PROGRAM,
                                                      **({} if serial else {"claim": self.claim})))
         self.remote = True
-        # attaching to a hosted id gives the device with that id, naming a driver opens a new one (hackrf-N) that is ours to close
-        self.hosted = dev.attached if device is None else dev.id == device and not serial
+        self.hosted = dev.attached # a radio the server hosts, not one it opened for us (ours to close)
         atexit.register(self.close)
         return dev
 

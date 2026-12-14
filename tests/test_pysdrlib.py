@@ -12,7 +12,6 @@ from pyspecan.config import Sink
 from pyspecan.controller.base import Controller
 from pyspecan.model.model import GetModel
 from pyspecan.model.sink import live as live_mod
-from pyspecan.model.sink import live_status as live_status_mod
 from pyspecan.plots.sweep import plan
 
 
@@ -139,16 +138,19 @@ def test_a_spectrum_mirrored_by_the_chain_is_turned_back_by_pysdrlib(radio):
 
 def test_auto_is_the_first_antenna_and_the_default(radio, monkeypatch):
     sink = radio.sink
-    ports = [{"port": "TX/RX", "antenna": "", "selected": False, "inverted": False, "label": "TX/RX"},
-             {"port": "RX2", "antenna": "", "selected": True, "inverted": False, "label": "RX2"}]
-    monkeypatch.setattr(live_status_mod, "radio_antennas", lambda dev, channel=0: [dict(a) for a in ports])
     picked = []
+    def info(channel=0, auto=False): # pysdrlib's rows of a two port radio
+        by = not picked or picked[-1] == "auto"
+        rows = [{"port": p, "label": p, "antenna": None, "inverted": False, "selected": not by and picked[-1] == p} for p in ("TX/RX", "RX2")]
+        return ([{"port": "auto", "label": "auto", "antenna": None, "inverted": False, "selected": by}] if auto else []) + rows
+    monkeypatch.setattr(sink.dev, "rx_antenna_info", info)
+    monkeypatch.setattr(sink.dev, "get_rx_antenna", lambda channel=0: "RX2")
     monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
     monkeypatch.setattr(sink.dev, "is_rx_antenna_auto", lambda channel=0: not picked or picked[-1] == "auto")
     first, *rest = sink.antennas()
     assert first["port"] == "auto" and first["selected"] and first["label"] == "auto (RX2)" and not any(a["selected"] for a in rest)
     sink.set_antenna("TX/RX")
-    assert picked == ["TX/RX"] and not sink.antennas()[0]["selected"] and sink.antennas()[2]["selected"] # a port picked stays picked
+    assert picked == ["TX/RX"] and not sink.antennas()[0]["selected"] and sink.antennas()[1]["selected"] # a port picked stays picked
     sink.set_option("antenna", "auto") # the control goes through the sink, which knows it is auto again
     assert picked[-1] == "auto" and sink.antennas()[0]["selected"]
 

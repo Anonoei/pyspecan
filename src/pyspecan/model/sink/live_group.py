@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pysdrlib
 from pysdrlib import devices as _devices
+from pysdrlib.base.stream import SETTING_KINDS
 
 from .radios import addresses
 
@@ -116,6 +117,8 @@ class GroupEvents:
         nothing asks the radio. A radio that can't say (a file, a stream) is left as it is"""
         try:
             dev.on_event(self._on_event, kinds=self.EVENT_KINDS)
+            if self.remote: # somebody else may set its controls: the views are told
+                dev.on_event(self._on_setting)
             self._listening.append(dev)
         except Exception as e:
             self.log.debug("no events from %s: %s", self.name, e)
@@ -125,8 +128,14 @@ class GroupEvents:
         for dev in listening:
             try:
                 dev.off_event(self._on_event)
+                dev.off_event(self._on_setting)
             except Exception: # the radio is closed or gone: nothing to stop
                 pass
+
+    def _on_setting(self, ev):
+        """A control was set (by whoever controls the radio). In pysdrlib's news thread while nothing is read: it only notes it"""
+        if ev.kind in SETTING_KINDS or ev.kind.startswith("set:"):
+            self._controls_news = True
 
     def _on_event(self, ev):
         """A radio reported `ev` (pysdrlib's RxEvent): kept for the views, and what the operator must know is said (the status, and the log)"""

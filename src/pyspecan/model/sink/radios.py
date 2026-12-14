@@ -31,25 +31,6 @@ def addresses(*groups) -> list[str]:
     return _targets.distinct_servers([a for g in groups for a in ([g] if isinstance(g, str) else g or []) if a])
 
 
-def radio_antennas(dev, channel: int = 0) -> list[dict]:
-    """The receive antenna ports of an open `pysdrlib.Device` with what is fitted on each (its rx_antenna_info):
-    [{port, antenna, label, selected, inverted}], [] for a lone port with nothing said about it"""
-    if dev is None:
-        return []
-    try:
-        info = dev.rx_antenna_info(channel)
-    except Exception:
-        return []
-    out = []
-    for a in info:
-        port = a["port"] or ""
-        text = pysdrlib.format_antenna(a["antenna"]) if a["antenna"] else ""
-        if not port and not text and not a["inverted"]:
-            continue
-        out.append({"port": port, "antenna": text, "selected": bool(port) and bool(a["selected"]), "inverted": a["inverted"],
-                    "label": port + (f" - {text}" if text and port else text)})
-    return out
-
 # --- what radios there are --- #
 def discover(servers, local=True, timeout=5.0, errors=None, raise_errors=False) -> list:
     """pysdrlib.discover over these servers (endpoints). errors: a list that gets (server, exception) for each that did

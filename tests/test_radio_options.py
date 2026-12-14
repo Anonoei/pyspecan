@@ -536,18 +536,22 @@ def test_a_sweep_runs_on_another_channel_that_tunes_on_its_own():
         assert sink.sweep_channel() == 1                    # their own: the other one sweeps
         sink.dev = SimpleNamespace(caps=SimpleNamespace(shared={"freq": "channel"}, channels={"rx": 1}))
         assert sink.sweep_channel() is None                 # one channel: nothing else
-        used, tuned = [], []
+        used = []
         def sweep(freqs, count, timeout, meta, on_drop, offset, channel, gain, like):
             used.append((channel, gain, like))
             for f in freqs:
                 yield f, np.ones(count, dtype=np.complex64), SimpleNamespace(dropped=0, overload=None, clip=0.0)
         sink.dev = SimpleNamespace(caps=SimpleNamespace(shared={"freq": "channel"}, channels={"rx": 2}), sweep=sweep, is_controller=True,
-                                   set_rx_freq=lambda *a, **k: tuned.append((a, k)), state={"rx": False},
+                                   state={"rx": False},
                                    get_rx_gain=lambda channel: 0.5, get_rx_context=lambda ch: None)
         got = sink.sweep([1e6, 2e6], 64, aside=True)
-        assert [f for f, _ in got] == [1e6, 2e6] and used == [(1, 0.5, sink.channel)] and not tuned   # on channel 1, the streaming one not retuned back
+        assert [f for f, _ in got] == [1e6, 2e6] and used == [(1, 0.5, sink.channel)] and sink.aside is None # a stopped stream carries nothing
+        sink.dev.state, sink.dev.rx_channels = {"rx": True}, (0, 1) # pysdrlib added it to the running stream: it is kept
+        sink.sweep([1e6], 64, aside=True)
+        assert sink.aside == 1
+        sink.aside = None
         sink.sweep([1e6], 64)
-        assert used[1:] == [(sink.channel, None, None)] and tuned                              # the same channel: retuned back after
+        assert used[2:] == [(sink.channel, None, None)] and sink.aside is None
         sink.dev = real
     finally:
         sink.dev = real

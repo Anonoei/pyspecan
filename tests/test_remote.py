@@ -347,17 +347,18 @@ def test_a_paused_viewer_hears_the_controller_set_a_control():
     viewer = Recorder(make(address))
     try:
         viewer.watch_controls(True)
-        before = viewer.model.sink.controls_rev()
         boss.set_cf(101e6)
         boss.set_option("ppm", 3)
         deadline = time.monotonic() + 5
+        told = []
+        viewer.state_changed = lambda: told.append(True)
         while time.monotonic() < deadline:
             viewer.watch_controls(True) # nothing is read: only the server's news
             found = {o["key"]: o["value"] for o in viewer.model.sink.options()}
             if found.get("ppm") == 3 and viewer.model.sink.get_cf() == 101e6:
                 break
             time.sleep(0.05)
-        assert viewer.model.sink.controls_rev() != before
+        assert told # the views were told
         assert found.get("ppm") == 3 and viewer.model.sink.get_cf() == 101e6
     finally:
         viewer.model.sink.close()

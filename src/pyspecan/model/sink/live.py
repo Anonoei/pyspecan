@@ -49,14 +49,14 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
     RADIO = True
     __slots__ = (
         "dev", "gain_frac", "claim", "remote", "hosted", "serial", "label", "init", "open_args", "target", "server", "stalls", "lag", "skipped", "retuned",
-        "changed", "swept_clipped", "swept_cals", "channel", "pair", "aside", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_gain_ref", "_gain_tracks", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "browse", "_radio_watch", "_radio_watch_of", "_radio_watch_lock"
+        "changed", "swept_clipped", "swept_cals", "channel", "pair", "aside", "_offset", "granted", "dc_block", "startup", "clip", "peak", "gain_db", "_gain_ref", "_gain_tracks", "_cal", "_opts", "_notes", "servers", "dropped", "hw_time", "recorder", "record_error", "_next_index", "_resumed", "_idle", "note", "_starting", "_reach", "local", "_bandwidth", "gapless", "allow_tx", "device_b", "serial_b", "group_clock", "group_hardware", "dev_b", "group", "events", "unlocked", "overloads", "_listening", "_controls_news", "browse", "_radio_watch", "_radio_watch_of", "_radio_watch_lock"
     )
     EVENTS_KEEP = 50  # events kept for the views
     EVENT_KINDS = frozenset({"loss", "overload", "stall", "locked", "unlocked"}) # what `on_event` is asked for: the setting kinds come with the blocks (RxMeta.events)
     STALLS = 3        # reads without samples in a row before the radio is called lost
     RECORD_READ_S = 1.0 # [s] most samples read at once while recording (what is queued beyond waits for the next read)
     RADIOS_WAIT = 10.0 # [s] most waited for a look at the radios and servers
-    OPTIONS_TTL = 2.0 # [s] a radio on a server answers each control with a round trip: asked again only when this old
+    OPTIONS_TTL = 2.0 # [s] a radio's tune range is asked of it at most this often (on a server, each ask is a round trip)
     GAPLESS_READ_S = 0.5 # [s] most samples read at once when gapless (what is queued beyond waits for the next read)
     def __init__(self, model, **kwargs):
         self.dev: pysdrlib.Device = None # type: ignore
@@ -79,7 +79,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self.gain_db = None   # the radio's total gain at the last block
         self.forget_gain()
         self._notes: dict[str, str] = {} # control -> what it was asked for against what the radio chose, while they differ
-        self._opts = None     # (time, options) of the radio's controls: asked of the radio at most every OPTIONS_TTL s, and after a change
+        self._opts = None     # (controls revision, options) of the radio's controls: asked of it again after a change
         self._cal = None      # what pysdrlib says of the levels at the antenna, until the tuning or a control changes it
         self.claim = bool(kwargs.get("claim", False)) # remote: take control of a free hosted radio
         self.servers = parse_servers(kwargs.get("servers")) # known pysdrlib servers, looked at when no radio is attached here
@@ -105,6 +105,7 @@ class SinkLive(OpenRadio, RadioCapture, RadioStatus, GroupEvents, Sink):
         self.unlocked: dict[int, str] = {} # radio (id) -> what it says is not locked (a reference clock, the synthesizers), until it is again
         self.overloads = 0    # blocks the converter reached full scale in, as the radio reported them
         self._listening: list = [] # the radios `on_event` was given to
+        self._controls_news = False # a control of a server's radio was set: the views are not yet told
         self.stalls = 0       # reads in a row that got no samples
         self.lag = 0.0        # [s] how far behind the radio the last block was
         self.skipped = 0      # samples skipped to show the newest (queued while busy, or from before a retune)

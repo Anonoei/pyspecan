@@ -78,20 +78,6 @@ class RadioCapture:
             return None
         return others[0] if others else None
 
-    def _carry(self, channel: int):
-        """Have a running stream carry `channel` too: pysdrlib sweeps only a channel that streams. It stays carried (a
-        restart for each sweep would gap the channel shown) until another channel or pair is chosen"""
-        if not self.dev.state["rx"] or channel in self.dev.rx_channels: # a stopped one: pysdrlib's sweep starts and stops it
-            return
-        old, self.aside = self.aside, channel
-        try:
-            self.dev.set_rx_channels(self._streamed())
-        except Exception:
-            self.aside = old
-            raise
-        finally:
-            self._next_index = None
-
     def sweep(self, freqs, count: int, offset: float = 0.0, aside: bool = False):
         """Tune to each of `freqs` in turn and take `count` samples there, each received after the retune settled:
         [(frequency, samples)], mirrored and DC offset corrected as blocks are. offset: pysdrlib's, the radio's DC spike lands
@@ -110,7 +96,6 @@ class RadioCapture:
         try:
             gain = like = None
             if aside: # as the channel shown is received: its antenna choice, at its gain (not a search at each step)
-                self._carry(channel)
                 gain, like = self.dev.get_rx_gain(channel=self.channel), self.channel
             for freq, x, meta in self.dev.sweep(list(freqs), count=int(count), timeout=timeout, meta=True, on_drop="retry", offset=offset, channel=channel, gain=gain, like=like): # type: ignore
                 if aside:
@@ -125,9 +110,10 @@ class RadioCapture:
                 raise ValueError(f"sweeping on channel {channel} failed ({type(e).__name__}: {e}): set Sweep on to the streaming channel") from e
             raise
         finally:
-            if not aside: # the channel that streams was retuned: back, and the blocks after are not those before
-                self.dev.set_rx_freq(self._cf, channel=self.channel, flush=True)
-                self._next_index = None
+            # pysdrlib added the channel to a running stream: it stays carried until another channel or pair is chosen
+            if aside and self.dev.state["rx"] and channel in self.dev.rx_channels:
+                self.aside = channel
+            self._next_index = None # (pysdrlib tunes back) the blocks after are not those before
         return out
 
     def can_transmit(self) -> bool:

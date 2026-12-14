@@ -143,6 +143,10 @@ class Sink:
         """Did the source change its tuning by itself"""
         return False
 
+    def take_controls_news(self) -> bool:
+        """Did somebody else set a control of the source since last asked"""
+        return False
+
     def take_changed(self) -> bool:
         """Did the source change a setting the views show by itself, not its tuning (a radio's antenna port)"""
         return False
