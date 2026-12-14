@@ -27,24 +27,37 @@ def _browser(p):
             continue
     pytest.skip("no chromium available")
 
+def _serve(args, env, log):
+    """A web server on a free port, waited for until it answers. One that dies or stays silent (seen on a Windows runner) is
+    started once more on another port; then the test fails with what it printed"""
+    for _ in range(2):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with log.open("a") as out: # a file, not a pipe: an unread pipe fills and blocks the server
+            proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), *args], env=env, stdout=out, stderr=out)
+        until = time.monotonic() + 60
+        while proc.poll() is None and time.monotonic() < until:
+            try:
+                httpx.get(f"http://127.0.0.1:{port}/api/status")
+                return proc, port
+            except Exception:
+                time.sleep(0.1)
+        proc.kill()
+        proc.wait(timeout=5)
+    pytest.fail(f"the server did not start:\n{log.read_text(errors='replace')[-3000:]}")
+
+# one xdist worker runs this file, in order: the tests share a page, and many go on from what an earlier one left on it
+pytestmark = pytest.mark.xdist_group("web_browser")
+
 @pytest.fixture(scope="module")
 def page(tmp_path_factory):
     capture = tmp_path_factory.mktemp("data") / "capture.cf32"
     t = np.arange(250_000) / 250_000
     with_band(np.exp(2j*np.pi*20_000*t) + 0.1*np.random.default_rng(0).standard_normal(t.size), 250_000, 20_000, 10_000).astype(np.complex64).tofile(capture)
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYSPECAN_PRESETS=str(tmp_path_factory.mktemp("presets")))
-    proc = subprocess.Popen([sys.executable, "-m", "pyspecan", "-v", "web", "-p", str(port), "-f", str(capture), "-F", "cf32", "-fs", "250k", "-n", "512"],
-                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) # an unread pipe fills and blocks the server
+    proc, port = _serve(["-f", str(capture), "-F", "cf32", "-fs", "250k", "-n", "512"], env, tmp_path_factory.mktemp("log") / "server.txt")
     try:
-        for _ in range(100):
-            try:
-                httpx.get(f"http://127.0.0.1:{port}/api/status")
-                break
-            except Exception:
-                time.sleep(0.1)
         with sync_api.sync_playwright() as p:
             browser = _browser(p)
             pg = browser.new_page(viewport={"width": 1500, "height": 900})
@@ -745,8 +758,7 @@ def test_spectrogram_level_scale_drags_the_color_range(page):
     hx, hy, hi = handle("hi")
     _drag(page, (hx, hy), (hx, hy + 30)) # the top handle down: a lower color max
     page.wait_for_function("([id, hi]) => parseFloat(state.plots[id].settings.color_max) < hi - 1", arg=[sid, hi]) # pressing sends where it is, the release where it went
-    got = float(page.evaluate("(id) => state.plots[id].settings.color_max", sid))
-    page.wait_for_function("([id, v]) => Math.abs(runtime[id].frame.axes[0].levels.hi - v) < 0.2", arg=[sid, got]) # the plot drew it
+    page.wait_for_function("(id) => Math.abs(runtime[id].frame.axes[0].levels.hi - parseFloat(state.plots[id].settings.color_max)) < 0.2", arg=sid) # the plot drew it
     lx, ly, _ = handle("lo")
     page.mouse.dblclick(lx, ly) # both back to auto
     page.wait_for_function("(id) => state.plots[id].settings.color_max === 'auto' && state.plots[id].settings.color_min === 'auto'", arg=sid)

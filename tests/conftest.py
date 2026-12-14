@@ -4,6 +4,12 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "src"))
 
 
+def pytest_configure(config):
+    """With xdist (-n), keep the tests of an `xdist_group` together on one worker"""
+    if getattr(config.option, "dist", "no") == "load":
+        config.option.dist = "loadgroup"
+
+
 def with_band(x, fs, f0, bw, level=0.5, seed=1):
     """`x` plus noise `bw` wide at `f0` (rpps' finder takes a bare tone for a spur, not a signal: a band is what it boxes)"""
     import numpy as np

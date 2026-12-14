@@ -659,6 +659,21 @@ def test_tracking_headroom_is_kept_across_gain_modes(radio):
     sink.set_option("headroom_db", "")
     assert sink.dev.get_rx_gain_headroom(0) is None and sink.dev._trackers[0].headroom_db is None
 
+def _steady(test):
+    """A burst through the simulated air needs a computer that keeps up: on a loaded one (a shared CI runner) pysdrlib's sim
+    refuses a timed start as late, or starts the read 0.1 s or so off without saying. Tried again, the checks as they are"""
+    @functools.wraps(test)
+    def run(*args, **kwargs):
+        for left in range(4, -1, -1):
+            try:
+                return test(*args, **kwargs)
+            except (AssertionError, IndexError, err.Late):
+                if not left:
+                    raise
+                time.sleep(1.0)
+    return run
+
+@_steady
 def test_the_network_plot_through_a_simulated_radio_on_the_air():
     """pysdrlib's air: the sim transmits into it and hears itself, so the whole path (stimulus, capture, alignment, transfer)
     runs, and the air's link is the device between: its loss is the gain read back. (Untimed on the wall clock the delay moves by
@@ -682,20 +697,6 @@ def test_the_network_plot_through_a_simulated_radio_on_the_air():
         frame.to_dict()
     finally:
         m.sink.close()
-
-def _steady(test):
-    """A timed burst through the simulated air needs a computer that keeps up: on a loaded one (a shared CI runner) pysdrlib's
-    sim refuses the start as late, or starts the read 0.1 s or so off without saying. Tried again, the checks as they are"""
-    @functools.wraps(test)
-    def run(*args, **kwargs):
-        for left in range(4, -1, -1):
-            try:
-                return test(*args, **kwargs)
-            except (AssertionError, IndexError, err.Late):
-                if not left:
-                    raise
-                time.sleep(1.0)
-    return run
 
 def _timed_sim(name):
     m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, allow_tx=True, arg=[f"air={name}-{id(object())}", "transmit=true"])
