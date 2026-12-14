@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..utils import fft
 from . import peaks
 
 
@@ -51,10 +52,10 @@ def analyze(x: np.ndarray, fs: float, bw: float, carrier_abs_hz: float, carrier:
         raise ValueError(f"the bandwidth must be over 0 and at most the sample rate {fs:g} Hz")
     f0 = strongest(x, fs) if carrier is None else float(carrier)
     y = x * np.exp(-2j * np.pi * f0 * np.arange(n) / fs)
-    spec = np.fft.fft(y)
+    spec = fft.fft(y)
     spec[np.abs(np.fft.fftfreq(n, 1 / fs)) > bw / 2] = 0.0
     dec = max(1, int(fs // bw))
-    y = np.fft.ifft(spec)[::dec]
+    y = fft.ifft(spec)[::dec]
     rate = fs / dec
     cut = max(8, len(y) // 50)
     y = y[cut:len(y) - cut]

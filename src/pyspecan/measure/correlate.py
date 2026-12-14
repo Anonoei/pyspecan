@@ -1,6 +1,8 @@
 """Autocorrelation: how much a signal resembles itself a lag later"""
 import numpy as np
 
+from ..utils import fft
+
 
 def autocorr(x: np.ndarray, max_lag: int, remove_dc: bool = True) -> np.ndarray:
     """|R(L)| / R(0) for L in [0, max_lag]: |sum x(n+L) x*(n)| over the record's energy (by FFT, zero padded so the
@@ -13,8 +15,8 @@ def autocorr(x: np.ndarray, max_lag: int, remove_dc: bool = True) -> np.ndarray:
     if max_lag < 0:
         return np.zeros(0)
     nfft = 1 << int(np.ceil(np.log2(max(2, n + max_lag + 1))))
-    X = np.fft.fft(x, nfft)
-    r = np.fft.ifft(np.abs(X) ** 2)[:max_lag + 1]
+    X = fft.fft(x, nfft)
+    r = fft.ifft(np.abs(X) ** 2)[:max_lag + 1]
     r0 = float(np.real(r[0]))
     return np.abs(r) / r0 if r0 > 0 else np.zeros(max_lag + 1)
 

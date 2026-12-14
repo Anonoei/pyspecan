@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..utils import fft
 from . import peaks
 
 C = 299_792_458.0   # m/s
@@ -42,7 +43,7 @@ def delay(tx: np.ndarray, rx: np.ndarray, fs: float) -> tuple[float, float]:
     tx, rx = np.asarray(tx, dtype=np.complex128), np.asarray(rx, dtype=np.complex128)
     n = len(tx) + len(rx)
     size = 1 << int(np.ceil(np.log2(n)))
-    r = np.fft.ifft(np.fft.fft(rx, size) * np.conj(np.fft.fft(tx, size)))
+    r = fft.ifft(fft.fft(rx, size) * np.conj(fft.fft(tx, size)))
     mag = np.abs(r)
     k = int(np.argmax(mag))
     lag, b = peaks.interp(mag, k, circular=True)[0], mag[k]
@@ -82,8 +83,8 @@ def transfer(tx: np.ndarray, rx: np.ndarray, fs: float, nfft: int = 1024) -> Tra
     tx, rx = np.pad(tx[:n], nfft), np.pad(rx[:n], nfft)
     w = np.hanning(nfft)
     starts = np.arange(0, len(tx) - nfft + 1, nfft // 2)
-    X = np.fft.fft(tx[starts[:, None] + np.arange(nfft)] * w, axis=1)
-    Y = np.fft.fft(rx[starts[:, None] + np.arange(nfft)] * w, axis=1)
+    X = fft.fft(tx[starts[:, None] + np.arange(nfft)] * w, axis=1)
+    Y = fft.fft(rx[starts[:, None] + np.arange(nfft)] * w, axis=1)
     sxx, syy, sxy = np.mean(np.abs(X) ** 2, axis=0), np.mean(np.abs(Y) ** 2, axis=0), np.mean(np.conj(X) * Y, axis=0)
     h = sxy / np.maximum(sxx, 1e-30)
     coh = np.abs(sxy) ** 2 / np.maximum(sxx * syy, 1e-60)
@@ -131,7 +132,7 @@ def time_domain(freq: np.ndarray, gamma: np.ndarray, velocity_factor: float = 0.
     spec = np.zeros(n, dtype=np.complex128)
     spec[:len(g)] = gw
     # the band sits at f[0]..f[-1]: a phase ramp puts its first point at frequency zero of the baseband response
-    h = np.fft.ifft(spec) * n / np.sum(w)
+    h = fft.ifft(spec) * n / np.sum(w)
     t = np.arange(n) / (n * df)
     dist = t * velocity_factor * C / 2.0
     keep = n // 2
@@ -151,7 +152,7 @@ def gate(freq: np.ndarray, gamma: np.ndarray, velocity_factor: float, start: flo
     w = 0.08 + 0.92 * WINDOWS[window](len(g))
     spec = np.zeros(n, dtype=np.complex128)
     spec[:len(g)] = g * w
-    h = np.fft.ifft(spec)
+    h = fft.ifft(spec)
     dist = np.arange(n) / (n * df) * velocity_factor * C / 2.0
     total = velocity_factor * C / (2.0 * df)
     dist[n // 2:] -= total # past half the time wraps: distances before zero
@@ -159,7 +160,7 @@ def gate(freq: np.ndarray, gamma: np.ndarray, velocity_factor: float, start: flo
     # a pulse at distance zero has half of itself before zero: a gate from zero keeps that half too
     low = start if start > 0 else -8 * velocity_factor * C / (2.0 * len(f) * df)
     mask = np.clip((dist - low) / taper + 1, 0, 1) * np.clip((stop - dist) / taper + 1, 0, 1)
-    return np.fft.fft(h * mask)[:len(g)] / w
+    return fft.fft(h * mask)[:len(g)] / w
 
 def reflections(td: TimeDomain, threshold: float = 0.1) -> list[tuple[float, float]]:
     """(distance m, magnitude) of every local peak of |impulse| above `threshold`, nearest first"""

@@ -8,6 +8,7 @@ is not one). For two channels of one radio (same clock and sample rate) the dela
 speed of light, which an antenna spacing turns into an angle of arrival (`angle`)."""
 import numpy as np
 
+from ..utils import fft
 from . import peaks
 
 C = 299_792_458.0
@@ -21,7 +22,7 @@ def correlation(a: np.ndarray, b: np.ndarray, phat: bool = True, oversample: int
     n = min(len(a), len(b))
     if n < 16:
         raise ValueError("a delay needs at least sixteen samples")
-    fa, fb = np.fft.fft(a[:n]), np.fft.fft(b[:n])
+    fa, fb = fft.fft(a[:n]), fft.fft(b[:n])
     cross = np.conj(fa) * fb # b = a delayed by d: fb = fa e^{-j w d}: its inverse transform peaks at +d
     if phat:
         cross = cross / np.maximum(np.abs(cross), max(1e-30 * float(np.abs(cross).max()), 1e-30)) # (1e-30 is not zero in single precision)
@@ -32,7 +33,7 @@ def correlation(a: np.ndarray, b: np.ndarray, phat: bool = True, oversample: int
         start = (n * over - n) // 2
         padded[start:start + n] = shifted
         cross = np.fft.ifftshift(padded)
-    r = np.abs(np.fft.fftshift(np.fft.ifft(cross)))
+    r = np.abs(np.fft.fftshift(fft.ifft(cross)))
     return (np.arange(n * over) - (n * over) // 2) / over, r
 
 

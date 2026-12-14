@@ -1,6 +1,7 @@
 """Cepstrum and modulation spectrum: the periodic structure of a spectrum, and of a signal's envelope"""
 import numpy as np
 
+from ..utils import fft
 from .base import About, plot
 from .frame import GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot
@@ -60,7 +61,7 @@ class Cepstrum(FreqPlot):
             return None
         y = rows.mean(axis=0).astype(np.float64) # the mean log spectrum, dB
         n = len(y)
-        c = np.fft.ifft(y - y.mean()).real[: n // 2]
+        c = fft.ifft(y - y.mean()).real[: n // 2]
         q = np.arange(n // 2) / self.source.fs # seconds: the spacing of the log spectrum's samples is 1 / (n bins in fs)
         c, q = c[2:], q[2:]
         readout = [("Quefrency", f"{fmt_time(q[0])} to {fmt_time(q[-1])}")]
@@ -76,18 +77,18 @@ class Cepstrum(FreqPlot):
         if len(x) < 256:
             return None
         if self.band_center and self.band_width: # type: ignore
-            spec = np.fft.fft(x)
+            spec = fft.fft(x)
             f = np.fft.fftfreq(len(x), 1 / fs)
             c, w = hz(self.band_center, 0) - src.cf, hz(self.band_width, 0) # type: ignore
             spec[np.abs(f - c) > w / 2] = 0
-            x = np.fft.ifft(spec)
+            x = fft.ifft(spec)
         half = bool(self.band_center) != bool(self.band_width)
         env = np.abs(x) ** 2
         mean = float(env.mean())
         if not mean > 0:
             return None
         win = np.hanning(len(env))
-        e = np.fft.rfft((env - mean) * win)
+        e = fft.rfft((env - mean) * win)
         f = np.fft.rfftfreq(len(env), 1 / fs)
         depth = 2 * np.abs(e) / np.sum(win) / mean # peak of the power ripple over its mean
         keep = (f > 0) & (f <= fs / 10)

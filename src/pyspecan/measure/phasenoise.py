@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..utils import fft
+
 
 def baseband(x: np.ndarray, fs: float, carrier: float, span: float) -> tuple[np.ndarray, float]:
     """(z, rate): `x` with the carrier at `carrier` Hz (from the center) taken to zero and only +-`span`/2 around it kept (a brick
@@ -24,11 +26,11 @@ def baseband(x: np.ndarray, fs: float, carrier: float, span: float) -> tuple[np.
     n = len(x)
     if n < 64 or not 0 < span <= fs:
         raise ValueError("a baseband needs 64 samples and a span within the sample rate")
-    spec = np.fft.fft(x)
+    spec = fft.fft(x)
     m = max(64, 2 * int(round(n * span / fs / 2)))
     k0 = int(round(carrier / fs * n))
     j = np.fft.fftfreq(m, 1 / m).astype(int) # the bins around the carrier, in the order an inverse transform takes them (0 first)
-    z = np.fft.ifft(spec[(k0 + j) % n]) * (m / n)
+    z = fft.ifft(spec[(k0 + j) % n]) * (m / n)
     rate = fs * m / n
     edge = min(m // 4, int(4 * rate / span) + 1)   # about four reciprocal bandwidths: where the brick wall has rung out
     return z[edge:m - edge].astype(np.complex128), rate
@@ -49,7 +51,7 @@ def _segments(a: np.ndarray, nfft: int, w: np.ndarray) -> np.ndarray:
     starts = np.arange(0, len(a) - nfft + 1, hop)
     seg = a[starts[:, None] + np.arange(nfft)]
     seg = seg - seg.mean(axis=1, keepdims=True)
-    return np.fft.rfft(seg * w, axis=1)
+    return fft.rfft(seg * w, axis=1)
 
 @dataclass
 class Density:

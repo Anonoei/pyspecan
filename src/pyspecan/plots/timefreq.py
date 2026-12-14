@@ -2,6 +2,7 @@
 import numpy as np
 
 from ..measure import units
+from ..utils import fft
 from .base import About, Plot, plot
 from .frame import IMAGE, Axis, Frame, Image, fmt_time
 from .parse import fmt_hz, freq_text, hz
@@ -54,7 +55,7 @@ class Scalogram(Plot):
         fmax = fs / 2
         fmin = min(max(hz(self.fmin, fs / 1000) if self.fmin else fs / 1000, 2 * fs / n), fmax / 2) # type: ignore
         fc = np.geomspace(fmin, fmax, self.rows) # type: ignore
-        X = np.fft.fft(x)
+        X = fft.fft(x)
         cols = min(self.cols, n) # type: ignore
         power = np.zeros((len(fc), cols))
         sides = {"both": (1, -1), "upper": (1,), "lower": (-1,)}[self.side] # type: ignore
@@ -72,7 +73,7 @@ class Scalogram(Plot):
                 m = max(cols, 1 << int(np.ceil(np.log2(len(k_)))))
                 Y = np.zeros(m, np.complex128)
                 Y[k_ % m] = X[k_ % n] * np.exp(-0.5 * ((k_ * df - sd * c) / sigma) ** 2) # m holds them: no index repeats
-                z = np.fft.ifft(Y)
+                z = fft.ifft(Y)
                 w = (z.real ** 2 + z.imag ** 2) * (m / n) ** 2 # on m steps across the samples
                 if m not in cells:
                     e = np.linspace(0, m, cols + 1).astype(int)

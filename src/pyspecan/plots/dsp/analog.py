@@ -2,6 +2,7 @@
 import numpy as np
 
 from ...measure import peaks
+from ...utils import fft
 from ..base import About, Plot, plot
 from ..frame import BLUE, GREEN, YELLOW, Axis, Frame, Trace
 from ..parse import fmt_hz, freq_text, hz
@@ -76,7 +77,7 @@ class AnalogDemod(Plot):
         if m.tone_hz is not None:
             readout += [("Mod freq", fmt_hz(m.tone_hz)), ("SINAD", f"{m.sinad_db:.1f} dB")]
         # the modulation's spectrum
-        S = np.abs(np.fft.rfft(d * np.hanning(len(d))))**2
+        S = np.abs(fft.rfft(d * np.hanning(len(d))))**2
         sf = np.fft.rfftfreq(len(d), 1 / afs)
         S[:3] = 0 # what is left of DC
         sdb = 10 * np.log10(np.maximum(S / max(float(S.max()), 1e-30), 1e-12))

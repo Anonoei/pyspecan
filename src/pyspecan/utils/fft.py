@@ -5,9 +5,14 @@ call `spectra` (frames already cut), `blocks` (frames at a fixed hop through a o
 given starts), or `block_power` / `mean_power` when the magnitude is all they need. The work is pysdrlib's (`pysdrlib.fft`:
 plans kept, batches, threads, a framed transform that reads the frames where they lie, numpy's own where it has no kernel).
 Nothing else in pyspecan calls an FFT on frames.
+
+`fft`, `ifft` and `rfft` are the single transforms (a whole block, a convolution), numpy's arguments: the same kernels, several
+times numpy's speed at the sizes they take.
 """
 import numpy as np
 from pysdrlib import fft as _fft
+
+fft, ifft, rfft = _fft.fft, _fft.ifft, _fft.rfft
 
 
 def _complex(x) -> np.ndarray:

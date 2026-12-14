@@ -3,6 +3,7 @@ cyclostationary features (cyclic spectrum)"""
 import numpy as np
 
 from ... import settings
+from ...utils import fft
 from ..base import About, plot
 from ..frame import (
     BLUE,
@@ -139,7 +140,7 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
         idx = np.flatnonzero(band)
         H = np.zeros(nfft, complex)
         H[idx] = sxr[idx] / srr[idx] * win(len(idx) + 2)[1:-1]
-        h = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(H)))
+        h = np.fft.fftshift(fft.ifft(np.fft.ifftshift(H)))
         main = int(np.argmax(np.abs(h)))
         h = np.roll(h, nfft // 2 - main) # the main path at 0
         db = 20 * np.log10(np.abs(h) / max(float(np.abs(h).max()), 1e-30) + 1e-12)

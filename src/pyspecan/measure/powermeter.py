@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..utils import fft
+
 
 @dataclass
 class Power:
@@ -32,9 +34,9 @@ def power(x: np.ndarray, fs: float, offset: float = 0.0, bw: float | None = None
     if not 0 < bw <= fs:
         raise ValueError(f"the bandwidth must be over 0 and at most the sample rate {fs:g} Hz")
     if bw < fs:
-        spec = np.fft.fft(x)
+        spec = fft.fft(x)
         spec[np.abs(np.fft.fftfreq(n, 1 / fs) - offset) > bw / 2] = 0.0
-        x = np.fft.ifft(spec)
+        x = fft.ifft(spec)
     p = (x.real ** 2 + x.imag ** 2) # type: ignore
     m = max(1, int(round(aperture * fs)))
     if m > 1:

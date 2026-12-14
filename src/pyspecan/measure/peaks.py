@@ -4,6 +4,7 @@ import math
 import numpy as np
 
 from .. import settings
+from ..utils import fft
 from . import windows
 
 
@@ -70,7 +71,7 @@ def interp(y: np.ndarray, i: int, circular: bool = False, log: bool = False) -> 
 
 def tone_power(x: np.ndarray) -> np.ndarray:
     """|FFT|^2 of the hann windowed `x`, bin 0 first: what the strongest tone of a block is looked for in"""
-    return np.abs(np.fft.fft(x * windows.window("hanning", len(x)))) ** 2
+    return np.abs(fft.fft(x * windows.window("hanning", len(x)))) ** 2
 
 def wrapped_hz(bins: float, n: int, fs: float) -> float:
     """The frequency of (fractional) bin `bins` of an `n` point transform, in +-fs/2"""
