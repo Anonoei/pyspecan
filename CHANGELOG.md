@@ -4,7 +4,7 @@ pyspecan is 0.x: a minor version may rename or remove things, and old names are 
 what breaks under **Breaking**, with what to use instead. Each release is tagged `vX.Y.Z` on GitHub, and the same version
 is on PyPI.
 
-## 0.9.0 (Unreleased)
+## 0.9.0 (2026-12-13)
 
 ### Highlights
 
