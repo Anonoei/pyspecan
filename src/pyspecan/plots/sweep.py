@@ -137,6 +137,8 @@ class SweepBase(FreqPlot):
     PARTIAL = False   # draws the steps measured so far while it sweeps (a line; a spectrogram adds its row when it is whole)
     TURN_ASIDE = 0.05  # [s] and on another channel, where nothing is retuned back after a turn
     TURN = 0.3     # [s] about what a turn of a sweep takes when `Steps a turn` is 0
+    TURN_ALONE = 1.0 # [s] and with no other plot waiting: a call of the radio's sweep costs a retune back (0.4 s on some),
+                     # which one step a turn would pay at every step
     RESTS = True   # PlotSet tells it whether plots that read the radio's tuning share the layout
     company = False
     shared = False # other sweeps on the radio: their turns are the blocks between its own
@@ -145,7 +147,7 @@ class SweepBase(FreqPlot):
     def update(self) -> Frame | None:
         """The frame of the block. A sweep that shares the layout, or that a controller keeps going (`source.continues`), is
         taken in turns, one a block, so it holds nothing else up: with other plots a turn of `Steps a turn` steps (every
-        other block with `Alternate`), the other plots drawing the blocks between; alone, about `TURN` seconds of steps.
+        other block with `Alternate`), the other plots drawing the blocks between; alone, about `TURN_ALONE` seconds of steps.
         While playback is stopped the controller asks for the turns left. The sweep's frame is the one of its last turn.
         With neither, it sweeps whole. "Update every" counts the turns that are this plot's"""
         if not self.enabled:
@@ -180,11 +182,12 @@ class SweepBase(FreqPlot):
         try:
             if self._job is None:
                 self._job = self.start_job()
+            length = (self.TURN_ASIDE if aside else self.TURN) if company else self.TURN_ALONE
             began = time.monotonic()
             while True:
-                self.turn(self._job, self.TURN_ASIDE if aside and company else self.TURN)
+                self.turn(self._job, length)
                 # alone, a turn goes on until it has had its time: a sweep that fits in one is whole in its first block
-                if company or self._job["at"] >= len(self._job["work"]) or time.monotonic() - began >= self.TURN:
+                if company or self._job["at"] >= len(self._job["work"]) or time.monotonic() - began >= length:
                     break
         except Exception as e: # the radio is not ours, recording, a bad span: the plot says so (not swept again to find out)
             self._job = None

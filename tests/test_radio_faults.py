@@ -73,7 +73,8 @@ def test_a_long_sweep_takes_turns_while_stopped_and_frees_the_controller():
         ctrl.start_stream()
         pid = ctrl.add_plot("Sweep")
         ctrl.set_plot(pid, "start", "90M")
-        ctrl.set_plot(pid, "stop", "190M") # 125 steps: more than one turn's
+        ctrl.set_plot(pid, "stop", "110M") # 25 steps, a few of these turns
+        ctrl.plots.get(pid).TURN_ALONE = 0.3
         ctrl.command("next")
         progress, end = [], time.monotonic() + 60
         while time.monotonic() < end:
