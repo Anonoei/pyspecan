@@ -4,6 +4,7 @@ from collections import deque
 import numpy as np
 
 from ..measure import peaks
+from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import BLUE, GREEN, LINE, RED, SCATTER, YELLOW, Axis, Frame, Marker, Table, TableRow, Trace, fmt_time
 from .freq import FreqPlot
@@ -52,7 +53,7 @@ class PeakTrack(FreqPlot):
         rows = self.psd_rows(RT, smooth=False)
         if not len(rows):
             return
-        y = rows.mean(axis=0)
+        y = mean_db(rows)
         f = np.asarray(self.bin_freqs(len(y)))
         found = []
         for i in peaks.find_peaks(y, int(self.peaks), excursion_db=float(self.excursion)): # type: ignore

@@ -3,6 +3,7 @@ from collections import deque
 
 import numpy as np
 
+from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import BLUE, GREEN, LINE, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot
@@ -47,7 +48,7 @@ class FloorTrend(FreqPlot):
         rows = self.psd_rows(RT, smooth=False)
         if not len(rows):
             return
-        y = rows.mean(axis=0)
+        y = mean_db(rows)
         self._t += self.stream_step()
         if self._log.maxlen != int(self.depth): # type: ignore
             self._log = deque(self._log, maxlen=int(self.depth)) # type: ignore

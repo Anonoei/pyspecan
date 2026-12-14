@@ -20,6 +20,11 @@ Every plot, by the category pickers list it under (*italic*: with RPPS, see [DSP
 | Channel and signal analysis | *Network Analyzer*, *Impulse Response*, *Cyclic Spectrum*, *Waveform ID*, *Hopping*, *Bursts* |
 | Decoding | *Signal Profile*, *Frame Raster*, *Decode* |
 
+Where a plot averages spectra (frames into a row, a block's frames into the trace markers read) it averages **power** and shows
+the result in dB. Averaging the dB values instead would read noise about 2.5 dB low. Two plots are exceptions: Cepstrum works on the
+mean log spectrum by definition, and Spur Finder averages a block in dB so that one frame still holding a line from the block
+before does not make it count as there.
+
 ## Spectrum
 
 - PSD: four analyzer traces, each clear/write, average, max hold, min hold, view or blank, a marker trace, detector, a

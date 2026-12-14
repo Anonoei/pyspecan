@@ -2,6 +2,7 @@
 import numpy as np
 
 from ..measure import iqquality
+from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import GREEN, RED, YELLOW, Axis, Frame, Marker, Trace
 from .freq import FreqPlot
@@ -40,7 +41,7 @@ class IQQuality(FreqPlot):
         x = x[: 1 << (len(x).bit_length() - 1)] # a power of two: the spectrum's bins are exact
         tone = self.mode == MODES[1] # type: ignore
         q = iqquality.tone(x) if tone else iqquality.blind(x)
-        y = rows.mean(axis=0)
+        y = mean_db(rows)
         f = self.bin_freqs(len(y))
         fs, cf = self.source.fs, self.source.cf
         readout = [("DC offset", f"{q.dc.real:+.4f} {q.dc.imag:+.4f}j ({q.dc_dbfs:.1f} dBFS)"),

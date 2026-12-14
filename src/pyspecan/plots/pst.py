@@ -1,6 +1,7 @@
 import numpy as np
 
 from ..measure import poi
+from ..measure.dual import mean_db
 from ..utils import matrix
 from .base import About, plot
 from .frame import IMAGE, LINE, RED, YELLOW, Axis, Frame, Image, Trace, fmt_time
@@ -140,7 +141,7 @@ class PST(DensityMixin, FreqPlot):
         raw = self.psd_rows(RT, smooth=False)
         if not len(raw):
             return None
-        self.last = raw.mean(axis=0) # what markers measure
+        self.last = mean_db(raw) # what markers measure
         rows = self.smooth(raw)
         btm, top = self.y_range(rows)
         data = self._histogram(rows, btm, top)

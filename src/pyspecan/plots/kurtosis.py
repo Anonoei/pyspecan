@@ -4,6 +4,7 @@ from collections import deque
 import numpy as np
 
 from ..measure import kurtosis, units
+from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import GREEN, RED, Axis, Band, Frame, Trace
 from .freq import FreqPlot
@@ -64,7 +65,7 @@ class SpectralKurtosis(FreqPlot):
         over = sk > float(self.sigmas) * sigma # type: ignore
         f = np.asarray(self.bin_freqs(len(sk)))
         fmin, fmax = self.source.freq_range()
-        live = rows.mean(axis=0)
+        live = mean_db(rows)
         lo, hi = float(live.min()), float(live.max())
         pad = max(3.0, 0.1 * (hi - lo))
         top = float(max(sk.max(), 1.0)) * 1.1

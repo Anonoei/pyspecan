@@ -113,6 +113,7 @@ is on PyPI.
 - A radio on a server that wasn't started with `--allow-tx` can't transmit for the Network and Loopback plots: they say so, and the server guide too.
 
 #### Display
+- Spectra are averaged in power everywhere (RT Spectrogram rows, the rt framing of the 3D and surface spectrograms, Persistence's marker trace and the plots that average a block's frames): noise reads about 2.5 dB higher there than before, and agrees with the PSD plot.
 - tk: the crosshair follows the pointer without the plot being drawn again, a scope's older sweeps draw faster, and a very narrow image keeps its tick labels (its y title and level scale make way).
 - On an upright phone **+ Add plot** is a **+**, in the toolbar's first row.
 - A phone on its side and a narrow touch screen (up to 900 px) get the web page's one-plot layout; on its side a phone also gives the measurement bar's and readouts' height to the plot.

@@ -4,6 +4,7 @@ from collections import deque
 
 import numpy as np
 
+from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import BLUE, GREEN, IMAGE, LINE, RED, THREE_D, YELLOW, Axis, Frame, Image, Levels, Surface, Trace, fmt_time
 from .freq import FreqPlot
@@ -268,7 +269,7 @@ class RTSPG(_Spectrogram):
 
     def raw_rows(self):
         rows = self.psd_rows(RT, smooth=False)
-        return rows.mean(axis=0, keepdims=True) if len(rows) else rows
+        return mean_db(rows)[None] if len(rows) else rows
 
 @plot("3D Spectrogram")
 class SPG3D(LevelRange, FreqPlot):
@@ -343,7 +344,7 @@ class SPG3D(LevelRange, FreqPlot):
         raw = self.psd_rows(self.framing, smooth=False, last=self.framing == SWEPT) # swept uses one frame
         if not len(raw):
             return None
-        self.last = last = raw[-1] if self.framing == SWEPT else raw.mean(axis=0)
+        self.last = last = raw[-1] if self.framing == SWEPT else mean_db(raw)
         x, y = self.reduced(self.smooth(last), self.points)
         if self.rows and len(self.rows[0][1]) != len(y): # the fft size changed
             self.rows.clear()
@@ -408,7 +409,7 @@ class SurfaceSpectrogram(LevelRange, FreqPlot):
         raw = self.psd_rows(self.framing, smooth=False, last=self.framing == SWEPT) # swept uses one frame
         if not len(raw):
             return None
-        self.last = last = raw[-1] if self.framing == SWEPT else raw.mean(axis=0)
+        self.last = last = raw[-1] if self.framing == SWEPT else mean_db(raw)
         _, y = self.reduced(self.smooth(last), self.points)
         if self.rows and len(self.rows[0]) != len(y):
             self.rows.clear()

@@ -2831,7 +2831,7 @@ def test_delta_spectrogram_shows_what_appeared_and_what_went():
     d = np.asarray(p._rows, dtype=np.float32)
     k = int(np.argmin(np.abs(np.asarray(p.bin_freqs(d.shape[1])) - 100e3)))
     col = d[:, k] # oldest first: blocks 1..11 deltas; the burst on (block 4) is up, off (block 7) is down
-    assert col.max() > 15 and col.min() < -15 and np.abs(col).argmax() in (np.argmax(col), np.argmin(col))
+    assert col.max() > 15 and col.min() < -10 and np.abs(col).argmax() in (np.argmax(col), np.argmin(col))
     steady = d[:, int(np.argmin(np.abs(np.asarray(p.bin_freqs(d.shape[1])) + 200e3)))]
     assert np.abs(steady[2:]).max() < 6 # a steady tone does not change
     frames[-1].to_dict()

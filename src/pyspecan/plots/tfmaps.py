@@ -7,6 +7,7 @@ has gone still leaves its mark; `Occupancy Map` shows the share of the block's f
 """
 import numpy as np
 
+from ..measure.dual import mean_db
 from .base import About, plot
 from .frame import GREEN, IMAGE, LINE, Axis, Marker, Trace, fmt_time
 from .parse import fmt_hz, freq_text, hz
@@ -37,7 +38,7 @@ class _Cached:
 
     def mean_row(self) -> np.ndarray | None:
         rows = self.psd_rows(RT, smooth=False) # type: ignore
-        return rows.mean(axis=0) if len(rows) else None
+        return mean_db(rows) if len(rows) else None
 
 
 @plot("Spectrogram Slices")
