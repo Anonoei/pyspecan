@@ -1,5 +1,6 @@
 import numpy as np
 
+from .. import settings
 from ..measure import poi
 from ..measure.dual import mean_db
 from ..utils import matrix
@@ -33,7 +34,7 @@ class PST(DensityMixin, FreqPlot):
     FEATURES = frozenset({IMAGE, LINE})
     SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": "auto", "auto": 0.0}) + (
         SETTING_CMAP.with_(default="hot"),
-        Setting("x", "Width", "int", default=0, min=0, max=8192, help="histogram x pixels (0: one per FFT bin)", group="Display", advanced=True),
+        Setting("x", "Width", "int", default=0, min=0, max=8192, help=f"histogram x pixels (0: one per FFT bin, at most {settings.pst.MAX_WIDTH})", group="Display", advanced=True),
         Setting("y", "Height", "int", default=600, min=16, max=4096, help="histogram y pixels", group="Display", advanced=True),
         Setting("style", "Style", "select", default="vector", options=("vector", "dot"), reset=True,
                 help="vector joins neighbouring bins, dot plots only the bins", group="Display", advanced=True),
@@ -68,16 +69,16 @@ class PST(DensityMixin, FreqPlot):
     def _histogram(self, rows, btm, top):
         """What is lit by this block shows at full brightness and goes dark the moment it stops. Where it was lit
         earlier it shows as a dimmer ghost of the same colours"""
-        width = self.x or rows.shape[-1]
+        width = self.x or min(rows.shape[-1], settings.pst.MAX_WIDTH) # (more columns than a plot has pixels only cost)
         build = matrix.cvec if self.style == "vector" else matrix.dot
-        mat = build(width, self.y, rows.T, top, btm).astype(np.float32)
-        mat /= len(rows) # probability that a frame passes through the pixel, so block size does not matter
-        # a fixed, logarithmic map of probability to colour: the colours mean the same thing every block
-        # (no flicker), and a noise floor spread over many pixels is as visible as a carrier on a few
-        new = np.log1p(mat * self.contrast)
-        new *= 1.0 / np.log1p(self.contrast)
-        np.minimum(new, 1.0, out=new)
-        key = (mat.shape, btm, top)
+        hits = build(width, self.y, rows.T, top, btm) # frames through each pixel: 0 to all of them
+        # a fixed, logarithmic map of the probability a frame passes through a pixel to colour, so block size does not
+        # matter: the colours mean the same thing every block (no flicker), and a noise floor spread over many pixels is
+        # as visible as a carrier on a few. Read from a table, a value a count: far fewer than there are pixels
+        colour = np.log1p(np.arange(len(rows) + 1, dtype=np.float32) / len(rows) * self.contrast)
+        colour *= 1.0 / np.log1p(self.contrast)
+        new = np.minimum(colour, 1.0).take(hits)
+        key = (hits.shape, btm, top)
         if key != self._key or self._seen is None: # axes moved, history no longer lines up
             self._key = key
             self._seen = new.copy()
@@ -88,7 +89,7 @@ class PST(DensityMixin, FreqPlot):
             np.maximum(self._seen, new, out=self._seen)
         if self.ghost <= 0:
             return (new * 255.0).astype(np.uint8)
-        shown = np.where(mat > 0, new, self._seen * self.ghost)
+        shown = np.where(hits > 0, new, self._seen * self.ghost)
         return (shown * 255.0).astype(np.uint8)
 
     def build_traces(self, raw):

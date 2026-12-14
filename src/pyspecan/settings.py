@@ -124,6 +124,9 @@ class measure: # plots.measure
 class pulse: # plots.pulse
     MAX_ROWS = 40
 
+class pst: # plots.pst
+    MAX_WIDTH = 1024 # histogram columns at most, unless Width asks for more
+
 class reduce: # plots.reduce
     COLS = 500 # screen columns: traces longer than 2 * COLS points are drawn as a min / max envelope
     IMAGE_ROWS = 512 # image rows drawn at most (rows beyond are max-pooled)
