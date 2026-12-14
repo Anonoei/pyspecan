@@ -238,10 +238,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
         from ..plots import instrument
         with self.lock:
             m = self.model
-            fs = m.get_fs()
-            model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
-                     "sweep": m.get_sweep_samples() / fs * 1000.0}
             sink = self.sink
+            model = {"nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap()}
+            if sink.ready(): # with no file or radio open there is no tuning: what stands in for it would be recalled onto one
+                fs = m.get_fs()
+                model.update(fs=fs, cf=m.get_cf(), sweep="auto" if m.sweep_auto else m.get_sweep_samples() / fs * 1000.0)
             if isinstance(sink, SinkLive):
                 # the radio's controls, but not the total gain (the stages say it) and not bias-T (power out of the connector is never a surprise)
                 model["radio"] = {o["key"]: o["value"] for o in sink.status()["options"]
@@ -265,7 +266,10 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
                         self.setting(key, d["model"][key])
                     except Exception as e:
                         problems.append(f"{key}: {e}")
-            for key, value in sorted((d["model"].get("radio") or {}).items(), key=lambda kv: radio_options.apply_order(kv[0])) if self.sink.RADIO else ():
+            saved = d["model"].get("radio") or {}
+            for key, value in sorted(saved.items(), key=lambda kv: radio_options.apply_order(kv[0])) if self.sink.RADIO else ():
+                if key == "lo_offset" and saved.get("set:ddc") is False and not value:
+                    continue # no offset and no converter to shift with: there is nothing to set
                 try:
                     self.setting(f"radio:{key}", value)
                 except Exception as e:

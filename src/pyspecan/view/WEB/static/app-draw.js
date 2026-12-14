@@ -670,15 +670,18 @@ function drawAxis3d(ctx, axis, ox, oy, W, H, out) {
     const frontY = backY === ya ? yb : ya, frontX = backX === xa ? xb : xa;
     const fx = fmtXOf(axis, xa, xb, false), fy = axis.yfmt === "freq" ? fmtHz : fmtNum;
     ctx.textAlign = "center";
+    // an axis seen end on (a camera looking along it) has no room: its labels would be on top of each other
+    const seen = (a, b) => { const p = P(...a), q = P(...b); return Math.hypot(q[0] - p[0], q[1] - p[1]) > 40; };
+    const xSeen = seen([xa, frontY, za], [xb, frontY, za]), ySeen = seen([frontX, ya, za], [frontX, yb, za]), zSeen = seen([backX, backY, za], [backX, backY, zb]);
     for (let k = 0; k <= 4; k += 2) {
         const x = xa + (k / 4) * (xb - xa), p = P(x, frontY, za);
-        ctx.fillText(fx(x), p[0], p[1] + 14);
+        if (xSeen) ctx.fillText(fx(x), p[0], p[1] + 14);
         const y = ya + (k / 4) * (yb - ya), q = P(frontX, y, za);
-        ctx.fillText(fy(y), q[0] + (q[0] > x0 + w / 2 ? 18 : -18), q[1] + 12);
+        if (ySeen) ctx.fillText(fy(y), q[0] + (q[0] > x0 + w / 2 ? 18 : -18), q[1] + 12);
         const z = za + (k / 4) * (zb - za), t = P(backX, backY, z);
-        ctx.fillText(fmtNum(z), t[0] + (t[0] > x0 + w / 2 ? 22 : -22), t[1] + 4);
+        if (zSeen) ctx.fillText(fmtNum(z), t[0] + (t[0] > x0 + w / 2 ? 22 : -22), t[1] + 4);
     }
-    if (axis.ylabel) { const q = P(frontX, (ya + yb) / 2, za); ctx.fillText(axis.ylabel, q[0] + (q[0] > x0 + w / 2 ? 40 : -40), q[1] + 26); }
+    if (axis.ylabel && ySeen) { const q = P(frontX, (ya + yb) / 2, za); ctx.fillText(axis.ylabel, q[0] + (q[0] > x0 + w / 2 ? 40 : -40), q[1] + 26); }
     if (axis.surface) drawSurface(ctx, axis.surface, P);
     // bands lie on the floor
     for (const b of axis.bands || []) {

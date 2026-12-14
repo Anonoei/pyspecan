@@ -1,4 +1,6 @@
 # pyspecan
+<img src="https://raw.githubusercontent.com/Anonoei/pyspecan/main/docs/assets/logo.svg" alt="pyspecan logo" width="96" align="right">
+
 A spectrum and signal analyzer for streaming radios and IQ playback, in your browser, on your desktop or in a terminal.
 
 - **Your radio, here or across the network:** HackRF, RTL-SDR, USRP, bladeRF, or a recording with no hardware at all.

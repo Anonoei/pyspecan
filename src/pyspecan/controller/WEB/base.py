@@ -8,12 +8,13 @@ import asyncio
 import json
 import pathlib
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ...model.model import Model
 from ...model.sink.file import SinkFile
-from ...plots import PLOTS, colormap
+from ...plots import PLOTS, colormap, parse
 from ...plots.drag import TOOLS
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args
@@ -32,6 +33,12 @@ def args_ctrl(parser):
     ctrl.add_argument("--root", default=None, help="restrict the browser's file picker to this directory")
     return ctrl
 
+def same_origin(origin: str | None, host: str) -> bool:
+    """May a websocket with this Origin header talk to the server it reached as `host`? A browser always says where the page
+    that opens one came from, and any page can open one: only pyspecan's own may (a script sends none). The host is compared,
+    not the port, which a proxy's `Host` header may leave out"""
+    return origin is None or urlsplit(origin).hostname == urlsplit(f"//{host}").hostname
+
 class Controller(_Controller):
     """WEB Controller"""
     FEATURES = {LINE, SCATTER, IMAGE, THREE_D} # 3d: drawn by the page (app-draw.js), turned with the mouse
@@ -42,6 +49,8 @@ class Controller(_Controller):
         self.root = pathlib.Path(kwargs["root"]).resolve() if kwargs.get("root") else None
         if self.root is not None and not kwargs.get("record_dir"):
             self.record_dir = self.root # recordings land where the browser can open them
+        # start up is over: what was named until now was the operator's, what comes from a page stays under --root
+        parse.restrict(self.root)
 
         self._worker = ThreadPoolExecutor(1, thread_name_prefix="ws-message") # messages wait for the lock here, not in the shared pool
         self.ws = WebSocketManager(self)
@@ -59,12 +68,20 @@ class Controller(_Controller):
 
         @app.websocket("/ws")
         async def websocket_endpoint(websocket: WebSocket):
-            client_id = await self.ws.connect(websocket)
+            if not same_origin(websocket.headers.get("origin"), websocket.headers.get("host", "")):
+                self.log.warning("refused a websocket from a page of another origin: %s", websocket.headers.get("origin"))
+                await websocket.close(code=1008)
+                return
+            client_id = await self.ws.connect(websocket, joining=True)
             try:
                 # the state takes the lock, and asks the radio: never on the event loop, where a radio that does not answer
                 # would stop the page and every other client with it
-                state = await asyncio.get_running_loop().run_in_executor(self._worker, self.state_message, True)
-                await self.ws.send(client_id, state)
+                for _ in range(3): # something changed while it was built: built again, so the change is not lost
+                    seen = self.ws.states
+                    state = await asyncio.get_running_loop().run_in_executor(self._worker, self.state_message, True)
+                    if seen == self.ws.states:
+                        break
+                await self.ws.join(client_id, state)
                 while client_id in self.ws.clients: # a failed send drops the client
                     msg = json.loads(await websocket.receive_text())
                     if msg.get("type") == "ack":

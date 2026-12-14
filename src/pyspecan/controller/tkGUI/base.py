@@ -114,6 +114,11 @@ class Controller(_Controller):
         # including one that closes the window. Don't re-enter, and ignore widgets that went away.
         self._polling = True
         try:
+            shown = set(self.panels.panes)
+            if shown and shown != set(self.plots.visible()): # a preset or a recalled state (also over SCPI) changed the plots
+                self.panels.keep.clear()
+                self.panels.rebuild()
+                self._dirty = True
             with self._queue_lock:
                 queued = list(self._queue)
                 self._queue.clear()
@@ -128,11 +133,17 @@ class Controller(_Controller):
                 self.refresh() # the radio was retuned elsewhere, or went away
             else:
                 self.draw_tb()
-            self._poll_id = self.view.root.after(settings.tkgui_base.POLL, self._poll)
         except tk.TclError:
             if self.running:
                 raise
+        except Exception as e: # said, and the next poll is still made
+            self.report_error("drawing failed", e)
         finally:
+            if self.running:
+                try:
+                    self._poll_id = self.view.root.after(settings.tkgui_base.POLL, self._poll)
+                except tk.TclError: # the window was closed in the middle
+                    pass
             self._polling = False
             deferred, self._deferred = self._deferred, []
             for fn in deferred:

@@ -45,7 +45,7 @@ def options(sink) -> list[Control]:
 
 
 # what a control depends on is set before it when a state is recalled: the channels, then a stage (which only takes in manual mode)
-APPLY_ORDER = {"channel": 0, "pair": 1, "gain_mode": 2, "headroom_db": 3}
+APPLY_ORDER = {"channel": 0, "pair": 1, "gain_mode": 2, "headroom_db": 3, "set:ddc": 4, "lo_offset": 5} # (the offset needs the converter on)
 
 
 def apply_order(key: str) -> int:

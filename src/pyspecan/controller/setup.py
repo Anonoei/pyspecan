@@ -19,7 +19,7 @@ from ..plots.parse import fmt_hz
 if TYPE_CHECKING:
     from .host import Host
 
-CONTROL_WORDS = {"local": "on the pyspecan server", "controlling": "controlling it", "watching": "watching it", "none": "no radio"}
+CONTROL_WORDS = {"controlling": "controlling it", "watching": "watching it", "none": "no radio"}
 
 
 def _option(radio: dict | None, key: str):
@@ -48,7 +48,7 @@ def chain(c: "Host", radio: dict | None = None) -> list[dict]:
             front.append(f"LO offset {_option(radio, 'lo_offset')} Hz")
         if _option(radio, "ppm") not in (None, 0, 0.0, "0"):
             front.append(f"reference {_option(radio, 'ppm')} ppm")
-        source = [str(radio.get("device", "")), CONTROL_WORDS.get(radio.get("control", ""), ""), f"antenna {antenna}" if antenna else ""]
+        source = [str(radio.get("device", "")), f"on {c.HERE}" if radio.get("control") == "local" else CONTROL_WORDS.get(radio.get("control", ""), ""), f"antenna {antenna}" if antenna else ""]
         front_target = "radio"
     elif isinstance(sink, SinkFile):
         path = sink.get_path()
@@ -97,7 +97,9 @@ def measurement(c: "Host", pid: str | None = None) -> list[dict]:
     plot = c.plots.get(pid) if pid is not None and pid in c.plots.plots else None
     if plot is not None:
         have = plot.settings()
-        if "rbw" in have and hasattr(plot, "bin_rbw"):
+        if "rbw" in have and hasattr(plot, "span_rbw"): # Zero Span: a filter's width, not an FFT's
+            out.append({"name": "RBW", "value": fmt_hz(plot.span_rbw()), "field": "rbw", "scope": "plot"})
+        elif "rbw" in have and "window" in have and hasattr(plot, "bin_rbw"):
             try:
                 rbw = fmt_hz(plot.bin_rbw())
             except ValueError: # a Sweep's segments may each have their own

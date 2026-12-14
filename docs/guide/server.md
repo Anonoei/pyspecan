@@ -85,7 +85,8 @@ journalctl -u pyspecan -f
 ## Who can reach it
 
 **There is no login.** Whoever can open the page can retune the radio, start and stop recordings and browse and open the files under
-`--root` (without it, every directory and file the service's user can read). Choose how it is exposed:
+`--root` (without it, every directory and file the service's user can read). A web page from somewhere else open in the
+same browser can't: the websocket refuses another origin (a proxy in front has to pass `Host` through). Choose how it is exposed:
 
 - **Only this machine** (`--host 127.0.0.1`, the default), reached with an SSH tunnel: `ssh -L 8000:127.0.0.1:8000 pi`,
   then http://127.0.0.1:8000. Nothing else to set up.

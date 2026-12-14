@@ -9,7 +9,6 @@ import html
 import json
 import platform
 from datetime import datetime, timezone
-from importlib import metadata
 
 from .judge import K, Result, overall
 
@@ -22,11 +21,9 @@ NOTICE = ("A self-verification record. The requirements are the ones entered wit
 def environment() -> dict:
     """What produced the report: the versions of pyspecan, numpy and python"""
     import numpy
-    try:
-        version = metadata.version("pyspecan")
-    except metadata.PackageNotFoundError:
-        version = "unknown"
-    return {"pyspecan": version, "numpy": numpy.__version__, "python": platform.python_version()}
+
+    from .. import __version__  # not the installed metadata: the executable has none, an editable install's may be old
+    return {"pyspecan": __version__, "numpy": numpy.__version__, "python": platform.python_version()}
 
 def digest(body: dict) -> str:
     """The SHA-256 of the report's content (everything but the digest), as canonical json"""

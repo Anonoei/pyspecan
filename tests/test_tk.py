@@ -586,3 +586,14 @@ def test_a_narrow_image_gives_up_its_title_and_level_scale(app):
         fig.set_size_inches(width / fig.dpi, 5)
         pane._on_resize()
         assert scale.get_visible() == wide and pane.plotter.ax(0).ax.yaxis.label.get_visible() == wide
+
+
+def test_a_preset_that_changes_the_plots_and_a_radio_closed_keep_the_window_drawing(app):
+    ctrl = app[0] if isinstance(app, tuple) else app
+    ctrl.recall_preset("Spectrum and waterfall")
+    ctrl._poll()
+    assert set(ctrl.panels.panes) == set(ctrl.plots.visible())
+    pid = ctrl.add_plot("Zero Span")
+    ctrl.panels.selected = pid
+    ctrl.draw_measurement()
+    assert "RBW" in ctrl.view.lbl_meas.cget("text")

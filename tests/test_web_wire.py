@@ -298,3 +298,38 @@ def test_the_full_frame_is_left_out_when_every_client_takes_the_lean_one():
     assert full is not None and lean is None # the first: there is no lean one yet
     full, lean = enc.encode(frames, {}, full=False)
     assert full is None and lean is not None
+
+
+def test_only_pages_of_the_same_host_open_the_websocket():
+    from pyspecan.controller.WEB.base import same_origin
+    assert same_origin(None, "127.0.0.1:8000") # a script
+    assert same_origin("http://127.0.0.1:8000", "127.0.0.1:8000")
+    assert same_origin("https://sdr.example", "sdr.example")
+    assert same_origin("http://[::1]:8000", "[::1]:8000")
+    assert not same_origin("http://evil.example", "127.0.0.1:8000")
+    assert not same_origin("null", "127.0.0.1:8000")
+
+
+def test_a_client_that_is_joining_gets_nothing_before_its_state():
+    class Socket:
+        def __init__(self):
+            self.got = []
+        async def accept(self):
+            pass
+        async def send_bytes(self, data):
+            self.got.append(data)
+
+    async def run():
+        ws = WebSocketManager(type("P", (), {"log": logging.getLogger("t")})())
+        socket = Socket()
+        client = await ws.connect(socket, joining=True)
+        assert not ws.ready()
+        await ws.broadcast(b"frame", frame=True, seq=1)
+        await ws.broadcast(b"news")
+        await ws.join(client, b"state")
+        await ws.broadcast(b"next")
+        await ws.drain()
+        assert socket.got == [b"state", b"next"]
+        ws.disconnect(client)
+
+    asyncio.run(run())

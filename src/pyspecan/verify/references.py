@@ -34,6 +34,8 @@ def load(path) -> dict[str, "PulseReference"]:
         raise ValueError(f"{path}: expected an object of bands (A, B, C/D) to {{\"ref_prf\", \"points\"}}")
     out = {}
     for band, spec in raw.items():
+        if band not in CISPR_QP_PULSE:
+            raise ValueError(f"{path}: no band {band!r}: the bands are {', '.join(CISPR_QP_PULSE)}")
         try:
             points = tuple((float(r), float(db), float(tol)) for r, db, tol in spec["points"])
             ref = float(spec["ref_prf"])

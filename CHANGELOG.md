@@ -134,6 +134,10 @@ is on PyPI.
 - `--list` said 0 Hz for a hosted radio.
 - The console's `trigrec` command always failed.
 
+#### Security
+- Any web page open in your browser could drive a pyspecan it could reach, over its websocket. Only pyspecan's own page may now; a reverse proxy must pass `Host` through.
+- The correction table settings (`antenna`, `transducer`, `enr`) read files outside `--root`, and quoted them in the error.
+
 #### Standalone executable
 - It had no radio drivers: no radio could be opened.
 

@@ -291,7 +291,7 @@ class FreqPlot(Plot):
         else:
             peak, floor = float(finite.max()), noise_floor(finite)
             if link is not None:
-                peak, floor = link.extremes(self, (key, self.unit), peak, floor)
+                peak, floor = link.extremes(self, (key, getattr(self, "unit", None)), peak, floor)
         if held is not None:
             floor_off = floor < held - 10 * div # the floor went under the bottom: fit again, lower too
             if not floor_off and not peak > held:
@@ -309,7 +309,8 @@ class FreqPlot(Plot):
     def level_key(self) -> int | None:
         """What decides whether another plot's levels compare with this one's: a density does whatever the RBW, a
         power reads higher with a wider one, so plots linked with different RBWs each find their own auto ref level"""
-        return None if units.is_density(self.unit) else self.plot_nfft()
+        unit = getattr(self, "unit", None) # (FFT has none)
+        return None if unit is not None and units.is_density(unit) else self.plot_nfft()
 
     def y_range(self, values) -> tuple[float, float]:
         top = self.resolve_ref(values)

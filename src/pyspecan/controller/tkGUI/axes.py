@@ -108,7 +108,7 @@ class AxesMixin(Host):
                 mpl_ax.set_box_aspect(1)
             if not ax.image:
                 mpl_ax.locator_params(axis="x", nbins=5)
-                mpl_ax.locator_params(axis="y", nbins=8)
+                mpl_ax.locator_params(axis="y", nbins=4 if ax.projection == "3d" else 8) # (3d: slanted, the labels run into each other)
         self.plotter.canvas.draw()
         self.canvas_widget = widget = tk_canvas.get_tk_widget()
         widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -191,7 +191,7 @@ class AxesMixin(Host):
             az, el = CAMERAS[ax.camera]
             mpl.ax.view_init(elev=el, azim=math.degrees(math.atan2(-math.cos(math.radians(az)), -math.sin(math.radians(az))))) # type: ignore
         if ax.ylabel:
-            mpl.ax.set_ylabel(ax.ylabel)
+            mpl.ax.set_ylabel(ax.ylabel, fontsize="small" if len(self.plotter.fig.axes) > 2 else "medium") # type: ignore[union-attr]
         if self.lim.setdefault(i, {}).get("yfmt") != ax.yfmt:
             self.lim[i]["yfmt"] = ax.yfmt
             if ax.yfmt == "log10":
@@ -432,8 +432,8 @@ class AxesMixin(Host):
     def _y_ticks(self, ax: Axis, mpl):
         """What to do with the y ticks when the y range changes: a tick at every division, labeled where there is
         room (a scrolling image's rows keep matplotlib's)"""
-        if ax.image is not None and ax.ymin is None:
-            return None
+        if ax.projection == "3d" or ax.image is not None and ax.ymin is None:
+            return None # (3d: slanted, a tick a division runs into the next, matplotlib's few are kept)
         return lambda lo, hi: self._div_ticks(mpl.ax.yaxis, lo, hi, mpl.ax.get_window_extent().height, 20)
 
     @staticmethod

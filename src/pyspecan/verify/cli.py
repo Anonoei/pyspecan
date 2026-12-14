@@ -4,6 +4,8 @@ import json
 import pathlib
 import sys
 
+from pysdrlib.err import Error as PysdrlibError
+
 from . import CHECKS, references, report, selftest, traceability
 
 
@@ -76,6 +78,6 @@ def main(argv=None) -> int:
         rep = report.loads(pathlib.Path(args.report).read_text(encoding="utf-8"))
         print(f"digest matches: {rep['overall']}, {len(rep['results'])} results, {rep['date']}")
         return 0
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, PysdrlibError) as e: # (no such radio is an error, not a failed check)
         print(f"error: {e}", file=sys.stderr)
         return 2

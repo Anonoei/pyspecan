@@ -174,6 +174,8 @@ class SinkLive(Sink):
     def draw_gains(self):
         m = self.ctrl.model.sink
         v = self.ctrl.view.sink
+        if set(m.rx_stages()) != set(v.cl_stage_vars): # another radio, or none
+            return self.build_stages() # (which draws them)
         g = m.get_rx()
         v.cl_var_rx.set("" if g is None else f"{g:.2f}")
         for name, var in v.cl_stage_vars.items():

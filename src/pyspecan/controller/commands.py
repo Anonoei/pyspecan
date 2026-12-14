@@ -131,11 +131,16 @@ class CommandMixin(Host):
         reference level again. Returns what it did"""
         with self.lock:
             self._need_tunable()
+            cf, half = self.sink.get_cf(), self.sink.get_fs() / 2
             for p in ([pid] if pid else list(self.plots.visible())):
                 frame = self.latest.get(p)
                 for axis in (frame.axes if frame else ()):
                     for tr in axis.traces:
                         if axis.xfmt != "freq" or axis.projection != "2d" or len(tr.y) < 2 or (tr.x is None and axis.xmin is None):
+                            continue
+                        # an offset or baseband axis (Phase Noise, Analog Demod) is not where the signal is on the air
+                        sweeps = hasattr(self.plots.get(p), "ranges")
+                        if not sweeps and (axis.xlog or axis.xmin is None or axis.xmin > cf or axis.xmax < cf - half / 2): # type: ignore[operator]
                             continue
                         y = np.asarray(tr.y, float)
                         if not np.isfinite(y).any():
