@@ -114,6 +114,12 @@ class TraceMixin:
             out["t1_mode"] = AVERAGE # an average then was of the live trace
         return super().migrate(out) # type: ignore
 
+    def restart_trace(self, i: int):
+        """Start trace `i` (from 0) over: a hold or an average begins again with the next row"""
+        if not 0 <= i < self.N_TRACES:
+            raise ValueError(f"trace is 1 to {self.N_TRACES}")
+        self._traces[i] = _TraceState()
+
     def reset_traces(self):
         self._traces = [_TraceState() for _ in range(self.N_TRACES)]
 

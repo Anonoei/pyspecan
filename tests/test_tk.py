@@ -19,7 +19,9 @@ from pyspecan.view.view import GetView
 def app(tmp_path):
     path = tmp_path / "capture.cf32"
     t = np.arange(20000) / 10000
-    with_band(np.exp(2j*np.pi*1000*t), 10000, 1000, 1500).astype(np.complex64).tofile(path)
+    x = with_band(np.exp(2j*np.pi*1000*t), 10000, 1000, 1500)
+    rng = np.random.default_rng(0) # a floor, as a capture has: rpps' survey finds nothing in a noiseless short block
+    (x + 1e-3*(rng.standard_normal(len(x)) + 1j*rng.standard_normal(len(x)))).astype(np.complex64).tofile(path)
     kw = dict(path=str(path), fmt="cf32", Fs="10k", nfft=256)
     model = GetModel(Sink.FILE)(**kw)
     try:
@@ -323,7 +325,8 @@ def test_clicking_a_found_signal_selects_it(app):
              and any(b.edit and not b.owner for b in pane.keep["frame"].axes[0].bands))
     box = next(b for b in pane.keep["frame"].axes[0].bands if b.edit and not b.owner)
     centre = (box.lo + box.hi) / 2
-    level = (box.ylo + box.yhi) / 2
+    ax = pane.keep["frame"].axes[0] # the part of the box on screen (a noiseless capture's floor keeps the tone over the top)
+    level = (max(box.ylo, ax.ymin) + min(box.yhi, ax.ymax)) / 2
     _mouse(pane, "button_press_event", centre, level)
     _mouse(pane, "button_release_event", centre, level) # a click: nothing moved
     assert abs(float(app.plots.globals["dsp_freq"]) - centre) < 1.0
@@ -365,7 +368,7 @@ def test_settings_sections_link_and_globals(app):
     insp = app.panels.inspector
     assert insp.pid == spg
     sections = [b.cget("text") for b in _find(insp.view.body, ttk.Button)]
-    assert "▾ Level" in sections and "▾ Processing" in sections and "▸ Advanced" not in sections # spectrogram has no advanced
+    assert "▾ Level" in sections and "▾ Processing" in sections and "▸ Expert" not in sections # spectrogram has none
     picker = next(c for c in _find(insp.view.body, ttk.Combobox) if "none" in c.cget("values"))
     picker.set(next(v for v in picker.cget("values") if v.startswith(psd)))
     picker.event_generate("<<ComboboxSelected>>")
@@ -492,3 +495,107 @@ def test_a_tcp_iq_stream_shows_its_sender_and_the_rate_it_arrives_at():
         stop.set()
         ctrl.quit()
         srv.close()
+
+def _scale_mouse(pane, kind, level, dblclick=False):
+    """A matplotlib mouse event at `level` on the level scale beside the pane's first axis"""
+    from matplotlib.backend_bases import MouseEvent
+    ax = pane.plotter.ax(("scale", 0)).ax
+    x, py = ax.transData.transform((0.5, level))
+    ax.figure.canvas.callbacks.process(kind, MouseEvent(kind, ax.figure.canvas, x, py, button=1, dblclick=dblclick))
+
+def test_spectrogram_level_scale_drags_the_color_range(app):
+    add(app, "Spectrogram")
+    sid = ids(app)["Spectrogram"]
+    app.command("next"); app.command("next")
+    pane = app.panels.panes[sid]
+    wait_for(app, lambda: pane.keep.get("frame") is not None and not pane.dirty)
+    assert pane.plotter.has_ax(("scale", 0)) and pane.plotter.ax(("scale", 0)).art("hist") is not None
+    lv = pane.keep["frame"].axes[0].levels
+    _scale_mouse(pane, "button_press_event", lv.hi)
+    _scale_mouse(pane, "motion_notify_event", lv.hi - 15)
+    _scale_mouse(pane, "button_release_event", lv.hi - 15)
+    assert float(app.plots.get(sid).color_max) == pytest.approx(lv.hi - 15, abs=1.0)
+    wait_for(app, lambda: not pane.dirty and pane.drag is None) # the pane drew the new range before the next click is aimed
+    pane.plotter.ax(("scale", 0)).ax.figure.canvas.draw()
+    lo, hi = pane.plotter.ax(("scale", 0)).ax.get_ylim() # the scale was redrawn for the new range: click where it is now, not where it was
+    _scale_mouse(pane, "button_press_event", (lo + hi) / 2, dblclick=True) # both back to auto
+    assert app.plots.get(sid).color_max == "auto" and app.plots.get(sid).color_min == "auto"
+
+def test_the_toolbar_has_presets_auto_tune_and_setup(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYSPECAN_PRESETS", str(tmp_path / "presets"))
+    settle(app)
+    app.save_preset("mine")
+    app.fill_presets()
+    labels = [app.view.tb_menu_presets.entrycget(i, "label") for i in range(app.view.tb_menu_presets.index("end") + 1)
+              if app.view.tb_menu_presets.type(i) == "command"]
+    assert "Recall mine" in labels and "Delete mine" in labels and labels[0].startswith("Preset")
+    app.view.tb_btn_autotune.invoke()
+    app.view.tb_btn_setup.invoke()
+    settle(app)
+    tops = [w for w in app.view.root.winfo_children() if isinstance(w, tk.Toplevel)]
+    assert tops and tops[-1].title() == "Setup"
+    tops[-1].destroy()
+
+def test_the_gain_entries_follow_the_gain_mode():
+    kw = dict(device="sim", nfft=256)
+    model = GetModel(Sink.LIVE)(**kw)
+    try:
+        view = GetView(View.tkGUI, Sink.LIVE)(**kw)
+    except tk.TclError:
+        pytest.skip("no display")
+    ctrl = GetController(View.tkGUI, Sink.LIVE)(model, view, **kw)
+    try:
+        ctrl.set_radio("gain_mode", "manual")
+        ctrl.sink_ui.draw_cl()
+        sv = ctrl.view.sink
+        assert str(sv.cl_ent_rx.cget("state")) == "normal"
+        ctrl.set_radio("gain_mode", "track")
+        ctrl.sink_ui.draw_cl()
+        assert str(sv.cl_ent_rx.cget("state")) == "disabled"
+        assert all(str(e.cget("state")) == "disabled" for e in sv.cl_stage_ents.values())
+    finally:
+        ctrl.quit()
+
+def test_an_axis_too_narrow_for_both_end_labels_labels_the_middle():
+    from matplotlib.figure import Figure
+
+    from pyspecan.controller.tkGUI.axes import AxesMixin
+    axis = Figure().add_subplot().xaxis
+    AxesMixin._div_ticks(axis, 0.0, 10.0, 400, 72)
+    assert list(axis.get_majorticklocs()) == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+    AxesMixin._div_ticks(axis, 0.0, 10.0, 50, 72)
+    assert list(axis.get_majorticklocs()) == [5.0]
+
+def test_moving_the_pointer_draws_only_the_crosshair_again(app, monkeypatch):
+    app.command("next"); app.command("next")
+    pid = ids(app)["PSD"]
+    pane = app.panels.panes[pid]
+    wait_for(app, lambda: pane.keep.get("frame") is not None and not pane.dirty)
+    drawn = []
+    monkeypatch.setattr(type(pane), "_draw_axis", lambda self, i, ax: drawn.append(i))
+    box = pane.plotter.ax(0).ax.get_window_extent()
+    pane.hover = (0, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    pane._move_hover()
+    assert not drawn and pane.plotter.ax(0).art("hov_t").get_visible()
+
+def test_a_narrow_image_gives_up_its_title_and_level_scale(app):
+    add(app, "Spectrogram")
+    app.command("next"); app.command("next")
+    pane = app.panels.panes[ids(app)["Spectrogram"]]
+    wait_for(app, lambda: pane.keep.get("frame") is not None and not pane.dirty)
+    fig, scale = pane.plotter.fig, pane.plotter.ax(("scale", 0)).ax
+    for width, wide in ((150, False), (500, True)):
+        fig.set_size_inches(width / fig.dpi, 5)
+        pane._on_resize()
+        assert scale.get_visible() == wide and pane.plotter.ax(0).ax.yaxis.label.get_visible() == wide
+
+
+def test_a_preset_that_changes_the_plots_and_a_radio_closed_keep_the_window_drawing(app):
+    ctrl = app[0] if isinstance(app, tuple) else app
+    ctrl.recall_preset("Spectrum and waterfall")
+    ctrl._poll()
+    assert set(ctrl.panels.panes) == set(ctrl.plots.visible())
+    pid = ctrl.add_plot("Zero Span")
+    ctrl.panels.selected = pid
+    ctrl.draw_measurement()
+    assert "RBW" in ctrl.view.lbl_meas.cget("text")

@@ -23,7 +23,7 @@ class FrequencyStability(Plot):
         use=("Measure an oscillator's or a transmitter's drift and short-term stability",
              "Check a radio's reference clock against a stable source (a GPSDO, a calibrated carrier)",
              "Find the averaging time where a signal's frequency is steadiest"),
-        cost=3.5,
+        cost=4.4,
     )
     SETTINGS = (
         Setting("freq", "Carrier", "text", default="", coerce=freq_text, hint="strongest", group="Measurement",

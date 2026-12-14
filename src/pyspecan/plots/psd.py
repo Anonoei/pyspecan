@@ -1,6 +1,11 @@
+import dataclasses
+from typing import TYPE_CHECKING
+
 import numpy as np
 
-from ..measure import trigger, windows
+from ..measure import trigger, units, windows
+from ..measure.flatness import Flatness
+from ..utils import fft
 from .base import About, plot
 from .frame import BLUE, GREEN, RED, Axis, Band, Frame, Marker, Trace, fmt_time
 from .freq import FreqPlot, to_psd
@@ -8,11 +13,15 @@ from .parse import fmt_hz, limit_points, limit_text, ref_level
 from .reduce import envelope
 from .settings import Setting, parse_time, time_text
 from .source import SWEPT
-from .traces import NoiseMixin, RefMixin, TraceMixin
+from .traces import TRACE_COLORS, WRITE, NoiseMixin, RefMixin, TraceMixin
+from .triggers import FREE_RUN, GATED, MASK, TRIGGERS, TriggerMixin
 
-FREE_RUN, GATED, MASK = "free run", "gated", "mask"
+if TYPE_CHECKING: # mixed into a FreqPlot
+    _GateHost = FreqPlot
+else:
+    _GateHost = object
 
-class GateMixin:
+class GateMixin(TriggerMixin, _GateHost):
     """A gated spectrum: only the frames inside the gate count, so a bursty signal's spectrum is not diluted by the
     time it is off (and the off time's noise is not averaged in). The gate opens on the samples' power (dBFS, smoothed
     over nfft / 16) reaching a level: `gate_delay` after it rises, for `gate_length` (blank: until it falls). The frames
@@ -20,21 +29,22 @@ class GateMixin:
     they were, like an analyzer waiting for its trigger. A time axis under the spectrum shows the power, the level (a
     line to drag) and the open spans"""
     SETTINGS = (
-        Setting("trig_mode", "Trigger", "select", default=FREE_RUN, options=(FREE_RUN, GATED, MASK), reset=True, group="Trigger",
+        Setting("trig_mode", "Trigger", "select", default=FREE_RUN, options=TRIGGERS, reset=True, group="Trigger",
                 help="free run: every frame; gated: only the frames while the power is over the gate level; mask: only the "
-                     "frames that break the frequency mask"),
-        Setting("mask", "Mask", "text", default="", coerce=limit_text, hint="freq:level, 1M:-40, 2M:-50", group="Trigger",
+                     "frames that break the frequency mask; periodic: a frame every period; edge: the frames where the level at a "
+                     "frequency crosses a level; density: when the traces pass through a box of frequency and level often enough"),
+        Setting("mask", "Mask", "text", default="", coerce=limit_text, hint="freq:level, 1M:-40, 2M:-50", group="Trigger", when=("trig_mode", "mask"),
                 help="the frequency mask a frame has to break to trigger, as freq:level points in the plot's unit (the same "
                      "frequency twice makes a step), tested between the first and last point"),
-        Setting("mask_side", "Mask side", "select", default="above", options=("above", "below"), group="Trigger",
+        Setting("mask_side", "Mask side", "select", default="above", options=("above", "below"), group="Trigger", when=("trig_mode", "mask"),
                 help="above: a frame triggers when any bin is over the mask; below: when any is under it"),
-        Setting("gate_level", "Gate level", "text", default="auto", coerce=ref_level, hint="auto, dBFS", group="Trigger",
+        Setting("gate_level", "Gate level", "text", default="auto", coerce=ref_level, hint="auto, dBFS", group="Trigger", when=("trig_mode", "gated"),
                 help="power (dBFS) that opens the gate, 'auto' halfway between the floor and the peaks of each block"),
-        Setting("gate_delay", "Gate delay", "text", default="", coerce=time_text, hint="0, 10u, 2m", group="Trigger",
+        Setting("gate_delay", "Gate delay", "text", default="", coerce=time_text, hint="0, 10u, 2m", group="Trigger", when=("trig_mode", "gated"),
                 help="the gate opens this long after the power rises (skip a burst's ramp or preamble)"),
-        Setting("gate_length", "Gate length", "text", default="", coerce=time_text, hint="while over", group="Trigger",
+        Setting("gate_length", "Gate length", "text", default="", coerce=time_text, hint="while over", group="Trigger", when=("trig_mode", "gated"),
                 help="how long it stays open, blank while the power is over the level"),
-        Setting("gate_view", "Show gate", "check", default=True, group="Trigger", help="the power against time under the spectrum"),
+        Setting("gate_view", "Show gate", "check", default=True, group="Trigger", when=("trig_mode", "gated"), help="the power against time under the spectrum"),
     )
 
     @property
@@ -59,7 +69,7 @@ class GateMixin:
         over = rows[:, sel] - np.interp(freqs[sel], fx, fy) # a positive number: over the mask
         if self.mask_side == "below": # type: ignore
             over = -over
-        hit = (over > 0).any(axis=1)
+        hit = self.qualified((over > 0).any(axis=1), rows.shape[-1]) # the frames last a frame each
         if hit.any():
             col = int(np.argmax(over[hit].max(axis=0)))
             self._mask = (len(rows), int(hit.sum()), float(over[hit][:, col].max()), float(freqs[sel][col]))
@@ -69,9 +79,9 @@ class GateMixin:
         if not limit_points(self.mask): # type: ignore
             return [("Mask", "set the mask: freq:level points")]
         total, hit, worst, f = self._mask
-        if not hit:
-            return [("Mask", f"waiting: none of {total} frames breaks it" if total else "waiting for samples")]
-        return [("Mask", f"{hit} of {total} frames break it, by {worst:.2f} dB at {fmt_hz(f)}")]
+        if not hit or f is None: # (a hit always has its frequency)
+            return [("Mask", f"waiting: none of {total} frames breaks it" if total else "waiting for samples")] + self.qual_note()
+        return [("Mask", f"{hit} of {total} frames break it, by {worst:.2f} dB at {fmt_hz(f)}")] + self.qual_note()
 
     def mask_trace(self) -> list[Trace]:
         pts = limit_points(self.mask) # type: ignore
@@ -95,9 +105,17 @@ class GateMixin:
         self._gate = (p, level, spans, len(starts))
         if not len(starts):
             return np.empty((0, n))
+        return self.rows_at(starts)
+
+    def rows_at(self, starts: np.ndarray) -> np.ndarray:
+        """(k, nfft) unsmoothed psd rows of the frames starting at the samples `starts` of the block"""
+        src = self.source # type: ignore
+        x, n, fs = np.asarray(src.samples), self.plot_nfft(), src.fs # type: ignore
         win = windows.window(self.window, n) # type: ignore
-        spectra = np.fft.fftshift(np.fft.fft(x[starts[:, None] + np.arange(n)] * win, axis=1), axes=1)
-        return to_psd(spectra, fs, self.window, self.unit, *self.calibration()) + self.factor(self.bin_freqs(n)) # type: ignore
+        spectra = fft.framed(x, starts, n, win)
+        psd = to_psd(spectra, fs, self.window, self.unit, *self.calibration()) + self.factor(self.bin_freqs(n)) # type: ignore
+        gain = src.flat_gain(fs, n) if self.flat_corr else None # type: ignore
+        return psd if gain is None else psd - gain
 
     def gate_readout(self) -> list[tuple[str, str]]:
         if self._gate is None:
@@ -149,35 +167,71 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
             'Compare against a stored reference before and after a change (store ref, trace math)',
             "Check a limit (the limit marker's pass / fail)",
             "Gated: a burst's spectrum alone (TDMA, radar, packet radio), without the noise between bursts",
+            "Trigger on a mask, an edge at a frequency, a periodic timer or a density box, qualified by a minimum duration",
         ),
         cost=1.0,
     )
-    ACTIONS = RefMixin.ACTIONS + NoiseMixin.ACTIONS
-    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + NoiseMixin.SETTINGS + GateMixin.SETTINGS
+    ACTIONS = RefMixin.ACTIONS + NoiseMixin.ACTIONS + ("store flat", "clear flat")
+    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + NoiseMixin.SETTINGS + GateMixin.SETTINGS + TriggerMixin.SETTINGS
 
     def reset(self):
         super().reset()
         self.reset_traces()
         self.last_shown = None
+        self._frame: Frame | None = None   # the last whole frame, what a block still arriving is painted over
         self._gate = None
         self._mask = (0, 0, None, None)
+        self.reset_trigger()
+
+    def act(self, action):
+        if action == "store flat": # the receiver's response, from the marker trace of a quiet (best terminated) input
+            if self.last is None:
+                raise ValueError("nothing to store yet: step or play first")
+            src = self.source
+            base = src.flatness if self.flat_corr and src.flat_here() else None # type: ignore # the trace went through it
+            trace = self.last - self.factor(self.bin_freqs(len(self.last))) # the tables are not the receiver's response
+            src.store_flatness(Flatness.measure(src.fs, trace, base))
+            self.reset_traces() # the holds and averages were of the old levels
+        elif action == "clear flat":
+            self.source.store_flatness(None)
+            self.reset_traces()
+        else:
+            super().act(action)
+
+    def flat_readout(self) -> list[tuple[str, str]]:
+        """What the flatness correction does: how deep the roll-off it takes out, or why it does nothing"""
+        flat = self.source.flatness
+        if not self.flat_corr or flat is None: # type: ignore
+            return []
+        if not flat.matches(self.source.fs):
+            return [("Flatness", f"stored at {fmt_hz(flat.fs)}, not applied at this rate")]
+        if not self.source.flat_here():
+            return [("Flatness", "stored through another radio, channel, filter or file: not applied")]
+        return [("Flatness", f"{flat.edge_db():.1f} dB at the edges")]
 
     def spectrum_rows(self) -> np.ndarray:
         """The block's unsmoothed psd rows: every swept frame, or gated the frames inside the gate"""
-        if self.masked:
-            return self.mask_rows()
+        if self.trigger_source:
+            return self.trigger_rows()
         return self.gate_rows() if self.gated else self.psd_rows(SWEPT, smooth=False)
+
+    def trigger_overlay(self) -> tuple[list, list[tuple[str, str]]]:
+        """What the trigger source draws over the spectrum (the mask, the edge level, the density box) and its readout"""
+        if self.masked:
+            return self.mask_trace(), self.mask_readout()
+        return self._lines, self._info
 
     def render(self):
         raw = self.spectrum_rows()
-        self.fired = bool(len(raw)) and (self.gated or self.masked)
+        self.fired = bool(len(raw)) and (self.gated or self.trigger_source)
         if len(raw):
             self.fold(raw)
-        elif not (self.gated or self.masked) or self.last is None:
-            if self.masked:
+        elif not (self.gated or self.trigger_source) or self.last is None:
+            if self.trigger_source:
                 fmin, fmax = self.source.freq_range()
-                return Frame([Axis(xmin=fmin, xmax=fmax, xfmt="freq", traces=self.mask_trace())], title=self.TITLE + " (mask)",
-                             readout=self.mask_readout())
+                lines, info = self.trigger_overlay()
+                return Frame([Axis(xmin=fmin, xmax=fmax, xfmt="freq", traces=lines)], title=f"{self.TITLE} ({self.trig_mode})",
+                             readout=info)
             if self.gated and self._gate is not None: # nothing through the gate yet: show why
                 fmin, fmax = self.source.freq_range()
                 ax = Axis(xmin=fmin, xmax=fmax, xfmt="freq")
@@ -188,23 +242,66 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         # markers and measurements read the marker trace unsmoothed (the vbw only shapes what is drawn)
         self.last = self.trace_data(mk)
         self.last_shown = self.trace_shown(mk)
-        level = self.last if self.last is not None else raw[-1] # the auto ref level, with the marker trace blank
-        btm, top = self.y_range(level) # the unsmoothed peaks must fit
+        level = self.last if self.last is not None else raw[-1] # the marker trace, or the block's with it blank
+        traces = self.trace_list()
+        btm, top = self.y_range(np.concatenate([level] + [t.y for t in traces])) # every shown trace must fit: a max hold too
         fmin, fmax = self.source.freq_range()
         n = len(level)
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(level, btm, top),
-            traces=self.shrink(self.trace_list()),
-        )], title=self.TITLE + (self.gate_title() if self.gated else ""), readout=self.rbw_readout(n) + self.avg_readout() + self.weight_readout() + self.noise_readout())
+            traces=self.shrink(traces),
+        )], title=self.TITLE + (self.gate_title() if self.gated else ""), readout=self.rbw_readout(n) + self.avg_readout() + self.weight_readout() + self.noise_readout() + self.flat_readout())
         if self.last_shown is not None:
             self.ref_frame(frame, self.last_shown)
         self.apply_markers(frame)
-        if self.masked:
-            frame.axes[0].traces += self.mask_trace()
-            frame.readout += self.mask_readout()
+        if self.trigger_source:
+            lines, info = self.trigger_overlay()
+            frame.axes[0].traces += lines
+            frame.readout += info
         if self.gated:
             frame.readout += self.gate_readout()
             g = self.gate_axis()
             if g is not None:
                 frame.axes.append(g)
+        self._frame = frame
         return frame
+
+    def preview(self, samples, fraction: float):
+        """While a long block arrives (a sweep time of a second or more) the trace is painted from the left, as a swept analyzer
+        does: the frames read so far, averaged in power, replace what the clear/write traces held up to where it has got"""
+        if not self.enabled or self.gated or self.trigger_source:
+            return None
+        n = self.plot_nfft()
+        k = len(samples) // n
+        if k < 1:
+            return None
+        cal, ext = self.calibration()
+        win = windows.window(self.window, n)
+        power = fft.mean_power(np.asarray(samples[:k * n]), n, n, win)
+        row = self.flatten(units.scale_power(power, self.source.fs, win, self.unit, cal, ext), self.source.fs)
+        if self.has_factor(): # (corrections per bin: the same after averaging as before)
+            row = row + np.asarray(self.factor(self.bin_freqs(n)))
+        rx, ry = self.reduced(row, self.points, self.detector)
+        fmin, fmax = self.source.freq_range()
+        cut = max(1, int(fraction * len(ry)))
+        base = self._frame
+        if base is not None and base.axes and base.axes[0].image is None and base.axes[0].projection == "2d":
+            ax = base.axes[0]
+            traces = []
+            for t in ax.traces:
+                i = int(t.name[1:]) - 1 if t.name[:1] == "t" and t.name[1:].isdigit() else -1
+                if i >= 0 and self.mode(i) == WRITE and len(t.y) == len(ry):
+                    y = np.array(t.y, copy=True)
+                    y[:cut] = ry[:cut]
+                    t = dataclasses.replace(t, y=y)
+                traces.append(t)
+            ax = dataclasses.replace(ax, traces=traces, markers=[*ax.markers])
+        else:
+            btm, top = self.y_range(ry[:cut])
+            xs = rx[:cut] if rx is not None else self.bin_freqs(n)[:cut] # (None would stretch the part over the axis)
+            ax = Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top,
+                      traces=[Trace(ry[:cut], x=xs, color=TRACE_COLORS[0], name="t1")])
+        ax.markers = [*ax.markers, Marker(fmin + fraction * (fmax - fmin), 0.0, "", "#ffffff", kind="vline")]
+        readout = [r for r in (base.readout if base is not None else []) if r[0] != "Progress"]
+        readout.append(("Progress", f"{int(100 * fraction)}% of the sweep time"))
+        return Frame([ax, *(base.axes[1:] if base is not None else [])], title=self.TITLE, readout=readout, table=base.table if base is not None else None)

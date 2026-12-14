@@ -58,5 +58,6 @@ class Averager:
     def _result(self) -> np.ndarray:
         if self.mode == "exp":
             return lin_to_db(self._state)
+        assert self._sum is not None # a row was pushed
         mean = self._sum / len(self._buf)
         return lin_to_db(mean) if self.mode == "power" else mean

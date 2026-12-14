@@ -1,11 +1,11 @@
 """Turning many points into what a frame can carry: a long trace as a min / max envelope, points as a density image"""
 import numpy as np
 
+from .. import settings
 from ..measure import trigger
 
-COLS = 500 # screen columns: traces longer than 2 * COLS points are drawn as a min / max envelope
 
-def envelope(x: np.ndarray, y: np.ndarray, cols: int = COLS) -> tuple[np.ndarray, np.ndarray]:
+def envelope(x: np.ndarray, y: np.ndarray, cols: int = settings.reduce.COLS) -> tuple[np.ndarray, np.ndarray]:
     """A long trace as a min / max envelope over `cols` columns, drawn as one line (x, y unchanged when short)"""
     if len(y) <= 2 * cols:
         return x, y
@@ -34,7 +34,6 @@ def log_image(hist: np.ndarray) -> np.ndarray:
         return np.zeros(hist.shape, dtype=np.uint8)
     return np.rint(np.log1p(hist) * (255.0 / np.log1p(top))).astype(np.uint8)
 
-IMAGE_ROWS = 512 # image rows drawn at most (rows beyond are max-pooled)
 
 def db_image(db: np.ndarray, span: float = 50.0) -> np.ndarray:
     """dB rows as a uint8 image over the top `span` dB, the newest (last) row on top"""
@@ -42,8 +41,8 @@ def db_image(db: np.ndarray, span: float = 50.0) -> np.ndarray:
     top = float(finite.max()) if finite.size else 0.0 # a NaN or -inf bin must not blank the whole history
     db = np.nan_to_num(db, nan=top - span, neginf=top - span, posinf=top)
     im = np.clip((db - (top - span)) * (255.0 / span), 0, 255).astype(np.uint8)
-    if len(im) > IMAGE_ROWS:
-        k = int(np.ceil(len(im) / IMAGE_ROWS))
+    if len(im) > settings.reduce.IMAGE_ROWS:
+        k = int(np.ceil(len(im) / settings.reduce.IMAGE_ROWS))
         im = im[:len(im) // k * k].reshape(-1, k, im.shape[1]).max(axis=1)
     return im[::-1]
 

@@ -4,11 +4,16 @@ A plot turns the shared `Source` into a `Frame`. It never touches a toolkit.
 Subclasses declare `SETTINGS`, implement `render()` and register with `@plot("Name")`.
 """
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ..utils.registry import Registry
+from ..utils.when import inactive
 from .format import cost_text
 from .frame import LINE, Frame
 from .settings import GLOBAL_SETTINGS, Setting, by_key
+
+if TYPE_CHECKING:
+    from .links import Link
 
 
 def default_globals(**kwargs) -> dict:
@@ -76,7 +81,7 @@ class Plot:
         `globals` is the dict of global values shared with the other plots (built from `kwargs` when not given)"""
         self.source = source
         self.enabled = True # False -> paused
-        self.link = None    # plotset.Link while linked
+        self.link: Link | None = None # plotset.Link while linked
         self.globals = globals if globals is not None else default_globals(**kwargs)
         self._scope = {s.key: s.scope for s in self.SETTINGS}
         self._cfg = {}
@@ -137,6 +142,22 @@ class Plot:
         """Description of the editable settings, for building a view's widgets"""
         return [s.to_dict() for s in self.SETTINGS]
 
+    def notes(self) -> dict[str, str]:
+        """What a setting was asked for against what it got (`utils.notes`), {key: "asked 3 kHz, got 3.05 kHz"}: a view shows it
+        beside the setting. Plots that coerce a value say so here"""
+        return {}
+
+    def inactive(self) -> dict[str, str]:
+        """The settings the current mode does not use, with why (`utils.when`): a view greys them out"""
+        values = self.settings()
+        labels = {s.key: s.label for s in self.SETTINGS}
+        out = {}
+        for s in self.SETTINGS:
+            why = inactive(s.when, values, labels)
+            if why:
+                out[s.key] = why
+        return out
+
     def settings(self) -> dict:
         return {"enabled": self.enabled, **self.own_values()}
 
@@ -171,7 +192,7 @@ class Plot:
     def changed(self, key):
         """A setting changed, called before the reset it may trigger"""
 
-    def act(self, action: str):
+    def act(self, action: str) -> None:
         """Do one of ACTIONS (on the latest data), raises ValueError for anything else"""
         raise ValueError(f"{self.NAME} has no action {action!r}, it has: {', '.join(self.ACTIONS) or 'none'}")
 
@@ -179,11 +200,8 @@ class Plot:
     def reset(self):
         """Drop accumulated state (holds, history)"""
 
-    def update(self) -> Frame | None:
-        """Frame for the source's current block, None while paused, without data, or on a block "Update every" skips.
-        The same block again (a redraw after a change while stopped) always renders"""
-        if not self.enabled:
-            return None
+    def skips_block(self) -> bool:
+        """"Update every" leaves this block out (counted once per block: the same block again is a redraw, which renders)"""
         every = self._cfg.get("every", 1)
         if every > 1:
             seq = (getattr(self.source, "epoch", 0), getattr(self.source, "seq", 0))
@@ -192,9 +210,32 @@ class Plot:
                 count = self.__dict__.get("_every_count", 0)
                 self._every_count = count + 1
                 if count % every:
-                    return None
-            # the same block again is a redraw after a change: it renders, skipped or not
+                    return True
+        return False
+
+    def stream_step(self) -> float:
+        """Seconds of the stream since this was last asked: the step of its position where the source says it (blocks not
+        drawn count too: "Update every", another tab, ones skipped to stay live), else a block's length"""
+        src = self.source
+        fs = src.fs or 1.0
+        at = getattr(src, "index", None)
+        last = self.__dict__.get("_step_at")
+        self._step_at = None if at is None else (at, src.epoch)
+        if at is not None and last is not None and last[1] == src.epoch and at > last[0]:
+            return (at - last[0]) / fs
+        return len(src.samples) / fs
+
+    def update(self) -> Frame | None:
+        """Frame for the source's current block, None while paused, without data, or on a block "Update every" skips.
+        The same block again (a redraw after a change while stopped) always renders"""
+        if not self.enabled or self.skips_block():
+            return None
         return self.render()
+
+    def preview(self, samples, fraction: float) -> Frame | None:
+        """A frame while a long block is still arriving: `samples` is the part of it read so far, `fraction` how much that is of
+        the whole (0-1). None (the default): the plot has nothing to show before the block is whole"""
+        return None
 
     def render(self) -> Frame | None:
         raise NotImplementedError()

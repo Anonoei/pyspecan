@@ -25,7 +25,7 @@ class ZeroSpan(FreqPlot):
         use=("Watch a burst's envelope or a transmitter's keying at one frequency",
              "Measure a pulse's width and level through a chosen RBW",
              "Trigger on a level of the signal (video) or on any power in the band (rf power)"),
-        cost=2.3,
+        cost=3.1,
     )
     MARKERS = False # a time axis: the markers measure frequency traces
     LINK_DOMAIN = None

@@ -10,12 +10,15 @@ has to say what it can draw (FEATURES) and what to do with frames (deliver):
 Playback is either threaded (`start_stream`, for event driven views like web / tk) or
 driven by the view calling `tick()` (console).
 """
+import dataclasses
 import pathlib
 import threading
+from typing import TYPE_CHECKING
 
 from .. import logger
 from ..model.model import Model
 from ..model.sink import radio_options
+from ..model.sink.live import SinkLive
 from ..plots import PlotSet, Source, available, layout, layout_from_kwargs
 from ..plots.frame import IMAGE, LINE, SCATTER, Frame
 from ..utils import args
@@ -23,7 +26,13 @@ from ..utils.units import parse_ms
 from .commands import CommandMixin
 from .keeper import Keeper
 from .playback import PlaybackMixin
+from .presets import PresetMixin
 from .state import StateMixin
+
+if TYPE_CHECKING:
+    from .audio import Listener
+    from .console import ConsoleLine
+    from .trigrec import TriggerRecorder
 
 
 class ControllerConfig:
@@ -44,12 +53,13 @@ def args_controller(parser):
     ctrl.add_argument("--hislip", nargs="?", const="", default=None, metavar="[HOST][:PORT]",
                       help="serve the SCPI commands over HiSLIP too (VISA's TCPIP::host::hislip0::INSTR), 127.0.0.1:4880 unless given (no login, like --scpi), see pyspecan.controller.hislip")
     ctrl.add_argument("--no-status", action="store_true", help="no line on the terminal saying what the web and tk views are doing")
+    ctrl.add_argument("--preset", default=None, metavar="NAME", help="recall this saved setup at launch (the Presets menu, `preset save` in the console)")
     ctrl.add_argument("--keep", default=0.0, metavar="SECONDS", type=float,
                       help="keep the last SECONDS of samples shown in memory, so `savebuffer` (web: Save last) can write an event to a SigMF file after it happened (0: off; 64 million samples at most)")
     ctrl.add_argument("--record_dir", default=None, help="where a live radio's recordings go when no path is given (default: here)")
     return ctrl
 
-class Controller(StateMixin, CommandMixin, PlaybackMixin):
+class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
     """Parent controller class
 
     The one way to change anything: a view calls its methods (`command`, `apply_setting`, `set_radio`, `add_plot`...)
@@ -61,7 +71,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
     FEATURES: set[str] = {LINE, SCATTER, IMAGE}
 
     CONSOLE_STATUS = False # a line on the terminal while playing (console.py): views that do not draw the terminal themselves
-    console = None         # the line, while it is shown
+    console: "ConsoleLine | None" = None # the line, while it is shown
 
     _plot_info: tuple | None = None # (plot types, their plot_info), built when asked for
     _radio: dict | None = None      # the radio's state as get_state last asked the sink
@@ -78,14 +88,15 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
 
         self.lock = threading.RLock() # guards model + plots
         self.latest: dict[str, Frame] = {} # each plot's last frame, what export writes
-        self.listener = None # the audio Listener while listening (see listen)
-        self.trigrec = None # the TriggerRecorder while recording on trigger (see trigger_record)
+        self.listener: Listener | None = None # the audio Listener while listening (see listen)
+        self.trigrec: TriggerRecorder | None = None # the TriggerRecorder while recording on trigger (see trigger_record)
         keep = float(kwargs.get("keep") or 0.0)
         self.keeper = Keeper(keep) if keep > 0 else None # the last seconds shown, for `save_buffer`
         self.record_note = "" # what a recording says it is (SigMF's description), for the next one
         self.playing = bool(kwargs.get("autoplay")) and model.sink.ready()
         self.running = True
         self.message = ""
+        self.tuning_notes: dict[str, str] = {} # fs / cf -> asked against got, while the radio could not do what was asked
         self.time_show = float(kwargs.get("show", ControllerConfig.show))
         idle = kwargs.get("idle_release")
         self.idle_after: float | None = float(idle) / 1000.0 if idle else None # [s] nobody watching before the radio is given up, None: never
@@ -109,6 +120,18 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             from . import scpi
             self.scpi = scpi.start(self, kwargs["scpi"])
             self.log.info("SCPI on %s:%s", *self.scpi.server_address[:2])
+        self.note_factory()
+
+    def start_preset(self, name: str | None):
+        """Recall `--preset`, once the view's controller is whole (recalling draws, and publishes the state). A setting the
+        source would not take, or a missing preset: it starts as asked otherwise, and says so"""
+        if not name:
+            return
+        try:
+            self.recall_preset(name)
+        except ValueError as e:
+            self.log.warning("preset %s: %s", name, e)
+            self.message = f"preset {name}: {e}"
 
     # what the controller owns is read only: a view changes it through the controller's methods, under `lock`
     @property
@@ -133,9 +156,12 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         if name not in self.plot_types:
             raise ValueError(f"unknown plot {name!r}")
 
-    def add_plot(self, name: str, tab: int | None = None) -> str:
-        """Add a plot under the others of tab `tab` (the shown one when None)"""
+    def add_plot(self, name: str, tab: int | None = None, target: str | None = None, where: str | None = None) -> str:
+        """Add a plot under the others of tab `tab` (the shown one when None), or docked on a side of `target` ("left",
+        "right", "above", "below": a type dragged onto the layout)"""
         self._check_type(name)
+        if where and where != "end":
+            return self.plots.add(name, target=target, where=where)
         return self.plots.add(name, tab=tab)
 
     def del_plot(self, pid: str):
@@ -212,13 +238,15 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
         from ..plots import instrument
         with self.lock:
             m = self.model
-            fs = m.get_fs()
-            model = {"fs": fs, "cf": m.get_cf(), "nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap(),
-                     "sweep": m.get_sweep_samples() / fs * 1000.0}
-            if self.sink.RADIO:
+            sink = self.sink
+            model = {"nfft_exp": m.get_nfft().bit_length() - 1, "overlap": m.get_overlap()}
+            if sink.ready(): # with no file or radio open there is no tuning: what stands in for it would be recalled onto one
+                fs = m.get_fs()
+                model.update(fs=fs, cf=m.get_cf(), sweep="auto" if m.sweep_auto else m.get_sweep_samples() / fs * 1000.0)
+            if isinstance(sink, SinkLive):
                 # the radio's controls, but not the total gain (the stages say it) and not bias-T (power out of the connector is never a surprise)
-                model["radio"] = {o["key"]: o["value"] for o in self.sink.status()["options"]
-                                  if o["value"] is not None and o["key"] not in ("gain", "bias_t")}
+                model["radio"] = {o["key"]: o["value"] for o in sink.status()["options"]
+                                  if o["value"] is not None and o["key"] not in ("gain", "set:bias_t")}
             held = [instrument.capture_plot(self.plots.get(pid)) for pid in self.plots.order()]
             return instrument.dumps(layout.to_dict(self.plots.to_spec()), model, held)
 
@@ -238,7 +266,10 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
                         self.setting(key, d["model"][key])
                     except Exception as e:
                         problems.append(f"{key}: {e}")
-            for key, value in sorted((d["model"].get("radio") or {}).items(), key=lambda kv: radio_options.apply_order(kv[0])) if self.sink.RADIO else ():
+            saved = d["model"].get("radio") or {}
+            for key, value in sorted(saved.items(), key=lambda kv: radio_options.apply_order(kv[0])) if self.sink.RADIO else ():
+                if key == "lo_offset" and saved.get("set:ddc") is False and not value:
+                    continue # no offset and no converter to shift with: there is nothing to set
                 try:
                     self.setting(f"radio:{key}", value)
                 except Exception as e:
@@ -293,9 +324,20 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             self._markers(pid).set(mid, key, value)
             self.redraw()
 
-    def render(self) -> dict:
-        """The plots' frames for the current block, kept as each one's latest"""
-        frames = self.plots.update(self.report_error)
+    def render(self, only=None) -> dict:
+        """The plots' frames for the current block, kept as each one's latest (`only`: those of these plots)"""
+        self.source.playing = self.playing
+        thread = getattr(self, "thread", None)
+        self.source.continues = thread is not None and thread.is_alive()
+        frames = self.plots.update(self.report_error) if only is None else self.plots.update(self.report_error, only)
+        overload = getattr(self.sink, "overload", None)
+        over = [("Input", "OVERLOAD")] if callable(overload) and overload() else [] # on the plots too, where the trace is read
+        for pid, frame in frames.items(): # all the plot's limits in one word, where the trace is read
+            plot = self.plots.plots.get(pid)
+            verdict = plot.markers.overall() if plot is not None and plot.MARKERS else None
+            added = over + ([("Limits", verdict)] if verdict else [])
+            if added: # on a copy: a plot may keep its frame, to draw over (a sweep's progress)
+                frames[pid] = dataclasses.replace(frame, readout=[*frame.readout, *added])
         self.latest.update(frames)
         for pid in [p for p in self.latest if p not in self.plots.plots]: # removed plots
             del self.latest[pid]
@@ -436,6 +478,7 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin):
             raise ValueError(f"{mid} has no position yet: step or play first")
         f, level = markers.positions[mid]
         if action == "to center":
+            self._need_tunable()
             self.setting("cf", f)
         else:
             self.set_plot(pid, "ref_level", f"{level:.1f}")

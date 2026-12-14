@@ -151,3 +151,29 @@ def test_with_no_source_a_card_says_how_to_get_one():
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_save_recall_opens_from_the_more_menu(url, device):
+    with sync_api.sync_playwright() as p:
+        browser = _browser(p)
+        pg = browser.new_context(**p.devices[device]).new_page()
+        pg.goto(url)
+        pg.wait_for_selector(".plot")
+        pg.click("#btn-more")
+        pg.click("#popup-menu .menu-item:has-text('Save / recall')")
+        time.sleep(0.3)
+        assert pg.is_visible("#popup-menu") and "Save" in pg.inner_text("#popup-menu")
+        browser.close()
+
+def test_a_phone_on_its_side_leaves_the_height_to_the_plot(url):
+    with sync_api.sync_playwright() as p:
+        browser = _browser(p)
+        pg = browser.new_context(**p.devices["iPhone 13 landscape"]).new_page()
+        pg.goto(url)
+        pg.wait_for_selector(".plot")
+        time.sleep(0.5)
+        assert pg.evaluate("document.querySelectorAll('#panels .plot').length") == 1
+        assert pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
+        assert pg.evaluate("document.querySelector('.toolbar').offsetHeight") < 70 # one row
+        assert pg.evaluate("document.querySelector('#panels canvas').getBoundingClientRect().height") > 80
+        browser.close()

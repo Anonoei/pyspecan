@@ -31,6 +31,30 @@ def test_the_options_are_what_the_radio_has():
     finally:
         sink.close()
 
+def test_labels_keep_their_acronyms_in_capitals():
+    """pysdrlib's labels keep DDC in capitals: every view shows them"""
+    sink = radio().sink
+    try:
+        labels = [o["label"] for o in sink.status()["options"]]
+        assert not any("Ddc" in label for label in labels), labels
+    finally:
+        sink.close()
+
+def test_every_control_says_where_it_belongs_and_for_whom():
+    from pyspecan.model.sink.radio_options import GROUP_ORDER
+    sink = radio().sink
+    try:
+        found = options(sink)
+        assert all(o["group"] in GROUP_ORDER and isinstance(o["advanced"], bool) for o in found.values())
+        assert found["gain"]["group"] == "Gain" and not found["gain"]["advanced"]
+        assert found["gain_mode"]["group"] == "Gain" and not found["gain_mode"]["advanced"]
+        assert found["ppm"]["group"] == "Clock" and found["ppm"]["advanced"]
+        stage = next(o for k, o in found.items() if k.startswith("gain:"))
+        assert stage["group"] == "Gain" and stage["advanced"] # the stages are for the experienced; the one gain is not
+        assert {o["group"] for k, o in found.items() if k.startswith("set:ddc")} <= {"DDC"}
+    finally:
+        sink.close()
+
 def test_every_option_can_be_set_and_reads_back():
     sink = radio().sink
     try:
@@ -52,7 +76,7 @@ def test_every_option_can_be_set_and_reads_back():
 def test_what_the_radio_refuses_is_said():
     sink = radio().sink
     try:
-        with pytest.raises(ValueError, match="unknown radio option"):
+        with pytest.raises(ValueError, match="no control"):
             sink.set_option("nope", 1)
         with pytest.raises(ValueError, match="no setting"):
             sink.set_option("set:nope", 1)
@@ -93,7 +117,7 @@ def test_the_controller_sets_options_and_says_what_it_did():
         c.set_radio("gain", "auto")
         c.setting("radio:dc", "off")
         assert c.message == "dc off"
-        with pytest.raises(ValueError, match="unknown radio option"):
+        with pytest.raises(ValueError, match="no control"):
             c.setting("radio:nope", 1)
     finally:
         c.quit()
@@ -116,7 +140,7 @@ def test_a_state_brings_the_controls_back_but_not_bias_t():
         c.setting(f"radio:{stage}", 10)
         saved = c.save_state()
         saved_options = json.loads(saved)["model"]["radio"]
-        assert saved_options["ppm"] == 4.0 and stage in saved_options and "gain" not in saved_options and "bias_t" not in saved_options
+        assert saved_options["ppm"] == 4.0 and stage in saved_options and "gain" not in saved_options and "set:bias_t" not in saved_options
         c.setting("radio:ppm", 0)
         c.load_state(saved)
         assert options(c.sink)["ppm"]["value"] == 4.0
@@ -129,8 +153,9 @@ def test_the_console_lists_and_sets_the_controls(capsys):
         assert ctrl.execute("radio ppm 2")
         out = capsys.readouterr().out
         assert "ppm 2" in out and "Reference error" in out and "DC correction" in out
+        assert out.index("Gain") < out.index("Expert") < out.index("Reference error") # grouped, the expert controls last
         assert not ctrl.execute("radio nope 1")
-        assert "unknown radio option" in capsys.readouterr().out
+        assert "no control" in capsys.readouterr().out
         assert not ctrl.execute("radio ppm")
     finally:
         ctrl.quit()
@@ -184,13 +209,25 @@ def test_the_web_page_shows_the_radios_controls_and_sets_them():
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/")
-            pg.wait_for_selector("#radio-options [data-opt='ppm']")
-            assert pg.locator("#radio-options [data-opt='dc']").is_checked()
-            labels = pg.locator("#radio-options label").all_inner_texts()
+            pg.wait_for_selector("#controls [data-opt='ppm']", state="attached")
+            assert pg.locator("#gain-basic [data-opt='gain']").is_visible() # the gain is where a newcomer looks
+            assert not pg.locator("#controls [data-opt='ppm']").is_visible() # the reference error is folded under Expert
+            modes = pg.locator("#seg-gain button").all_inner_texts()
+            assert modes[0] == "Manual" and pg.locator("#seg-gain button[aria-pressed=true]").inner_text() == "Manual", modes
+            pg.locator("#radio-adv > summary").click()
+            assert pg.locator("#radio-adv > summary").inner_text() == "Expert"
+            assert pg.locator("#controls [data-opt='dc']").is_checked()
+            labels = pg.locator("#controls .opt-row label").all_inner_texts()
             assert "Gain" in labels and "DC correction" in labels and any("gain" in t.lower() and "dB" in t for t in labels)
-            pg.fill("#radio-options [data-opt='ppm']", "3.5")
-            pg.press("#radio-options [data-opt='ppm']", "Enter")
-            pg.locator("#radio-options [data-opt='dc']").uncheck()
+            assert not any("Ddc" in t for t in labels)
+            assert {"Enabled", "Bandwidth", "Rejection"} <= set(labels), labels # the DDC's settings, under their heading
+            headings = [h.title() for h in pg.locator("#radio-adv-body .opt-group > h4").all_inner_texts()]
+            assert headings[:2] == ["Clock", "Ddc"] or "Clock" in headings, headings
+            xs = {round(pg.locator(f"#controls [data-opt='{k}']").bounding_box()["x"]) for k in ("ppm", "set:ddc_bandwidth")}
+            assert len(xs) == 1, xs # the controls of a fold share a column
+            pg.fill("#controls [data-opt='ppm']", "3.5")
+            pg.press("#controls [data-opt='ppm']", "Enter")
+            pg.locator("#controls [data-opt='dc']").uncheck()
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 status = httpx.get(f"http://127.0.0.1:{port}/api/instrument").json()
@@ -330,4 +367,192 @@ def test_switching_channel_while_streaming_reads_the_other_one():
             assert sink.next(4096) or True
         assert sink.peak < strong / 5
     finally:
+        sink.close()
+
+def test_an_lo_offset_is_kept_through_retunes():
+    sink = radio(Fs="1M", cf="100M", lo_offset="1.5M").sink
+    try:
+        assert options(sink)["lo_offset"]["value"] == 1.5e6 and sink.dev.get_rx_freq() == 100e6
+        sink.set_cf(100.01e6) # a step the DDC could pan to, which would undo the offset
+        assert sink.dev.get_rx_lo_offset() == 1.5e6 and sink.dev.get_rx_freq() == pytest.approx(100.01e6)
+        sink.set_option("lo_offset", "-750k")
+        assert options(sink)["lo_offset"]["value"] == -750e3 and sink.get_cf() == pytest.approx(100.01e6)
+        sink.set_option("lo_offset", "")
+        assert options(sink)["lo_offset"]["value"] == 0.0
+    finally:
+        sink.close()
+
+def test_an_overload_is_marked_on_every_plot():
+    c = Recorder(radio(), nfft=256)
+    try:
+        c.sink.next(2048)
+        assert ("Input", "OVERLOAD") not in next(iter(c.render().values())).readout
+        c.sink.clip = 0.05
+        assert all(("Input", "OVERLOAD") in f.readout for f in c.render().values())
+    finally:
+        c.sink.close()
+
+def test_the_tracking_headroom_says_which_gain_modes_use_it():
+    sink = radio().sink
+    try:
+        found = options(sink)
+        assert found["headroom_db"]["when"] == ["gain_mode", "track", "track-clip"]
+        assert "when" not in found["gain_mode"]
+    finally:
+        sink.close()
+
+def test_the_server_says_which_controls_the_gain_mode_leaves_unused():
+    sink = radio().sink
+    try:
+        sink.set_option("gain_mode", "manual")
+        found = options(sink)
+        assert "inactive" not in found["gain"] and found["headroom_db"]["inactive"] == "Used when Gain mode is track or track-clip"
+        sink.set_option("gain_mode", "track")
+        found = options(sink)
+        assert "inactive" not in found["headroom_db"]
+        assert found["gain"]["inactive"].startswith("Used when Gain mode is manual")
+        stage = next(o for k, o in found.items() if k.startswith("gain:"))
+        assert stage["inactive"].startswith("Used when Gain mode is manual")
+    finally:
+        sink.close()
+
+def test_a_control_the_radio_snaps_says_so_and_a_tuning_the_radio_cannot_do_too():
+    c = Recorder(radio(), nfft=256)
+    try:
+        sink = c.sink
+        sink.set_option("ppm", "1")
+        assert "note" not in options(sink)["ppm"]
+        sink._notes["ppm"] = "asked 1, got 2" # what a radio that rounds it would say
+        sink._opts = None
+        assert options(sink)["ppm"]["note"] == "asked 1, got 2"
+        sink.set_option("ppm", "1")
+        sink._opts = None
+        assert "note" not in options(sink)["ppm"]
+        c.setting("fs", "3M")
+        assert c.get_state()["notes"] == {}
+        c.model.get_fs = lambda: 2_000_000.0 # a radio that has only 2 MHz
+        c.setting("fs", "3M")
+        assert c.get_state()["notes"]["fs"].startswith("asked 3") and "got 2" in c.get_state()["notes"]["fs"]
+        del c.model.get_fs
+        c.setting("fs", "3M")
+        assert c.get_state()["notes"] == {}
+    finally:
+        c.sink.close()
+
+def test_levels_stay_on_one_scale_while_the_gain_is_tracked():
+    """Tracking moves the gain between blocks and inside one: a signal that stays does not move the trace"""
+    import numpy as np
+    from pysdrlib.base.stream import Event, RxMeta
+    sink = radio().sink
+    try:
+        def meta(start, *changes): # a block of 200 samples that began at `start` dB, then [(offset, total gain from there)]
+            return RxMeta(index=0, count=200, freq=100e6, rate=1e6, gain_start_db=start, gain_end_db=changes[-1][1] if changes else start,
+                          events=tuple(Event(at, "gain", db) for at, db in changes))
+        sink._gain_tracks, sink._cal = True, {"offset": None}
+        x = np.ones(200, dtype=np.complex64)
+        assert np.array_equal(sink._on_one_gain(x, meta(20.0), 0), x)       # where the scale begins
+        y = sink._on_one_gain(x, meta(20.0, (100, 14.0)), 0)                # the gain fell 6 dB inside the block
+        assert np.allclose(y[:100], 1) and np.allclose(y[100:], 10 ** (6 / 20), rtol=1e-4)
+        assert np.all(x == 1)                                               # as received still, for clipping and recording
+        z = sink._on_one_gain(x, meta(14.0), 0)                             # the next block, still at 14 dB
+        assert np.allclose(z, 10 ** (6 / 20), rtol=1e-4)
+        w = sink._on_one_gain(x, meta(14.0, (50, 20.0)), 20)                # 20 samples dropped: the change is at 30 of what is shown
+        assert len(w) == 180 and np.allclose(w[:30], 10 ** (6 / 20), rtol=1e-4) and np.allclose(w[30:], 1)
+        # a change in samples the newest-block read skipped has no event: the block says the gain it began at
+        assert np.allclose(sink._on_one_gain(x, meta(8.0), 0), 10 ** (12 / 20), rtol=1e-4)
+        sink._cal = {"offset": -50.0}                                       # a radio that calibrates its levels follows the gain itself
+        assert np.array_equal(sink._on_one_gain(x, meta(5.0), 0), x)
+        sink._cal = {"offset": None}
+        sink._gain_ref = 20.0
+        sink.forget_gain()                                                  # a gain set by hand starts the scale again
+        sink._gain_tracks = False
+        assert np.array_equal(sink._on_one_gain(x, meta(5.0), 0), x)
+    finally:
+        sink.close()
+
+def test_a_radio_plugged_in_or_taken_out_is_in_the_list_and_the_views_are_told(monkeypatch):
+    """pysdrlib's RadioBrowser, started the first time the radios are asked for: its list is shown, and each change counted"""
+    import pysdrlib
+    from pysdrlib.targets import Radio
+
+    from test_controller import Recorder
+    here = [Radio("A radio", "hackrf@1", "attached", "hackrf", "1", None)]
+    monkeypatch.setattr(pysdrlib.targets, "discover", lambda **kwargs: list(here))
+    kw = dict(device="none", nfft=256)
+    c = Recorder(GetModel(Sink.LIVE)(**kw), **kw)
+    sink, told = c.model.sink, []
+    monkeypatch.setattr(c, "state_changed", lambda: told.append(True))
+    try:
+        assert sink._radio_watch is None                                   # nobody has asked
+        assert [r["target"] for r in sink.radios()] == ["hackrf@1"]
+        seen = sink.status()["radios_seen"]
+        c.watch_radios()
+        told.clear()
+        here.append(Radio("Another", "hackrf@2", "attached", "hackrf", "2", None))
+        sink._radio_watch.refresh()
+        assert sink.status()["radios_seen"] > seen
+        c.watch_radios()
+        c.watch_radios()
+        assert told == [True]                                              # once for a change, with nothing playing
+        assert [r["target"] for r in sink.radios()] == ["hackrf@1", "hackrf@2"]
+        watch = sink._radio_watch
+        sink.set_device("none")                                            # another radio: still watching
+        assert sink._radio_watch is watch
+    finally:
+        sink.close()
+    assert sink._radio_watch is None
+
+def test_a_long_block_is_shown_as_it_arrives_from_the_left():
+    from test_controller import Recorder
+    kw = dict(device="sim", nfft=1024, Fs="200k")
+    c = Recorder(GetModel(Sink.LIVE)(**kw), **kw)
+    try:
+        c.step()                         # a short block first: the PSD has a whole frame to paint over
+        c.setting("sweep", 900)          # 0.9 s of samples a block
+        c.ticks.clear()
+        c.step()
+        parts = [f for f, _ in c.ticks[:-1]]
+        assert len(parts) >= 3, len(c.ticks)    # the parts, then the whole block
+        shown = [dict(next(iter(f.values())).readout).get("Progress") for f in parts]
+        assert all(s and s.endswith("% of the sweep time") for s in shown) and int(shown[0].split("%")[0]) < int(shown[-1].split("%")[0])
+        ax = next(iter(parts[-1].values())).axes[0]
+        assert any(m.kind == "vline" for m in ax.markers)                    # where it has got to
+        whole = next(iter(c.ticks[-1][0].values()))
+        assert "Progress" not in dict(whole.readout)
+    finally:
+        c.sink.close()
+
+def test_a_sweep_runs_on_another_channel_that_tunes_on_its_own():
+    from types import SimpleNamespace
+
+    import numpy as np
+    sink = radio().sink
+    try:
+        real = sink.dev
+        caps = SimpleNamespace(shared={"freq": "device"}, channels={"rx": 2})
+        sink.dev = SimpleNamespace(caps=caps)
+        assert sink.sweep_channel() is None                 # two channels on one tuner: a sweep would retune the streaming one
+        caps.shared = {"freq": "channel"}
+        assert sink.sweep_channel() == 1                    # their own: the other one sweeps
+        sink.dev = SimpleNamespace(caps=SimpleNamespace(shared={"freq": "channel"}, channels={"rx": 1}))
+        assert sink.sweep_channel() is None                 # one channel: nothing else
+        used = []
+        def sweep(freqs, count, timeout, meta, on_drop, offset, channel, gain, like):
+            used.append((channel, gain, like))
+            for f in freqs:
+                yield f, np.ones(count, dtype=np.complex64), SimpleNamespace(dropped=0, overload=None, clip=0.0)
+        sink.dev = SimpleNamespace(caps=SimpleNamespace(shared={"freq": "channel"}, channels={"rx": 2}), sweep=sweep, is_controller=True,
+                                   state={"rx": False},
+                                   get_rx_gain=lambda channel: 0.5, get_rx_context=lambda ch: None)
+        got = sink.sweep([1e6, 2e6], 64, aside=True)
+        assert [f for f, _ in got] == [1e6, 2e6] and used == [(1, 0.5, sink.channel)] and sink.aside is None # a stopped stream carries nothing
+        sink.dev.state, sink.dev.rx_channels = {"rx": True}, (0, 1) # pysdrlib added it to the running stream: it is kept
+        sink.sweep([1e6], 64, aside=True)
+        assert sink.aside == 1
+        sink.aside = None
+        sink.sweep([1e6], 64)
+        assert used[2:] == [(sink.channel, None, None)] and sink.aside is None
+        sink.dev = real
+    finally:
+        sink.dev = real
         sink.close()

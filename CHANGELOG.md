@@ -1,7 +1,147 @@
 # Changelog
 
-What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
-PyPI.
+pyspecan is 0.x: a minor version may rename or remove things, and old names are not kept as aliases. Every release lists
+what breaks under **Breaking**, with what to use instead. Each release is tagged `vX.Y.Z` on GitHub, and the same version
+is on PyPI.
+
+## 0.9.0 (2026-12-13)
+
+### Highlights
+
+- Needs pysdrlib 0.11.0. `auto` gain now aims for SNR, and a radio on a server is only watched without `--claim`.
+- Two radios on one clock (`--device-b`) for Cross Spectrum, Phase Noise cross, and the new Bearing and Cross Delay.
+- Network (analyzer and TDR) and Loopback on the radio's own transmitter, and Sweep Spectrogram across a band wider than the sample rate.
+- Time-frequency views, camera presets for the 3D plots, and Cepstrum.
+- Real-time triggers (periodic, edge, density), settling time and multicarrier ACLR.
+- Spectrogram color levels with a level scale and a time axis, flatness correction, and a better auto ref level.
+- Gapless panning, LO offset, antenna `auto`, starting without a radio, and `--browse` for servers on the network.
+- Docker images and compose files in `docker/`.
+
+### Upgrading
+
+- Install pysdrlib 0.11.0 or later (on a pysdrlib server too) and, for the DSP plots, rpps 0.11.0 or later. `--browse` needs `pysdrlib[remote]`.
+
+### Breaking
+
+#### Radios
+- pyspecan needs pysdrlib 0.11.0 or newer, on a pysdrlib server too.
+- A radio on a pysdrlib server is only watched, not taken, unless you give `--claim` (or press Take control in the web view).
+- A frequency the radio can't tune is refused, not moved to the nearest, at `--cf`, on a retune and in a Sweep or EMI Scan.
+- `--gain auto` (**Auto gain**, the overload badge) is the least gain with about the best SNR. For the highest that
+  doesn't clip, what `auto` was, use `auto-clip`.
+- The radio's own gain control is `gain_mode=agc` (was `auto`).
+- Bias-T is `set:bias_t` (`--option set:bias_t=on`), not `bias_t`.
+- The antenna port now follows the frequency (`auto`); choose a port to keep it.
+
+#### Display
+- Spectra are averaged in power everywhere: noise reads about 2.5 dB higher than before on the plots that averaged in dB, and agrees with PSD.
+
+#### Files and library
+- Format names are pysdrlib's: `ci16`, `ci8`, `cu8` (not `ci16t`, `ci8t`, `cui8`; those file extensions are still read).
+- `pyspecan.model.sink.options` is gone: `pysdrlib.options.add_device_args` and `pysdrlib.options.request`.
+- `radio_options.Option` and `show` are `pysdrlib.controls.Control` and `show`, the radio pickers in `radios` are pysdrlib's,
+  and tuning constants moved to `pyspecan.settings`.
+
+### Added
+
+#### Radios
+- The radio list keeps itself current: a radio plugged in or taken out, here or on a server, shows in the picker.
+- `--browse` lists the pysdrlib servers that announce themselves on the network, as they come and go.
+- `-d none`, or finding no radio, starts without one, to be picked in the view. `--no-local` leaves out the radios of this machine.
+- `--device-b` starts a second radio with the first on a shared clock, for the two-channel plots. Tried on simulated radios only.
+- The radio's clock source, locks, temperature and calibration show beside its name, and in the console's `radio`.
+- A lost reference or synthesizer lock is in every view's status line until regained; a sample rate the radio can't keep up with is warned of.
+- A radio whose channels tune on their own sweeps on a second channel (**Sweep on**), so the other plots are not retuned.
+- `--lo-offset 1.5M` moves the LO's leakage and the DC spike off the center. Antenna `auto`, the new default, picks the best port at each frequency.
+- Gain modes `track` and `track-clip` keep the automatic gain up to date, with the levels kept on one scale; `headroom_db` sets the margin.
+- A `spectrum_inversion` control.
+- A live radio's center frequency pans without a retune or a gap where the captured band reaches it.
+- `--gapless` reads everything the radio delivered instead of the newest block; losses are counted and used by Persistence's POI claim.
+
+#### Spectra and spectrograms
+- Flatness correction: a PSD's **store flat** measures the radio's response from a quiet input (`--flat_corr`).
+- Spectrograms: **Color min** / **Color max**, **fit levels** and a level scale to drag (web, tk). The y axis is time, and **History** takes a time (`10s`).
+- Cepstrum, Spectral Kurtosis and Spur Finder plots.
+- PSD triggers: periodic, edge and density, and **Min duration** for the mask, edge and density triggers.
+- Persistence: the density of a box, the shortest signal caught with 100 % probability (`poi_tol`), and a `Gaps` line.
+- Sweep and EMI Scan say when a step clipped.
+
+#### Time-frequency and 3D
+- Spectrogram Slices, Delta Spectrogram, Decay Spectrogram, Occupancy Map, Peak Track, Modulation Map and Floor Trend.
+- The 3D Spectrogram gets a peak ridge, a peak track and a level plane; the 3D plots take a `camera` setting (web, tk).
+
+#### Measurements
+- Sweep Spectrogram: a waterfall of sweeps across a band wider than the sample rate.
+- Bearing and Cross Delay: the direction and delay of a signal between two receivers.
+- Network: S21, S11 with a short-open-load calibration, distance to fault and a Smith chart, on the radio's transmitter (`--allow-tx`). Untried on hardware.
+- Loopback: response, linearity, and image and LO leakage of the radio's own transmitter and receiver (`--allow-tx`). Untried on hardware.
+- Frequency Counter, Power Meter, Lock-in, IQ Quality and Channel Occupancy.
+- Phase Noise: `phase` and `cross` methods, and a `trend` of the integrated noise. Frequency vs Time reads settling time (`settle_tol`, `settle_phase`).
+- The `acpr` marker takes `carriers` and `spacing` (multicarrier ACLR).
+- Scope: `measure`, automatic measurements of the newest sweep. Logic: a keyed carrier as a digital signal, with bits, UART or Manchester decode.
+
+#### Verification and library
+- `pyspecan.verify` and `python -m pyspecan selftest`: self-checks and checks against a known stimulus, with a pass / fail report. Not a certificate.
+- `selftest --radio NAME` adds what the radio says of itself. `--pulse-response` compares quasi-peak weighting with CISPR 16-1-1 (in tolerance in band A, 1 to 4 dB low at slow rates in B and C/D).
+- `pyspecan.measure.network` and `pyspecan.measure.phasenoise`.
+
+#### Running it
+- An icon in the web view's tab, on the tk window and the executable, and on the documentation site.
+- `docker/`: a Dockerfile and compose files. Releases push images to `ghcr.io/anonoei/pyspecan` and `anonoei/pyspecan` (amd64, arm64).
+
+### Changed
+
+#### Radios
+- A radio on a server without `--allow-tx` can't transmit for Network and Loopback, and they say so.
+
+#### Display
+- Less CPU: pysdrlib's FFT, and faster VBW smoothing, 3D spectrogram, tk drawing and web persistence.
+- Persistence draws at most 1024 columns unless **Width** asks for more: large FFT sizes are several times faster and send less.
+- The web side panel follows the signal (Source, Tuning, Radio, Recording, Acquisition), with rare controls under **Expert** and shared ones under **All plots**.
+- A measurement bar shows what is being measured, and **Setup** (`o`) the signal chain, editable in place (tk and console too). Settings the mode does not use are greyed out with the reason.
+- A value the radio or FFT size cannot give says what it got (`asked 37 Hz, got 39.06 Hz`).
+- **Presets** and ten registers save the whole setup (`--preset NAME`, `*SAV` / `*RCL`), with factory layouts.
+- **Auto / Manual** beside settings that take `auto`, and **Auto couple**. Sweep time and VBW take `auto`, the new VBW default.
+- **Auto tune** (`t`) tunes to the strongest signal. A **Measure** section adds channel power, OBW, ACPR, masks, spurs and limit lines.
+- Limit lines are edited as a table or made from a trace, and a failing limit says so (`CALCulate:LIMit:FAIL?`).
+- A spectrum plot's traces are a table in the inspector (`traces` in the console).
+- An overloaded input is marked on every plot, and a plot with limits says `Limits PASS` or `FAIL`.
+- A radio controlled elsewhere has a **Take control** banner; there is a **Band** list, and boxes take units (`0.1s`).
+- A 10 by 10 grid over the data, a plot can be dragged from **+ Add plot**, and phones and narrow touch screens get a one-plot layout.
+
+#### Recording
+- A path with a format's extension (`cap.cu8`) gets SigMF metadata beside it.
+- Record on trigger marks the trigger in the recording.
+- A mirrored spectrum is put right as the radio is read, so recordings are too.
+
+#### Documentation
+- A Reference section lists every command-line option and environment variable.
+
+### Fixed
+
+#### Display
+- Auto ref level could put the noise floor off screen or leave a peak above the top.
+- VBW smoothing bent the ends of a trace down.
+- Changing a setting or marker while stopped added copies of the last spectrogram row.
+- tk: axis ticks kept their old values after a limit changed.
+
+#### Radios and web view
+- A Sweep or EMI Scan froze the view and the other plots until it was done: it is now taken in turns (**Steps a turn**, **Alternate**) and shows its progress.
+- The **ms** unit key under Sweep time and Show time entered minutes, and **µs** was refused.
+- The ✕ of a marker's table row did nothing on a live plot.
+- The unit keys under a box stayed up after the panel redrew it.
+- The web page froze when the radio stopped answering.
+- A 3D surface plot off screen as its data came stayed blank, and so did a spectrogram of a very large FFT.
+- `--list` said 0 Hz for a hosted radio.
+- The console's `trigrec` command always failed.
+- Without tkinter or the `tk` extra, `--help` failed with a traceback.
+
+#### Security
+- Any web page open in your browser could drive a pyspecan it could reach, over its websocket. Only pyspecan's own page may now; a reverse proxy must pass `Host` through.
+- The correction table settings (`antenna`, `transducer`, `enr`) read files outside `--root`, and quoted them in the error.
+
+#### Standalone executable
+- It had no radio drivers: no radio could be opened.
 
 ## 0.8.1 (2026-12-07)
 

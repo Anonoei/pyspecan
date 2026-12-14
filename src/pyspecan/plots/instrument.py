@@ -30,7 +30,7 @@ def capture_plot(plot) -> dict | None:
             traces[str(i + 1)] = {"y": encode(t.data), "n": int(len(t.data)), "smoothed": bool(t.smoothed)}
     if traces:
         out["traces"] = traces
-    ref = getattr(plot, "ref", None)
+    ref = getattr(plot, "ref", None) if hasattr(plot, "ref_on") else None # (Lock-in's `ref` is a setting)
     if ref is not None:
         out["ref"] = {"freqs": encode(ref[0]), "y": encode(ref[1]), "n": int(len(ref[1])), "unit": ref[2]}
     return out or None
@@ -89,4 +89,5 @@ def check(held: list) -> None:
                 raise ValueError("a saved trace says another number of points than it holds")
         ref = item.get("ref")
         if ref is not None:
-            decode(ref["freqs"]), decode(ref["y"])
+            for part in (ref["freqs"], ref["y"]): # each decodes, or raises
+                decode(part)

@@ -5,7 +5,8 @@ import pytest
 
 from conftest import FakeModel
 from pyspecan.plots import PLOTS, PlotSet, Scroller, Source, available
-from pyspecan.plots.frame import Frame, Image, fmt_time
+from pyspecan.plots.drag import Drag, preview
+from pyspecan.plots.frame import Axis, Band, Frame, Image, fmt_time
 from pyspecan.plots.freq import to_psd
 from pyspecan.plots.markers.band import _Band as BandPresets
 from pyspecan.plots.settings import HAVE_RPPS
@@ -370,7 +371,7 @@ def test_psd_is_the_last_swept_frame():
     frame = psd.update()
     from pyspecan.utils.vbw import vbw_rows
     swept = to_psd(src.spectra("swept", psd.window), model.fs)
-    np.testing.assert_allclose(frame.axes[0].traces[-1].y, vbw_rows(swept, psd.vbw)[-1], atol=1e-6)
+    np.testing.assert_allclose(frame.axes[0].traces[-1].y, vbw_rows(swept, psd.vbw_bins())[-1], atol=1e-4) # (single precision)
 
 def test_frame_markers_bands_readout_round_trip():
     import json
@@ -848,7 +849,9 @@ def test_linked_auto_ref_level_resolves_once():
     link = plots.get(a).link
     assert link.auto is not None
     assert frames[a].axes[0].ymax == link.auto
-    assert plots.get(b).resolve_ref(np.array([1000.0])) == link.auto # does not re-resolve
+    held = link.auto
+    assert plots.get(b).resolve_ref(np.array([held - 50.0])) == held # does not re-resolve lower
+    assert plots.get(b).resolve_ref(np.array([held + 5.0])) == link.auto > held + 5.0 # a peak over the top raises it for both
     plots.set(b, "ref_level", "auto")
     assert link.auto is None
 
@@ -1397,7 +1400,7 @@ def test_reference_trace_and_trace_math():
     model = FakeModel(nfft=1024)
     src = Source(model)
     p = PLOTS.get("PSD")(src, unit="dBFS", vbw=0, points=0, math="live - ref")
-    assert p.ACTIONS == ("store ref", "clear ref", "store noise", "clear noise")
+    assert p.ACTIONS == ("store ref", "clear ref", "store noise", "clear noise", "store flat", "clear flat")
     with pytest.raises(ValueError, match="nothing to store"):
         p.act("store ref")
     feed(src, model, _two_tones(4096))
@@ -1729,7 +1732,10 @@ def test_a_plot_with_its_own_rbw_gets_its_own_fft_size():
     src.tick()
     assert pa.psd_rows(smooth=False).shape[-1] == 1024 and pb.psd_rows(smooth=False).shape[-1] == n
     got = pb.bin_rbw()
-    assert 0.7 < got / 500.0 < 1.42 and dict(pb.rbw_readout())["RBW"] == fmt_rbw(got)
+    assert 0.7 < got / 500.0 < 1.42
+    said = dict(pb.rbw_readout())["RBW"]
+    assert said.startswith(fmt_rbw(got)) and ("(asked 500 Hz)" in said) == (abs(got - 500.0) > 10.0) # the FFT size is a power of two: it says what it could not give
+    assert dict(pa.rbw_readout())["RBW"] == fmt_rbw(pa.bin_rbw()) # auto asked for nothing
     assert abs(float(pb.psd_rows(smooth=False, last=True).max())) < 1.0 # a full scale tone reads about 0 dBFS (less its scalloping loss) whatever the RBW
     src.tick()
     assert src.needed_nfft >= n # what plots asked for last tick: the model reads blocks to fit it
@@ -2262,3 +2268,1367 @@ def test_frequency_stability_reads_drift_and_the_allan_deviation():
     short = PLOTS.get("Frequency Stability")(src, bw="0")
     with pytest.raises(ValueError):
         short.update()
+
+def test_auto_ref_level_leaves_headroom_and_follows_a_max_hold():
+    model, src, plots, (a,) = _linked("PSD")
+    psd = plots.get(a)
+    psd.set("scale_div", 10.0)
+    assert psd.resolve_ref(np.array([-90.0, -20.0])) == -10.0 # a division over the peak, on a whole division
+    assert psd.resolve_ref(np.array([-90.0, -15.0])) == -10.0 # holds still under the top
+    assert psd.resolve_ref(np.array([-90.0, -5.0])) == 0.0    # a max hold climbing over the top raises it (the floor kept on)
+    assert psd.resolve_ref(np.array([-90.0, -40.0])) == 0.0   # the peak falling back does not lower it
+
+def test_vbw_keeps_the_ends_level():
+    rng = np.random.default_rng(0)
+    floor = -90 + rng.standard_normal((4, 1024)) # a flat noise floor: smoothing must not bend its ends
+    for smooth in (3.0, 10.0, 40.0):
+        got = vbw_rows(floor, smooth)
+        assert abs(got[:, :8].mean() - got[:, 500:524].mean()) < 0.5
+        assert abs(got[:, -8:].mean() - got[:, 500:524].mean()) < 0.5
+    slope = np.linspace(-100, -60, 512) # and a slope keeps its slope up to the edge
+    np.testing.assert_allclose(vbw_rows(slope, 10.0)[[0, -1]], slope[[0, -1]], atol=1.0)
+
+def test_spectrogram_color_range_clips_and_recolors_the_history():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    for _ in range(3):
+        feed(src, model, tone(4096))
+        frame = plots.update()[a]
+    ax = frame.axes[0]
+    assert ax.zmax - ax.zmin == 100.0 and ax.image.data.shape[0] == 1 # auto: the ref level and 10 divisions, a new row a tick
+    plots.set(a, "color_min", "-60")
+    plots.set(a, "color_max", "-20")
+    feed(src, model, tone(4096))
+    frame = plots.update()[a]
+    ax = frame.axes[0]
+    assert (ax.zmin, ax.zmax) == (-60.0, -20.0)
+    assert ax.image.clear and ax.image.data.shape[0] == 4 # the whole history again, in the new colors: nothing lost
+    feed(src, model, tone(4096))
+    assert plots.update()[a].axes[0].image.data.shape[0] == 1 # then one row a tick again
+    plots.set(a, "color_max", "-70") # under the min: a division over it
+    assert plots.get(a).level_range(np.array([0.0])) == (-60.0, -50.0)
+
+def test_fit_levels_spans_the_floor_to_the_peak():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    spg = plots.get(a)
+    with pytest.raises(ValueError):
+        spg.act("fit levels")
+    feed(src, model, tone(4096))
+    plots.update()
+    spg.act("fit levels")
+    rows = spg.history_levels().astype(np.float32)
+    assert spg.color_max >= rows.max() and spg.color_min <= np.percentile(rows, 2) <= spg.color_min + 1
+
+def test_store_flat_takes_the_roll_off_out_of_every_spectrum():
+    model, src, plots, (a, b) = _linked("PSD", "Spectrogram")
+    n = 8192
+    rng = np.random.default_rng(0)
+    taps = np.array([0.15, 0.7, 0.15])                  # a low pass: the band's edges roll off, 8 dB at fs/2
+    def block():
+        x = (rng.standard_normal(n + 2) + 1j * rng.standard_normal(n + 2)) * 0.01
+        return np.convolve(x, taps, mode="valid").astype(np.complex64)
+    def edges(trace):
+        return float(np.mean(trace[:32]) - np.median(trace[len(trace) // 4: 3 * len(trace) // 4]))
+    plots.set(a, "t1_mode", "average")
+    for _ in range(10):
+        feed(src, model, block())
+        plots.update()
+    psd = plots.get(a)
+    assert edges(psd.last) < -3
+    psd.act("store flat")
+    assert src.flatness is not None and src.flatness.edge_db() > 3
+    for _ in range(10):
+        feed(src, model, block())
+        frames = plots.update()
+    assert abs(edges(psd.last)) < 1.5
+    assert abs(edges(plots.get(b).last)) < 3 # the spectrogram too: one correction for every spectrum
+    assert any(k == "Flatness" for k, _ in frames[a].readout)
+    plots.set(a, "flat_corr", False)
+    feed(src, model, block())
+    plots.update()
+    assert edges(plots.get(b).last) < -3
+    psd.act("clear flat")
+    assert src.flatness is None
+
+def test_spectrogram_rows_are_time_and_history_can_be_a_time():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    block = tone(4096) # 4096 samples a block at FakeModel's rate: the time of a row
+    dt = len(block) / src.fs
+    feed(src, model, block)
+    im = plots.update()[a].axes[0].image
+    assert im.rows == 256 and im.span == pytest.approx(256 * dt)
+    plots.set(a, "max_count", f"{100 * dt}s")
+    for _ in range(3):
+        feed(src, model, block)
+        frame = plots.update()[a]
+    im = frame.axes[0].image
+    assert im.rows == 100 and im.span == pytest.approx(100 * dt) # the rows that span the time asked
+    assert dict(frame.readout)["History"].startswith("100 rows")
+    for bad in ("0", "5000", "soon"):
+        with pytest.raises(ValueError):
+            plots.set(a, "max_count", bad)
+
+def test_spectrogram_level_scale_counts_its_history():
+    model, src, plots, (a,) = _linked("Spectrogram")
+    plots.set(a, "max_count", "3")
+    for _ in range(5):
+        feed(src, model, tone(4096))
+        ax = plots.update()[a].axes[0]
+    lv, spg = ax.levels, plots.get(a)
+    assert sum(lv.counts) == 3 * 1024 # the three rows kept, every bin of them: the older ones left the count
+    assert lv.edit == ("color_min", "color_max") and (lv.lo, lv.hi) == (ax.zmin, ax.zmax)
+    rows = spg.history_levels().astype(np.float32)
+    assert lv.start <= rows.min() and lv.start + lv.step * len(lv.counts) >= rows.max()
+    lo, hi = lv.range()
+    assert lo < min(lv.lo, lv.start) and hi > lv.hi
+
+def test_auto_top_keeps_the_noise_floor_on_screen():
+    from pyspecan.plots.freq import auto_top, noise_floor
+    def top_of(y, div):
+        return auto_top(float(y.max()), noise_floor(y), div)
+    rng = np.random.default_rng(0)
+    def trace(peak, floor):
+        y = floor + 2 * rng.standard_normal(1024)
+        y[500:504] = peak
+        return y
+    for div in (10.0, 5.0, 2.0):
+        for peak, floor in ((-20, -100), (-60, -105), (-62, -100), (-40, -70)):
+            y = trace(peak, floor)
+            top = auto_top(float(y.max()), noise_floor(y), div)
+            assert top - 10 * div <= np.percentile(y, 5) - 0.5 * div + 1e-9 # the floor always shows
+            if y.max() + 0.5 * div - np.percentile(y, 5) <= 9.5 * div: # they fit: the peak too
+                assert top > y.max()
+    assert top_of(trace(-20, -100), 10.0) == -10.0 # room for both: a division over the peak, on a division
+    assert top_of(trace(-20, -100), 5.0) < -20        # no room: the floor stays, the peak goes over the top
+
+def test_auto_ref_follows_the_floor_down_and_rises_no_further_than_it_allows():
+    model, src, plots, (a,) = _linked("PSD")
+    psd = plots.get(a)
+    psd.set("scale_div", 5.0)
+    rng = np.random.default_rng(2)
+    floor = lambda lvl, peak=None: np.concatenate([lvl + rng.standard_normal(1000), [] if peak is None else [peak]])
+    top = psd.resolve_ref(floor(-90, -60))
+    assert top - 50 < -92
+    assert psd.resolve_ref(floor(-90, -60)) == top # holds
+    low = psd.resolve_ref(floor(-120, -60))        # the floor fell under the bottom: fit again
+    assert low - 50 < -122
+    assert psd.resolve_ref(floor(-120, -10)) - 50 < -122 # a peak far over: the floor still shows
+
+def test_auto_ref_fits_again_when_the_scale_changes():
+    model, src, plots, (a,) = _linked("PSD")
+    rng = np.random.default_rng(1)
+    def block():
+        x = (rng.standard_normal(8192) + 1j * rng.standard_normal(8192)) * 1e-3
+        return (x + 0.0015 * np.exp(2j * np.pi * 0.1 * np.arange(8192))).astype(np.complex64) # ~40 dB over the floor
+    feed(src, model, block())
+    plots.update()
+    plots.set(a, "scale_div", 5.0)
+    feed(src, model, block())
+    ax = plots.update()[a].axes[0]
+    drawn = np.concatenate([np.asarray(t.y) for t in ax.traces])
+    assert drawn.max() - np.percentile(drawn, 5) < 45 # they fit 10 divisions of 5 dB
+    assert ax.ymax > drawn.max() and ax.ymin < np.percentile(drawn, 5) # peak and floor both on screen at 5 dB/div
+
+def test_persistence_auto_keeps_the_noise_floor_on_screen():
+    model, src, plots, (a,) = _linked("Persistence")
+    plots.set(a, "scale_div", 5.0)
+    rng = np.random.default_rng(3)
+    for _ in range(3):
+        x = (rng.standard_normal(8192) + 1j * rng.standard_normal(8192)) * 1e-3
+        feed(src, model, (x + 0.5 * np.exp(2j * np.pi * 0.1 * np.arange(8192))).astype(np.complex64)) # 80 dB over the floor
+        ax = plots.update()[a].axes[0]
+    from pyspecan.plots.source import RT
+    rows = plots.get(a).smooth(plots.get(a).psd_rows(RT, smooth=False))
+    assert rows.max() - np.percentile(rows, 5) > 50          # they can not both fit 10 divisions of 5 dB
+    assert ax.ymin < np.percentile(rows, 5)                   # the floor is on screen, the tone over the top
+
+# --- 0.9.0 regressions --- #
+def _noise(n=4096, level=0.01, seed=0):
+    rng = np.random.default_rng(seed)
+    return ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) * level).astype(np.complex64)
+
+def test_a_redraw_adds_no_spectrogram_row():
+    for name in ("Spectrogram", "3D Spectrogram", "Surface Spectrogram"):
+        model = FakeModel(nfft=64)
+        src = Source(model)
+        plot = PLOTS.get(name)(src)
+        for _ in range(5):
+            feed(src, model, tone(256))
+            plot.update()
+        for lo in range(10): # stopped, dragging Color min
+            plot.set("color_min", f"{-100 - lo}")
+            frame = plot.update()
+        assert len(plot.history_levels()) == 5, name
+        if name == "Spectrogram":
+            assert frame.axes[0].image.clear and len(frame.axes[0].image.data) == 5 # the whole history, not appended again
+
+def test_a_gap_between_renders_does_not_cut_a_spectrogram_history_in_time():
+    model = FakeModel(fs=1000.0, nfft=64)
+    model.sink = type("S", (), {"block_index": 0, "block_time": None, "front_end": lambda self: (),
+                                "level_calibration": lambda self: None})()
+    src = Source(model)
+    plot = PLOTS.get("Spectrogram")(src, max_count="10s")
+    def block(render=True):
+        model.sink.block_index += 100 # 0.1 s a block
+        feed(src, model, tone(100))
+        if render:
+            plot.update()
+    for _ in range(80):
+        block()
+    for _ in range(300): # another tab shown for 30 s
+        block(render=False)
+    for _ in range(5):
+        block()
+    assert len(plot.history_levels()) == 85 and plot.history_rows() == 100
+
+def test_linked_psd_and_spectrogram_agree_on_the_auto_ref_level_when_their_floors_differ():
+    model, src, plots, (a, b) = _linked("PSD", "RT Spectrogram")
+    plots.link(a, b)
+    plots.set(a, "scale_div", 5.0)
+    seen = []
+    for i in range(10):
+        feed(src, model, (np.exp(2j * np.pi * 100 * np.arange(4096) / 1000) + _noise(level=1e-3, seed=i)).astype(np.complex64))
+        frames = plots.update()
+        seen.append((frames[a].axes[0].ymax, frames[b].axes[0].zmax))
+    assert len(set(seen[2:])) == 1 and seen[-1][0] == seen[-1][1], seen
+
+def test_store_flat_leaves_the_transducer_table_in_the_levels(tmp_path):
+    table = tmp_path / "t.csv"
+    table.write_text("-500,0\n500,20\n")
+    model = FakeModel(nfft=1024)
+    src = Source(model)
+    from pyspecan.plots.base import default_globals
+    psd = PLOTS.get("PSD")(src, unit="dBm", globals={**default_globals(), "transducer": str(table)})
+    feed(src, model, _noise(65536))
+    psd.update()
+    slope = lambda: float(np.mean(psd.last[-64:]) - np.mean(psd.last[:64]))
+    before = slope()
+    psd.act("store flat")
+    feed(src, model, _noise(65536))
+    psd.update()
+    assert before > 15 and slope() == pytest.approx(before, abs=3)
+
+def test_a_flatness_is_not_applied_to_another_front_end():
+    model = FakeModel(nfft=1024)
+    front = ["radio a"]
+    model.sink = type("S", (), {"block_index": None, "block_time": None, "front_end": lambda self: (front[0],),
+                                "level_calibration": lambda self: None})()
+    src = Source(model)
+    psd = PLOTS.get("PSD")(src)
+    feed(src, model, _noise(8192))
+    psd.update()
+    psd.act("store flat")
+    assert src.flat_gain(src.fs, 1024) is not None
+    front[0] = "radio b"
+    assert src.flat_gain(src.fs, 1024) is None
+    feed(src, model, _noise(8192))
+    assert "not applied" in _readout(psd.update())["Flatness"]
+    front[0] = "radio a"
+    assert src.flat_gain(src.fs, 1024) is not None
+
+
+def _tone_block(f, amp=0.1, noise=0.0, n=1 << 16, fs=1e6, seed=3):
+    rng = np.random.default_rng(seed)
+    t = np.arange(n) / fs
+    x = amp * np.exp(2j * np.pi * f * t) + noise * (rng.normal(size=n) + 1j * rng.normal(size=n))
+    return x.astype(np.complex64)
+
+def test_frequency_counter_reads_the_tone_and_says_what_it_does_not_know():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Frequency Counter")(src)
+    model.samples = _tone_block(123456.789, noise=0.01)
+    src.tick()
+    r = dict(p.update().readout)
+    assert float(r["Frequency"].replace(",", "").split()[0]) == pytest.approx(123456.789, abs=0.05)
+    assert "not stated" in r["Reference"] and "Uncertainty" not in r
+    p.set("ppm", "1")
+    src.tick()
+    frame = p.update()
+    r = dict(frame.readout)
+    assert "1 ppm" in r["Reference"] and "Uncertainty" in r
+    frame.to_dict()
+    with pytest.raises(ValueError):
+        p.set("ppm", "-1")
+
+def test_lock_in_recovers_a_tone_under_the_noise_and_its_phase():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Lock-in")(src, ref="50k", tc="2m")
+    model.samples = _tone_block(50e3, amp=0.01, noise=0.1)
+    src.tick()
+    frame = p.update()
+    r = dict(frame.readout)
+    assert float(r["R"].split()[0]) == pytest.approx(-40.0, abs=1.5)
+    assert float(r["Noise bandwidth"].split()[0]) == pytest.approx(250.0)
+    assert [a.ylabel for a in frame.axes] == ["R (dBFS)", "Phase (deg)"]
+    frame.to_dict()
+
+def test_power_meter_reads_power_with_the_calibration_and_says_when_it_has_none():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Power Meter")(src, unit="dBFS")
+    model.samples = _tone_block(100e3, amp=0.5)
+    src.tick()
+    r = dict(p.update().readout)
+    assert float(r["Average"].split()[0]) == pytest.approx(-6.02, abs=0.05) and float(r["Crest"].split()[0]) == pytest.approx(0.0, abs=0.01)
+    assert "ratio" in r["Level"]
+    q = PLOTS.get("Power Meter")(src, unit="dBm", cal_db=-30.0, cal_source="manual")
+    r = dict(q.update().readout)
+    assert float(r["Average"].split()[0]) == pytest.approx(-6.02 - 30.0, abs=0.05) and "not stated" in r["Accuracy"]
+    q.set("accuracy", "0.5")
+    assert "0.5 dB sensor" in dict(q.update().readout)["Uncertainty"]
+    narrow = PLOTS.get("Power Meter")(src, unit="dBFS", freq="300k", bw="20k")
+    assert float(dict(narrow.update().readout)["Average"].split()[0]) < -60.0
+    wide = PLOTS.get("Power Meter")(src, unit="dBFS", freq="450k", bw="400k")
+    with pytest.raises(ValueError):
+        wide.update()
+
+
+def test_persistence_poi_gives_the_strict_duration_and_the_one_within_a_level_accuracy():
+    model = FakeModel(fs=1e6, nfft=1024, overlap=0.75)
+    src = Source(model)
+    p = PLOTS.get("Persistence")(src, window="blackman")
+    model.samples = _tone_block(100e3, amp=0.1, n=1 << 14)
+    src.tick()
+    r = dict(p.update().readout)
+    from pyspecan.plots.settings import parse_time
+    strict, loose = parse_time(r["100% POI"].replace(" ", "")), parse_time(r["100% POI, 1 dB"].replace(" ", ""))
+    assert 0 < loose < strict          # a burst that only reads 1 dB low is seen sooner than one that reads full level
+    p.set("poi_tol", 3.0)
+    src.tick()
+    assert "100% POI, 3 dB" in dict(p.update().readout)
+
+
+def test_persistence_says_whether_the_analysis_was_gapless():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Persistence")(src)
+    model.samples = _tone_block(100e3, n=1 << 14)
+    src.tick()
+    assert dict(p.update().readout)["Gaps"] == "none: a recording"
+    class Dev:
+        caps = type("C", (), {"loss_detection": "partial"})()
+    sink = type("S", (), {"RADIO": True, "dropped": 0, "skipped": 0, "dev": Dev()})()
+    model.sink = sink
+    assert "none seen" in dict(p.update().readout)["Gaps"] and "partial" in dict(p.update().readout)["Gaps"]
+    Dev.caps = type("C", (), {"loss_detection": "complete"})()
+    assert dict(p.update().readout)["Gaps"] == "none lost or skipped"
+    sink.skipped = 3
+    sink.dropped = 40
+    assert dict(p.update().readout)["Gaps"].startswith("40 lost, 3 skipped")
+    assert src.losses()["detection"] == "complete"
+    sink.dev = None
+    assert src.losses()["detection"] == "unknown"
+
+
+def _ook(bits_per_symbol_samples, symbols, noise=0.02, seed=4):
+    rng = np.random.default_rng(seed)
+    env = np.repeat(np.asarray(symbols, dtype=float), bits_per_symbol_samples)
+    n = len(env)
+    x = env * np.exp(2j * np.pi * 0.1 * np.arange(n)) + noise * (rng.normal(size=n) + 1j * rng.normal(size=n))
+    return x.astype(np.complex64)
+
+def test_logic_reads_a_uart_out_of_a_keyed_carrier():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    msg = b"Hi SDR"
+    symbols = [1] * 30
+    for b in msg:
+        symbols += [0] + [(b >> k) & 1 for k in range(8)] + [1]
+    symbols += [1] * 30
+    model.samples = _ook(100, symbols)           # 100 us a bit: 10 kbaud
+    src.tick()
+    p = PLOTS.get("Logic")(src, decode="uart", average=10)
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Text"] == "Hi SDR" and r["Errors"] == "0" and r["Bytes"] == "6"
+    assert float(r["Bit time"].split()[0]) == pytest.approx(100.0, rel=0.03) and r["Bit rate"].startswith("10")
+    assert [row.cells[2] for row in frame.table.rows] == list("Hi SDR") and len(frame.axes) == 2
+    frame.to_dict()
+    wrong = PLOTS.get("Logic")(src, decode="uart", average=10, parity="even")   # the stream has no parity bit: the frames fail
+    assert int(dict(wrong.update().readout)["Errors"]) > 0
+    bits = PLOTS.get("Logic")(src, decode="bits", average=10).update()
+    assert dict(bits.readout)["Bits"] and bits.table.rows[0].cells[1].isdigit()
+    steady = PLOTS.get("Logic")(src, average=10)
+    model.samples = _ook(100, [1] * 50)
+    src.tick()
+    assert "no two levels" in dict(steady.update().readout)["Signal"]
+
+def test_logic_reads_manchester_and_inverts():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    bits = [1, 0, 1, 1, 0, 0, 1, 0] * 3
+    halves = []
+    for b in bits:
+        halves += [0, 1] if b else [1, 0]
+    model.samples = _ook(50, [0, 1, 0, 1, 0, 1] + halves + [0, 1, 0, 1])
+    src.tick()
+    p = PLOTS.get("Logic")(src, decode="manchester", average=5)
+    r = dict(p.update().readout)
+    assert r["Errors"] == "0" and "Half bit" in r
+    flipped = PLOTS.get("Logic")(src, decode="manchester", average=5, rising_one=False)
+    assert dict(flipped.update().readout)["Errors"] == "0"
+    none = PLOTS.get("Logic")(src, decode="none", average=5, invert=True)
+    assert none.update().table is None
+
+
+def test_scope_measures_the_newest_sweep_like_a_scope_does():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    t = np.arange(20_000) / 1e6
+    square = np.where((t * 10e3) % 1.0 < 0.3, 1.0, -1.0)        # 10 kHz, 30 % duty, between -1 and 1
+    model.samples = square.astype(np.complex64)
+    src.tick()
+    p = PLOTS.get("Scope")(src, channel="I", time_div="50u", measure=True, trig_level=0.0)
+    r = dict(p.update().readout)
+    assert "pp 2" in r["I levels"] and "mean -0.39" in r["I levels"]
+    assert r["I timing"].startswith("10.") and "duty 30" in r["I timing"] and "rise" in r["I edges"]
+    off = PLOTS.get("Scope")(src, channel="I", time_div="50u")
+    assert "I levels" not in dict(off.update().readout)
+
+class _Loop:
+    """A radio that transmits: what is sent comes back through `path`, a function of the burst's spectrum and frequencies, after
+    `lag` samples, with noise"""
+    RADIO = True
+    def __init__(self, fs, lag=37, path=lambda f: np.ones_like(f, dtype=complex), noise=1e-4):
+        self.fs, self.lag, self.path, self.noise = fs, lag, path, noise
+        self.sent = 0
+    def can_transmit(self):
+        return True
+    def stimulate(self, burst, tail=0.01, clean=False):
+        self.sent += 1
+        pad = np.zeros(len(burst) + 4096, np.complex128)
+        pad[:len(burst)] = burst
+        f = np.fft.fftfreq(len(pad), 1 / self.fs)
+        y = np.fft.ifft(np.fft.fft(pad) * self.path(f))
+        y = np.concatenate([np.zeros(self.lag), y])
+        y = y + self.noise * (np.random.default_rng(self.sent).standard_normal(len(y)) + 1j * np.random.default_rng(99).standard_normal(len(y)))
+        return y.astype(np.complex64), None
+
+def _network(path, **kw):
+    model = FakeModel(fs=1e6, nfft=1024)
+    model.sink = _Loop(1e6, path=path)
+    src = Source(model)
+    return PLOTS.get("Network")(src, transmit=True, duration=4.0, **kw), src
+
+def test_network_needs_allow_and_the_transmit_setting_before_it_sends():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Network")(src, transmit=True)
+    assert "needs a live radio" in dict(p.update().readout)["Network"]
+    model.sink = _Loop(1e6)
+    src = Source(model)
+    p = PLOTS.get("Network")(src)
+    assert "transmit is off" in dict(p.update().readout)["Network"] and model.sink.sent == 0
+
+def test_network_reads_the_gain_and_delay_of_what_is_between():
+    # 6 dB down, and a 20 us delay on top of the radio's 37 samples
+    p, src = _network(lambda f: 0.5 * np.exp(-2j * np.pi * f * 20e-6))
+    frame = p.update()
+    r = dict(frame.readout)
+    assert float(r["Gain"].split()[0]) == pytest.approx(-6.02, abs=0.2)
+    assert float(r["Coherence"].split()[0]) > 0.95
+    gd = frame.axes[1].traces[0].y
+    assert abs(np.median(gd)) < 500 and float(r["Delay"].split()[0]) == pytest.approx(57.0) # ns beyond the bulk, which is aligned out: 20 us and the radio's 37 samples, in us
+    frame.to_dict()
+
+def test_network_finds_a_reflection_at_its_distance_once_calibrated():
+    # the standards are at the reference plane (here 1 us down the line); the device is a further 4 us of line out (the band, 0.8 MHz,
+    # resolves 120 m): its reflection is at vf * c * 4 us / 2 from the plane
+    vf, extra = 0.66, 4e-6
+    want = vf * 299_792_458.0 * extra / 2
+    state = {"g": 0.0, "d": 0.0}
+    p, src = _network(lambda f: state["g"] * np.exp(-2j * np.pi * f * (1e-6 + state["d"])), vf=vf, mode="S11 reflection")
+    for std, g in (("short", -1.0), ("open", 1.0), ("load", 0.0)):
+        state["g"] = g
+        p.set("standard", std)
+        p.update()
+    assert "not calibrated" not in dict(p.update().readout)["Calibration"] # the last standard measured last: all three kept
+    state["g"], state["d"] = 0.3, extra
+    p.set("standard", "measure")
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Calibration"] == "short, open and load"
+    m, d = r["Reflection 1"].split(" at ")
+    assert float(m) == pytest.approx(0.3, abs=0.05) and float(d.split()[0]) == pytest.approx(want, abs=15)
+    p.set("standard", "clear")
+    assert "not calibrated" in dict(p.update().readout)["Calibration"]
+
+def _white_phase_carrier(n, fs, L_db, noise, seed):
+    """A carrier at 123 kHz with white phase noise of L dBc/Hz, and two receivers' own noise on it"""
+    rng = np.random.default_rng(seed)
+    phi = rng.standard_normal(n) * np.sqrt(2 * 10 ** (L_db / 10) * fs / 2)
+    x = np.exp(1j * (2 * np.pi * 123e3 * np.arange(n) / fs + phi))
+    rx = lambda: (x + noise * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)
+    return rx(), rx()
+
+def test_phase_noise_by_the_carriers_phase_and_by_two_receivers():
+    fs, n = 1e6, 1 << 19
+    a, b = _white_phase_carrier(n, fs, -90.0, 0.03, 1)
+    def level(plot, model):
+        src = Source(model)
+        p = PLOTS.get("Phase Noise")(src, pn_nfft=4096, avg_count=10, **plot)
+        for i in range(3):
+            feed(src, model, a)
+            f = p.update()
+        ax = f.axes[0]
+        m = (ax.traces[0].x > 1e4) & (ax.traces[0].x < 1e5)
+        return float(np.mean(ax.traces[0].y[m])), dict(f.readout)
+    model = FakeModel(fs=fs, nfft=4096)
+    single, r = level({"method": "phase"}, model)
+    assert single == pytest.approx(-87.2, abs=0.7) # the oracle's -90 and the receiver's own -90.5 dBc/Hz, added
+    assert float(r["Floor"].split()[2]) == pytest.approx(-87.2, abs=1.5) and "123" in r["Carrier"] # the noise in the band, the oscillator's too
+    model = FakeModel(fs=fs, nfft=4096)
+    model.samples_b = b
+    cross, r = level({"method": "cross"}, model)
+    assert cross == pytest.approx(-90.0, abs=0.5) # the receivers' noise is not shared, so it averages away
+    # the plain spectrum method, for comparison, still runs and has no phase method's readouts
+    spec, r = level({}, FakeModel(fs=fs, nfft=4096))
+    assert "Method" not in r
+
+def test_phase_noise_cross_needs_a_second_channel():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Phase Noise")(src, method="cross")
+    feed(src, model, np.exp(2j * np.pi * 1e5 * np.arange(1 << 16) / 1e6).astype(np.complex64))
+    assert "second channel" in dict(p.update().readout)["Cross"]
+
+# --- more spectrogram views --- #
+def _burst_blocks(fs=1e6, n=16384, blocks=12):
+    """A tone at 100 kHz that is on for blocks 4-6 only, and a steady one at -200 kHz, over noise"""
+    rng = np.random.default_rng(3)
+    t = np.arange(n) / fs
+    for i in range(blocks):
+        x = 0.01 * (rng.standard_normal(n) + 1j * rng.standard_normal(n)) + 0.1 * np.exp(-2j * np.pi * 200e3 * t)
+        if 4 <= i <= 6:
+            x = x + 0.2 * np.exp(2j * np.pi * 100e3 * t)
+        yield x.astype(np.complex64)
+
+def _run(name, **kw):
+    model = FakeModel(fs=1e6, nfft=512)
+    src = Source(model)
+    p = PLOTS.get(name)(src, **kw)
+    frames = []
+    for x in _burst_blocks():
+        feed(src, model, x)
+        frames.append(p.update())
+    return p, frames
+
+def test_spectrogram_slices_cut_the_row_and_the_column():
+    p, frames = _run("Spectrogram Slices", cut_freq="100k", time_cursor="0")
+    frame = frames[-1]
+    assert len(frame.axes) == 3 and frame.axes[0].image is not None
+    row, col = frame.axes[1].traces[0], frame.axes[2].traces[0]
+    f = row.x
+    assert abs(f[np.argmax(row.y)] + 200e3) < 3e3 # the steady tone is the strongest in the newest row
+    assert col.y.max() - col.y.min() > 15 # the burst at 100 kHz stands out of its column
+    r = dict(frame.readout)
+    assert "99.6" in r["Cut"] and frame.axes[0].markers and frame.axes[1].markers[0].kind == "vline"
+    frame.to_dict()
+
+def test_delta_spectrogram_shows_what_appeared_and_what_went():
+    p, frames = _run("Delta Spectrogram")
+    d = np.asarray(p._rows, dtype=np.float32)
+    k = int(np.argmin(np.abs(np.asarray(p.bin_freqs(d.shape[1])) - 100e3)))
+    col = d[:, k] # oldest first: blocks 1..11 deltas; the burst on (block 4) is up, off (block 7) is down
+    assert col.max() > 15 and col.min() < -10 and np.abs(col).argmax() in (np.argmax(col), np.argmin(col))
+    steady = d[:, int(np.argmin(np.abs(np.asarray(p.bin_freqs(d.shape[1])) + 200e3)))]
+    assert np.abs(steady[2:]).max() < 6 # a steady tone does not change
+    frames[-1].to_dict()
+    ref, _ = _run("Delta Spectrogram", against="reference")
+    with pytest.raises(ValueError):
+        PLOTS.get("Delta Spectrogram")(Source(FakeModel(fs=1e6, nfft=512)), against="reference").act("store reference")
+    ref.act("store reference")
+
+def test_decay_spectrogram_keeps_the_burst_fading_and_a_zero_decay_holds_it():
+    p, frames = _run("Decay Spectrogram", decay=1000.0)
+    q, _ = _run("Decay Spectrogram", decay=0.0)
+    freqs = np.asarray(p.bin_freqs(np.asarray(p._rows).shape[1]))
+    k = int(np.argmin(np.abs(freqs - 100e3)))
+    fading, held = np.asarray(p._rows, dtype=np.float32)[:, k], np.asarray(q._rows, dtype=np.float32)[:, k]
+    assert held[-1] > held[0] + 15 and held[-1] > fading[-1] + 10 # held for good, or faded by the end
+    assert fading[-1] < fading.max() - 5
+
+def test_occupancy_map_counts_the_share_of_frames_over_the_threshold():
+    p, frames = _run("Occupancy Map")
+    occ = np.asarray(p._rows, dtype=np.float32)
+    freqs = np.asarray(p.bin_freqs(occ.shape[1]))
+    steady = occ[:, int(np.argmin(np.abs(freqs + 200e3)))]
+    burst = occ[:, int(np.argmin(np.abs(freqs - 100e3)))]
+    assert steady.min() > 0.9 and burst.max() > 0.9 and burst.min() < 0.1 and occ.max() <= 1.0
+    r = dict(frames[-1].readout)
+    assert "median" in r["Threshold"] and "%" in r["Occupied"]
+    fixed, _ = _run("Occupancy Map", threshold="-200")
+    assert np.asarray(fixed._rows, dtype=np.float32).min() > 0.99
+
+def test_peak_track_follows_a_drifting_carrier_and_lists_peaks():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Peak Track")(src, peaks=2)
+    rng = np.random.default_rng(5)
+    n = 16384
+    t = np.arange(n) / 1e6
+    for i in range(10):
+        f1 = 100e3 + 5e3 * i # drifts up 5 kHz a block
+        x = 0.01 * (rng.standard_normal(n) + 1j * rng.standard_normal(n)) + 0.2 * np.exp(2j * np.pi * f1 * t) + 0.05 * np.exp(-2j * np.pi * 300e3 * t)
+        feed(src, model, x.astype(np.complex64))
+        frame = p.update()
+    f_track = next(tr for tr in frame.axes[0].traces if tr.name == "f1")
+    assert len(f_track.y) == 10 and np.all(np.diff(f_track.y) > 4e3) and abs(f_track.y[-1] - 145e3) < 1e3
+    assert frame.axes[1].ylabel == "Level (dB)" and frame.table.rows and frame.table.rows[0].cells[0] == "now"
+    assert abs(float(dict(frame.readout)["Peaks now"]) - 2) < 0.5
+    frame.to_dict()
+
+def test_cepstrum_finds_an_echos_delay_and_the_modulation_spectrum_a_rate():
+    fs, n = 1e6, 1 << 16
+    rng = np.random.default_rng(6)
+    noise = (rng.standard_normal(n) + 1j * rng.standard_normal(n)).astype(np.complex64)
+    echo = noise + 0.7 * np.roll(noise, 50) # an echo 50 us late
+    model = FakeModel(fs=fs, nfft=2048)
+    src = Source(model)
+    p = PLOTS.get("Cepstrum")(src)
+    feed(src, model, echo)
+    r = dict(p.update().readout)
+    assert abs(float(r["Peak 1"].split()[0]) - 50.0) < 1.0 and "kHz" in r["Peak 1"] # 50 us: a 20 kHz ripple in the spectrum
+    t = np.arange(n) / fs
+    am = ((1 + 0.5 * np.cos(2 * np.pi * 2e3 * t)) * np.exp(2j * np.pi * 100e3 * t)).astype(np.complex64)
+    q = PLOTS.get("Cepstrum")(src, mode="modulation")
+    feed(src, model, am)
+    frame = q.update()
+    r = dict(frame.readout)
+    assert abs(float(r["Peak 1"].split()[0]) - 2.0) < 0.1 and "kHz" in r["Peak 1"]
+    assert frame.axes[0].markers[0].label == "1" and abs(frame.axes[0].markers[0].x - 2e3) < 100 # the peaks are marked
+    depth = float(r["Peak 1"].split("depth ")[1].split("%")[0])
+    assert 70 < depth < 110 # a 50 % amplitude modulation is a power ripple of 2m / (1 + m^2 / 2) of the mean: 0.89
+    banded = PLOTS.get("Cepstrum")(src, mode="modulation", band_center="100k", band_width="20k")
+    feed(src, model, am)
+    assert banded.update().readout
+
+def test_3d_spectrogram_guides_draw_a_ridge_a_track_and_a_plane():
+    model = FakeModel(fs=1e6, nfft=512)
+    src = Source(model)
+    p = PLOTS.get("3D Spectrogram")(src, ridge=True, shadow=True, plane="-60")
+    for x in _burst_blocks():
+        feed(src, model, x)
+        frame = p.update()
+    names = [t.name for t in frame.axes[0].traces]
+    assert {"ridge", "track"} <= set(names) and sum(n.startswith("pf") for n in names) == 5 and sum(n.startswith("pa") for n in names) == 5
+    ridge = next(t for t in frame.axes[0].traces if t.name == "ridge")
+    rows = [t for t in frame.axes[0].traces if t.name.startswith("r") and t.name[1:].isdigit()]
+    assert np.all(ridge.z >= np.minimum.reduce([r.z for r in rows]) - 1e-6) and ridge.z.max() >= max(r.z.max() for r in rows) - 1e-6
+    track = next(t for t in frame.axes[0].traces if t.name == "track")
+    assert np.all(np.abs(track.x + 200e3) < 12e3) or np.any(np.abs(track.x - 100e3) < 12e3) # the strongest bin: the steady tone or the burst
+    assert "Over plane" in dict(frame.readout)
+    frame.to_dict()
+    plain = PLOTS.get("3D Spectrogram")(src)
+    feed(src, model, x)
+    assert not any(t.name in ("ridge", "track") or t.name.startswith("p") for t in plain.update().axes[0].traces)
+    with pytest.raises(ValueError):
+        PLOTS.get("3D Spectrogram")(src, plane="high")
+
+def test_phase_noise_trend_follows_the_integrated_noise_block_by_block():
+    fs, n = 1e6, 1 << 17
+    model = FakeModel(fs=fs, nfft=4096)
+    src = Source(model)
+    p = PLOTS.get("Phase Noise")(src, method="phase", trend=True, avg_count=1, pn_nfft=2048)
+    for i, level in enumerate((-100.0, -100.0, -80.0, -80.0)): # the oscillator gets 20 dB noisier
+        a, _ = _white_phase_carrier(n, fs, level, 0.001, i)
+        feed(src, model, a)
+        frame = p.update()
+    assert len(frame.axes) == 2 and frame.axes[1].ylabel == "Integrated (deg rms)"
+    v = frame.axes[1].traces[0].y
+    assert len(v) == 4 and v[-1] > 5 * v[0]  # 20 dB is 10 times the rms; the running average of a few blocks keeps it from the full ten
+    assert "Trend" in dict(frame.readout)
+    feed(src, model, a)
+    p.update()
+    p.update()  # a redraw of the same block adds nothing
+    assert len(p._trend) == 5
+
+def test_network_polar_and_smith_chart_views():
+    from pyspecan.measure import network as nw
+    # the chart's curves: every point of a resistance circle and a reactance arc lies inside the unit circle
+    for curve, re, im in nw.smith_grid():
+        ok = np.isfinite(re)
+        assert np.all(re[ok] ** 2 + im[ok] ** 2 <= 1 + 1e-6), curve
+    z = nw.impedance(np.array([0.0, -1.0, 1.0 / 3.0]), 50.0)
+    assert z[0] == pytest.approx(50) and abs(z[1]) < 1e-9 and z[2] == pytest.approx(100)
+    p, src = _network(lambda f: 0.5 * np.exp(-2j * np.pi * f * 5e-6), mode="S21 polar")
+    frame = p.update()
+    assert frame.axes[0].square and [t.name for t in frame.axes[0].traces] == ["circle", "S21"]
+    frame.to_dict()
+    state = {"g": 0.0}
+    p, src = _network(lambda f: state["g"] * np.exp(-2j * np.pi * f * 1e-6) + 0j, mode="S11 Smith chart")
+    for std, g in (("short", -1.0), ("open", 1.0), ("load", 0.0)):
+        state["g"] = g
+        p.set("standard", std)
+        p.update()
+    state["g"] = 1 / 3 # a 100 ohm load in a 50 ohm line: a reflection of one third, with no delay beyond the plane's
+    p.set("standard", "measure")
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Calibration"] == "short, open and load" and "S11" in [t.name for t in frame.axes[0].traces]
+    assert float(r["Middle"].split(": ")[1].split()[0]) == pytest.approx(100.0, rel=0.1)
+    assert "VSWR" in r and float(r["VSWR"].split()[0]) == pytest.approx(2.0, rel=0.1)
+    frame.to_dict()
+
+@pytest.mark.parametrize("name", ["3D Spectrogram", "Surface Spectrogram", "IQ 3D"])
+def test_3d_plots_name_a_camera_the_views_turn_to(name):
+    from pyspecan.plots.frame import CAMERAS
+    from pyspecan.plots.settings import SETTING_CAMERA
+    assert SETTING_CAMERA.options == tuple(CAMERAS) and CAMERAS["default"] == (-60.0, 28.0)
+    model = FakeModel(fs=1e6, nfft=512)
+    src = Source(model)
+    p = PLOTS.get(name)(src)
+    for x in _burst_blocks(blocks=3):
+        feed(src, model, x)
+        frame = p.update()
+    assert frame.axes[0].camera == "default" and frame.to_dict()["axes"][0]["camera"] == "default"
+    p.set("camera", "top")
+    feed(src, model, x)
+    assert p.update().axes[0].camera == "top"
+    with pytest.raises(ValueError):
+        p.set("camera", "underneath")
+
+def test_iq_quality_reads_imbalance_dc_image_and_leakage():
+    fs, n = 1e6, 1 << 16
+    rng = np.random.default_rng(8)
+    g, ph = 10 ** (0.5 / 20), np.radians(3)
+    def skew(s):
+        return (s.real + 1j * g * (s.imag * np.cos(ph) + s.real * np.sin(ph)) + (0.01 + 0.02j)).astype(np.complex64)
+    noise = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    model = FakeModel(fs=fs, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("IQ Quality")(src)
+    feed(src, model, skew(noise))
+    r = dict(p.update().readout)
+    assert abs(float(r["Gain imbalance"].split()[0]) - 0.5) < 0.25 and abs(float(r["Phase imbalance"].split()[0]) - 3) < 0.8
+    assert 24 < float(r["Image rejection"].split()[0]) < 30 and r["DC offset"].startswith("+0.0")
+    t = np.arange(n)
+    q = PLOTS.get("IQ Quality")(src, mode="tone")
+    feed(src, model, skew(np.exp(2j * np.pi * 0.1 * t)))
+    frame = q.update()
+    r = dict(frame.readout)
+    assert abs(float(r["Image"].split()[0]) + 28.2) < 0.5 and float(r["LO leakage"].split()[0]) < -30
+    assert {m.label for m in frame.axes[0].markers} >= {"DC", "tone", "image"}
+
+def test_channel_occupancy_counts_the_share_of_frames_a_channel_is_busy():
+    rng = np.random.default_rng(3)
+    def noise():
+        return (0.05 * (rng.standard_normal(2048) + 1j * rng.standard_normal(2048))).astype(np.complex64)
+    model = FakeModel(fs=1e6, nfft=64)
+    src = Source(model)
+    p = PLOTS.get("Channel Occupancy")(src)
+    t = np.arange(2048)
+    on = (np.exp(2j * np.pi * 0.09375 * t) + noise()).astype(np.complex64) # the centre of channel 9 of 16
+    for block in (noise(), on, noise(), on):
+        feed(src, model, block)
+        frame = p.update()
+    duty = frame.axes[0].traces[0].y
+    assert len(duty) == 16 and int(np.argmax(duty)) == 9 and 35 < duty[9] < 65 and np.delete(duty, [9, 10]).max() < 10 # 10: the window's skirt
+    assert len(frame.table.rows) == 16 and dict(frame.readout)["Busiest"].endswith("%")
+    wide = PLOTS.get("Channel Occupancy")(src, channel_width="250k")
+    feed(src, model, on)
+    assert len(wide.update().axes[0].traces[0].y) == 4
+
+def test_floor_trend_follows_a_drifting_floor():
+    rng = np.random.default_rng(4)
+    model = FakeModel(fs=1e6, nfft=64)
+    src = Source(model)
+    p = PLOTS.get("Floor Trend")(src)
+    for i in range(12):
+        gain = 1.0 + 0.1 * i # the noise rises 20 * log10(2.1) dB over the run
+        feed(src, model, (gain * 0.05 * (rng.standard_normal(2048) + 1j * rng.standard_normal(2048)) + 0j).astype(np.complex64))
+        frame = p.update()
+    r = dict(frame.readout)
+    assert [t.name for t in frame.axes[0].traces] == ["peak", "median", "floor"] and len(frame.axes[0].traces[0].y) == 12
+    assert "needs" in r["Floor drift"] # twelve short blocks are not a span to fit a drift over
+    p._log = type(p._log)(((t_ * 1e4, *rest) for t_, *rest in p._log), maxlen=p._log.maxlen) # the same blocks spread over minutes
+    p._t *= 1e4
+    assert float(dict(p.render().readout)["Floor drift"].split()[0]) > 0
+
+def test_modulation_map_finds_the_rate_a_signal_is_keyed_at():
+    rng = np.random.default_rng(5)
+    n = 1 << 15
+    t = np.arange(n)
+    key = (np.sin(2 * np.pi * t / 2048) > 0) # on and off, 1 / 2048 of the sample rate
+    x = (key * np.exp(2j * np.pi * 0.2 * t) + 0.01 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)
+    model = FakeModel(fs=1e6, nfft=64)
+    src = Source(model)
+    p = PLOTS.get("Modulation Map")(src)
+    feed(src, model, x)
+    frame = p.update()
+    assert frame.axes[0].image is not None
+    r = dict(frame.readout)["Strongest"]
+    assert "varies at" in r and "488" in r.split("varies at")[1] # 1 MHz / 2048 = 488 Hz, in the readout's own unit
+
+def test_spur_finder_lists_the_line_that_is_always_there_and_not_the_one_that_comes_and_goes():
+    rng = np.random.default_rng(6)
+    t = np.arange(4096)
+    model = FakeModel(fs=1e6, nfft=512)
+    src = Source(model)
+    p = PLOTS.get("Spur Finder")(src)
+    for i in range(10):
+        x = rng.standard_normal(4096) + 1j * rng.standard_normal(4096)
+        x = x * 0.1 + 0.5 * np.exp(2j * np.pi * 0.25 * t) # a line at +250 kHz, always there
+        if i % 2:
+            x = x + 0.5 * np.exp(2j * np.pi * -0.25 * t) # one at -250 kHz in every other block
+        feed(src, model, x.astype(np.complex64))
+        frame = p.update()
+    rows = frame.table.rows
+    assert len(rows) == 1 and rows[0].cells[2] == "100%" and abs(float(rows[0].cells[0].split()[0]) - 250) < 5
+    assert dict(frame.readout)["Blocks"] == "10" and len(frame.axes) == 2
+
+def test_spectrogram_slices_cuts_can_be_dragged():
+    model = FakeModel(fs=1e6, nfft=64)
+    src = Source(model)
+    p = PLOTS.get("Spectrogram Slices")(src)
+    for i in range(6):
+        feed(src, model, tone(512, seed=i))
+        frame = p.update()
+    edits = {m.edit for a in frame.axes for m in a.markers}
+    assert edits == {"cut_freq", "time_cursor"}
+    p.set("cut_freq", "100125.5") # what a drag sends: a number, which the text settings take
+    p.set("time_cursor", "0.0021")
+    assert p.update() is not None
+
+def test_spectral_kurtosis_marks_the_bursty_signal_and_not_the_steady_one():
+    rng = np.random.default_rng(7)
+    model = FakeModel(fs=1e6, nfft=64)
+    src = Source(model)
+    p = PLOTS.get("Spectral Kurtosis")(src, blocks=4)
+    n = 64 * 64
+    t = np.arange(n)
+    for i in range(4):
+        x = 0.05 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+        x = x + np.exp(2j * np.pi * -0.25 * t) # steady at -250 kHz
+        gate = np.repeat(rng.random(64) < 0.15, 64)
+        x = x + gate * np.exp(2j * np.pi * 0.25 * t) # bursts at +250 kHz, on in about 15 % of the frames
+        feed(src, model, x.astype(np.complex64))
+        frame = p.update()
+    sk, f = frame.axes[1].traces[0].y, frame.axes[1].traces[0].x
+    up = int(np.argmin(np.abs(f - (src.cf + 250e3))))
+    down = int(np.argmin(np.abs(f - (src.cf - 250e3))))
+    assert sk[up] > 3 and sk[down] < 0 # the burst stands out, the tone is -1 or so
+    r = dict(frame.readout)
+    assert int(r["Impulsive bins"].split()[0]) >= 1 and frame.axes[1].bands and "250" in r["Most impulsive"]
+
+def test_cross_delay_reads_the_delay_between_two_receivers():
+    rng = np.random.default_rng(5)
+    n = 1 << 14
+    a = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    b = np.fft.ifft(np.fft.fft(a) * np.exp(-2j * np.pi * np.fft.fftfreq(n) * 1.0)) # one sample late: a microsecond at 1 MS/s
+    model = FakeModel(fs=1e6, nfft=256)
+    src = Source(model)
+    p = PLOTS.get("Cross Delay")(src, spacing=600.0)
+    assert "second" in dict(p.update().readout)["Cross delay"] if p.update() is not None else True
+    model.samples_b = b.astype(np.complex64)
+    feed(src, model, a.astype(np.complex64))
+    frame = p.update()
+    r = dict(frame.readout)
+    assert abs(float(r["Delay"].split()[0]) - 1.0) < 0.05 and "after" in r["Delay"]
+    assert abs(float(r["Angle of arrival"].split()[0]) - 30.0) < 1.0 and abs(float(r["Path difference"].split()[0]) - 299.8) < 10
+    assert frame.axes[0].markers[0].label == "peak"
+
+def test_the_time_cursor_is_shared_by_slices_peak_track_and_floor_trend():
+    from pyspecan.plots.settings import GLOBAL_SETTINGS, age_text
+    assert any(s.key == "time_cursor" for s in GLOBAL_SETTINGS) and age_text("-0.25") == "0.25" and age_text("") == ""
+    model = FakeModel(fs=1e6, nfft=64)
+    src = Source(model)
+    plots = {n: PLOTS.get(n)(src) for n in ("Spectrogram Slices", "Peak Track", "Floor Trend")}
+    for i in range(10):
+        feed(src, model, tone(1024, seed=i))
+        frames = {n: p.update() for n, p in plots.items()}
+    for n, frame in frames.items():
+        assert any(m.edit == "time_cursor" for a in frame.axes for m in a.markers), n
+    for p in plots.values():
+        p.set("time_cursor", "0.004") # one setting for all of them
+    frames = {n: p.update() for n, p in plots.items()}
+    assert "ago" in dict(frames["Floor Trend"].readout)["Cursor"] and "ago" in dict(frames["Peak Track"].readout)["Cursor"]
+    assert frames["Floor Trend"].axes[0].markers[0].x == pytest.approx(-0.004, abs=1e-6)
+
+
+# --- the PSD's other triggers, density, settling, multicarrier ACLR --- #
+def _trig_psd(src, **kw):
+    return PLOTS.get("PSD")(src, unit="dBFS", vbw=0, window="rect", **kw)
+
+def test_time_qualified_mask_trigger_wants_the_event_to_last():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    mask = "-400k:-60, 400k:-60"
+    p = _trig_psd(src, trig_mode="mask", mask=mask, trig_min="2m") # a frame is 1.024 ms: two in a row
+    model.samples = _hits(hit_frames=(2, 5))
+    src.tick()
+    r = dict(p.update().readout)
+    assert r["Mask"].startswith("waiting: none of 8") and "none for 2 ms" in r["Min duration"] and not p.fired
+    model.samples = _hits(hit_frames=(2, 3, 4))
+    src.tick()
+    f = p.update()
+    r = dict(f.readout)
+    assert r["Mask"].startswith("3 of 8 frames break it") and r["Min duration"].startswith("3 of 3 frames last 2 ms") and p.fired
+    # an event cut by the end of a block counts from its first frame on
+    q = _trig_psd(src, trig_mode="mask", mask=mask, trig_min="2m")
+    model.samples = _hits(hit_frames=(7,))
+    src.tick()
+    assert q.update() is not None and not q.fired
+    model.samples = _hits(hit_frames=(0,))
+    src.tick()
+    q.update()
+    assert q.fired and dict(q.update().readout)["Mask"].startswith("1 of 8 frames break it") # the frame of this block
+    f.to_dict()
+
+def test_periodic_trigger_takes_a_frame_every_period():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = _trig_psd(src, trig_mode="periodic")
+    model.samples = _hits()
+    src.tick()
+    assert dict(p.update().readout)["Periodic"] == "set the period" and not p.fired
+    p = _trig_psd(src, trig_mode="periodic", trig_period="4.096m") # four frames: one at 0 and one at 4096 of the 8192
+    src.tick()
+    f = p.update()
+    assert dict(f.readout)["Periodic"].startswith("2 frames, one every 4.096 ms") and p.fired
+    src.tick() # the period goes on from the block
+    assert p.update() is not None
+
+def test_edge_trigger_fires_where_the_level_at_a_frequency_crosses():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    kw = dict(trig_mode="edge", edge_freq="100k", edge_bw="20k", edge_level=-40.0)
+    rising = _trig_psd(src, **kw)
+    falling = _trig_psd(src, edge_slope="falling", **kw)
+    elsewhere = _trig_psd(src, **{**kw, "edge_freq": "300k"})
+    model.samples = _hits() # the tone is in frames 2 and 5
+    src.tick()
+    f = rising.update()
+    assert dict(f.readout)["Edge"].startswith("2 of 8 frames cross -40 dBFS rising at 100 kHz") and rising.fired
+    assert "edge" in [t.name for t in f.axes[0].traces]
+    assert dict(falling.update().readout)["Edge"].startswith("2 of 8 frames cross -40 dBFS falling")
+    assert dict(elsewhere.update().readout)["Edge"].startswith("waiting: none of 8") and not elsewhere.fired
+    model.samples = _hits(hit_frames=(7,)) # still over at the block's end ...
+    src.tick()
+    rising.update()
+    model.samples = _hits(hit_frames=(0,)) # ... so the next block's first frame is no new edge
+    src.tick()
+    assert rising.update() is not None and dict(rising.update().readout)["Edge"].startswith("waiting")
+    f.to_dict()
+
+def test_density_trigger_and_the_persistence_readout():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    box = dict(dens_freq="100k", dens_bw="20k", dens_lo=-40.0, dens_hi=0.0)
+    p = _trig_psd(src, trig_mode="density", dens_pct=10.0, **box)
+    never = _trig_psd(src, trig_mode="density", dens_pct=90.0, **box)
+    under = _trig_psd(src, trig_mode="density", dens_pct=90.0, dens_when="under", **box)
+    nobox = _trig_psd(src, trig_mode="density")
+    pst = PLOTS.get("Persistence")(src, unit="dBFS", **box)
+    model.samples = _hits()
+    src.tick()
+    f = p.update()
+    r = dict(f.readout)
+    assert "frames pass through the box" in r["Density"] and r["Trigger"] == "density at least 10%: on" and p.fired
+    assert "density box" in [t.name for t in f.axes[0].traces]
+    assert dict(never.update().readout)["Trigger"].endswith("waiting") and not never.fired
+    assert under.update() is not None and under.fired # a quiet box: the tone is in a few of the frames
+    assert dict(nobox.update().readout)["Density"] == "set the box: Box freq"
+    g = pst.update()
+    assert "% of" in dict(g.readout)["Density"] and "density box" in [t.name for t in g.axes[0].traces]
+    pst.set("dens_freq", "")
+    assert "Density" not in dict(pst.update().readout)
+    f.to_dict()
+
+def test_frequency_vs_time_reads_the_settling_time():
+    fs, tau = 1000.0, 20.0
+    model = FakeModel(fs=fs, nfft=64)
+    src = Source(model)
+    k = np.arange(2000)
+    f = np.where(k < 200, 0.0, 100.0 * (1 - np.exp(-(k - 200) / tau)))
+    feed(src, model, np.exp(2j * np.pi * np.cumsum(f) / fs).astype(np.complex64))
+    p = PLOTS.get("Frequency vs Time")(src, count=2000, settle_tol="5", settle_phase=5.0)
+    frame = p.update()
+    r = dict(frame.readout)
+    assert r["Settling"].startswith("58 ms") and "within 5 Hz of 100 Hz" in r["Settling"] # about 3 tau (ms)
+    assert "within 5 deg" in r["Phase settling"]
+    assert {m.label for m in frame.axes[0].markers} >= {"step", "settled"}
+    off = PLOTS.get("Frequency vs Time")(src, count=2000)
+    assert "Settling" not in dict(off.update().readout)
+    quiet = PLOTS.get("Frequency vs Time")(src, count=100, settle_tol="5")
+    assert dict(quiet.update().readout)["Settling"].startswith("no step")
+    frame.to_dict()
+
+def test_multicarrier_aclr_marker_reads_the_adjacent_channel_against_all_carriers():
+    fs = 4000.0
+    model = FakeModel(fs=fs, nfft=2048)
+    src = Source(model)
+    t = np.arange(8192)
+    x = sum(0.5 * np.exp(2j * np.pi * (c / fs) * t) for c in (-300, 0, 300)) + 0.05 * np.exp(2j * np.pi * (600 / fs) * t)
+    plot = PLOTS.get("PSD")(src, unit="dBFS", window="flattop", vbw=0)
+    plot.markers.add("acpr", freq="0", bw="100", carriers=3, spacing="300", offsets="300", adj_bw="100")
+    feed(src, model, x.astype(np.complex64))
+    rows = {r[2]: r[3] for r in _table(plot.update())["M1"][1:]}
+    assert "carrier 2 " in " ".join(rows) or any(k.startswith("carrier 2") for k in rows)
+    assert float(rows["+300 Hz"].split()[0]) == pytest.approx(10 * np.log10(0.05**2 / (3 * 0.5**2)), abs=0.5) # -24.8 dB
+    assert float(rows["-300 Hz"].split()[0]) < -60 # nothing under the outermost carrier
+
+
+class _GHzModel(FakeModel):
+    def get_cf(self):
+        return 1e9
+
+def _pair(angle, spacing=0.14, offset=0.0, n=1024, frames=8, seed=0):
+    """Two receivers' blocks of a tone at the bin 100 from `angle` (degrees off broadside), the second with a phase of its own"""
+    rng = np.random.default_rng(seed)
+    t = np.arange(n * frames)
+    noise = lambda: 1e-3 * (rng.standard_normal(len(t)) + 1j * rng.standard_normal(len(t)))  # noqa: E731
+    tone = 0.1 * np.exp(2j * np.pi * 100 / n * t)
+    phi = 2 * np.pi * (1e9 + 100 * 1e6 / n) * spacing * np.sin(np.radians(angle)) / 299_792_458.0
+    return (tone + noise()).astype(np.complex64), (tone * np.exp(-1j * phi + 1j * np.radians(offset)) + noise()).astype(np.complex64)
+
+def test_bearing_plot_reads_the_direction_and_calibrates():
+    model = _GHzModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    p = PLOTS.get("Bearing")(src)
+    model.samples = _pair(0.0)[0]
+    src.tick()
+    assert "needs a second receiver" in dict(p.update().readout)["Bearing"]
+    p.set("spacing", 0.14)
+    a, b = _pair(25.0)
+    model.samples, model.samples_b = a, b
+    src.tick()
+    f = p.update()
+    r = dict(f.readout)
+    assert p.bearing == pytest.approx(25.0, abs=1.5) and r["Bearing"].startswith("+25.") and "Ambiguous" not in r
+    assert len(f.axes) == 2 and f.axes[1].image is not None and f.axes[0].markers[0].label.startswith("+25.")
+    src.tick()
+    assert len(p.update().axes[1].image.data) == 2 # a scan a block
+    # the second receiver has a phase of its own: calibrate on a signal straight ahead
+    off = PLOTS.get("Bearing")(src, spacing=0.14, history=0)
+    model.samples, model.samples_b = _pair(0.0, offset=40.0)
+    src.tick()
+    off.update()
+    assert abs(off.bearing) > 10
+    off.act("calibrate")
+    assert off.phase_offset == pytest.approx(40.0, abs=1.5)
+    model.samples, model.samples_b = _pair(-30.0, offset=40.0, seed=2)
+    src.tick()
+    assert off.update() is not None and off.bearing == pytest.approx(-30.0, abs=1.5) and len(off.update().axes) == 1
+    fresh = PLOTS.get("Bearing")(src, spacing=0.14)
+    with pytest.raises(ValueError):
+        fresh.act("calibrate")
+    f.to_dict()
+
+def test_bearing_plot_says_when_it_cannot_tell():
+    model = _GHzModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    model.samples, model.samples_b = _pair(20.0)
+    src.tick()
+    assert "set the antenna spacing" in dict(PLOTS.get("Bearing")(src).update().readout)["Bearing"]
+    wide = PLOTS.get("Bearing")(src, spacing=0.6)
+    assert "wavelengths" in dict(wide.update().readout)["Ambiguous"]
+    away = PLOTS.get("Bearing")(src, spacing=0.14, freq="1.0003G", bw="10k")
+    assert "no bin stands" in dict(away.update().readout)["Bearing"]
+    quiet = PLOTS.get("Bearing")(src, spacing=0.14, snr=100.0)
+    assert "no bin stands 100 dB" in dict(quiet.update().readout)["Bearing"]
+
+def test_a_plot_names_the_settings_its_mode_does_not_use():
+    model = FakeModel(fs=1000.0, nfft=256)
+    p = PLOTS.get("PSD")(Source(model), trig_mode="free run")
+    off = p.inactive()
+    assert off["mask"].startswith("Used when Trigger is "), off
+    assert "edge_level" in off
+    p.set("trig_mode", "edge")
+    assert "edge_level" not in p.inactive() and "mask" in p.inactive()
+
+def test_a_plot_says_what_rbw_it_was_asked_for_and_got():
+    from pyspecan.utils.notes import asked_note
+    assert asked_note(3000, 3050) is None and asked_note(3000, 3500, lambda v: f"{v:g}") == "asked 3000, got 3500"
+    assert asked_note("x", 1) is None and asked_note(0, 5) is None
+    model = FakeModel(fs=1000.0, nfft=256)
+    p = PLOTS.get("PSD")(Source(model), rbw="auto")
+    assert p.notes() == {}
+    p.set("rbw", "37")
+    assert p.notes()["rbw"].startswith("asked 37 Hz, got "), p.notes()
+    assert "(asked 37 Hz)" in dict(p.rbw_readout())["RBW"]
+
+def test_a_sweep_is_taken_in_turns_between_the_blocks_the_other_plots_draw():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    taken = []
+    def sweep(freqs, count, offset=0.0):
+        taken.append(list(freqs))
+        return [(f, np.ones(count, dtype=np.complex64)) for f in freqs]
+    src.can_sweep = lambda: True # type: ignore
+    src.sweep = sweep            # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=2, frames=1)
+    total = sum(len(t) for t in (lambda j: [j["work"]])(p.start_job()))
+    assert total > 4
+    def block(n):
+        src.seq = n
+        return p.update()
+    frames, n, seen = [], 0, []
+    p.company = False  # alone: the whole sweep at once, on the first block
+    assert block(1) is not None and sum(len(t) for t in taken) == total
+    taken.clear()
+    p.reset()
+    p.company = True   # with other plots: two steps a turn, every other block
+    while not frames and n < 40:
+        n += 1
+        f = block(n)
+        if f is not None and "Progress" in dict(f.readout):
+            seen.append(dict(f.readout)["Progress"])   # how far it has got, after each turn
+        elif f is not None:
+            frames.append(f)
+    assert sum(len(t) for t in taken) == total and all(len(t) <= 2 for t in taken)
+    assert n == 2 * len(taken) - 1   # a turn, a block for the others, a turn...
+    assert seen and seen[0].startswith("2/") and "%" in seen[0]
+    assert any(len(t.y) for t in frames[0].axes[0].traces)  # and the whole sweep's frame has no progress left in it
+    calls = sum(len(t) for t in taken)
+    again = p.update()               # that block drawn again (a marker moved while stopped): a frame, from what it measured
+    assert again is not None and "Progress" not in dict(again.readout) and sum(len(t) for t in taken) == calls
+
+def test_a_sweep_spectrogram_shows_a_spectrogram_while_it_sweeps():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = lambda freqs, count, offset=0.0: [(f, np.ones(count, dtype=np.complex64)) for f in freqs]  # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    p = PLOTS.get("Sweep Spectrogram")(src, start="0", stop="6000", steps=2, frames=1)
+    p.company = True
+    n = 0
+    def block():
+        nonlocal n
+        n += 1
+        src.seq = n
+        return p.update()
+    first = block()
+    ax = first.axes[0]
+    assert dict(first.readout)["Progress"].startswith("2/") and not ax.traces and ax.ylabel == "time"
+    assert ax.image is not None and len(ax.image.data) == 1 and ax.image.partial   # the row so far, a stand-in
+    whole = None
+    while whole is None or "Progress" in dict(whole.readout):
+        whole = block()
+        assert n < 60
+    assert whole.axes[0].image is not None and len(whole.axes[0].image.data) == 1 and not whole.axes[0].image.partial   # the real row, which takes the stand-in's place
+    for _ in range(4): # the next sweep: the history it has, and the row so far on top
+        f = block()
+        if f is not None and "Progress" in dict(f.readout):
+            im = f.axes[0].image
+            assert im is not None and len(im.data) == 1 and im.partial and not im.clear   # one row, on the history
+            f = block()
+            assert f is None or dict(f.readout).get("Progress") is None or f.axes[0].image.partial   # still a stand-in
+            break
+    else:
+        raise AssertionError("no progress frame")
+
+def test_a_sweep_on_another_channel_takes_a_turn_every_block():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    sweeps = []
+    def sweep(freqs, count, offset=0.0, aside=False):
+        sweeps.append(aside)
+        return [(f, np.ones(count, dtype=np.complex64)) for f in freqs]
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = sweep             # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    src.sweep_channel = lambda: None # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=1, frames=1)
+    p.company = True
+    assert "aside" in p.inactive()                         # a radio whose channels share a tuner: greyed, with why
+    src.sweep_channel = lambda: 1    # type: ignore
+    assert "aside" not in p.inactive()
+    for n in range(1, 4):
+        src.seq = n
+        p.update()
+    assert sweeps == [True, True, True]                    # a turn on every block, on the other channel: the stream is not retuned
+    p.set("aside", "streaming channel")
+    p.reset()
+    sweeps.clear()
+    for n in range(10, 14):
+        src.seq = n
+        p.update()
+    assert sweeps == [False, False]                        # on the streaming one: every other block
+
+def test_two_sweeps_take_turns_and_both_show_their_progress():
+    from pyspecan.plots.plotset import PlotSet
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    swept = []
+    def sweep(freqs, count, offset=0.0, aside=False):
+        swept.append(len(freqs))
+        return [(f, np.ones(count, dtype=np.complex64)) for f in freqs]
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = sweep             # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    src.sweep_channel = lambda: None # type: ignore
+    ps = PlotSet(src)
+    a = ps.add("Sweep", start="0", stop="6000", steps=1, frames=1)
+    b = ps.add("Sweep Spectrogram", start="0", stop="6000", steps=1, frames=1)
+    seen = {a: [], b: []}
+    for n in range(1, 9):
+        src.seq = n
+        for pid, frame in ps.update().items():
+            seen[pid].append(dict(frame.readout).get("Progress"))
+    assert all(len(v) >= 3 for v in seen.values()) and all(any(p for p in v) for v in seen.values())   # both draw as they go
+    assert len(swept) == 8                                                                                # one turn a block, not two
+
+def test_a_sweep_keeps_update_every():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    calls = []
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = lambda freqs, count, offset=0.0, aside=False: calls.append(len(freqs)) or [(f, np.ones(count, dtype=np.complex64)) for f in freqs]  # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="3000", frames=1, every=2)
+    got = []
+    for n in range(1, 7):
+        src.seq = n
+        got.append(p.update() is not None)
+    assert got == [True, False, True, False, True, False]   # the heavy plot on every other block, as a plot's "Update every" says
+
+def _swept_source(taken: list):
+    """A source with a radio to sweep, on a fake model: `taken` gets the number of steps of each call"""
+    src = Source(FakeModel(fs=1000.0, nfft=64))
+    src.can_sweep = lambda: True  # type: ignore
+    src.sweep = lambda freqs, count, offset=0.0, aside=False: taken.append(len(freqs)) or [(f, np.ones(count, dtype=np.complex64)) for f in freqs]  # type: ignore
+    src.swept_clipped = lambda: []   # type: ignore
+    src.tune_range = lambda: None    # type: ignore
+    src.sweep_channel = lambda: None # type: ignore
+    return src
+
+def test_a_stopped_sweep_with_company_sweeps_whole():
+    taken: list = []
+    src = _swept_source(taken)
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=1, frames=1)
+    p.company = True
+    src.seq, src.playing = 1, False
+    frame = p.update()
+    assert frame is not None and "Progress" not in dict(frame.readout) and sum(taken) == len(p.start_job()["work"])
+
+def test_two_sweeps_both_sweep_whatever_update_every_says():
+    from pyspecan.plots.plotset import PlotSet
+    src = _swept_source([])
+    ps = PlotSet(src)
+    a = ps.add("Sweep", start="0", stop="3000", frames=1, steps=64, every=2)
+    b = ps.add("Sweep", start="0", stop="3000", frames=1, steps=64, every=2)
+    seen = {a: 0, b: 0}
+    for n in range(1, 17):
+        src.seq = n
+        for pid in ps.update():
+            seen[pid] += 1
+    assert seen[a] == seen[b] == 4   # each half of its own turns
+
+def test_a_stand_in_row_is_replaced_by_the_next_one():
+    from pyspecan.plots.frame import Scroller
+    s = Scroller()
+    def push(v, partial=False, clear=False):
+        return s.apply(Image(np.full((1, 2), v, dtype=np.uint8), scroll=True, rows=3, partial=partial, clear=clear))[:, 0].tolist()
+    assert push(1, clear=True) == [1, 0, 0]
+    assert push(2) == [2, 1, 0]
+    assert push(3, partial=True) == [3, 2, 1]
+    assert push(4, partial=True) == [4, 2, 1]
+    assert push(5) == [5, 2, 1]      # the real row over the stand-in
+    assert push(6) == [6, 5, 2]      # and pushed down as any other
+
+def test_transmit_is_not_part_of_a_saved_setup():
+    from pyspecan.plots.plotset import PlotSet
+    ps = PlotSet(Source(FakeModel(fs=1000.0, nfft=64)))
+    for name in ("Network", "Loopback"):
+        pid = ps.add(name, transmit=True, amplitude=0.05)
+        assert ps.get(pid).transmit
+    saved = repr(ps.to_spec())
+    assert "amplitude" in saved and "transmit" not in saved
+
+def test_a_sweep_in_progress_does_not_repeat_what_the_controller_adds_to_a_readout():
+    from pyspecan.controller.base import Controller
+    taken: list = []
+    src = _swept_source(taken)
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", steps=2, frames=1)
+    p.company = True
+    src.seq, src.playing = 1, False
+    ctrl = Controller.__new__(Controller)
+    ctrl._source, ctrl.playing, ctrl.latest = src, False, {}
+    ctrl._plots = type("Set", (), {"update": lambda self, on_error: {"p1": p.update()}, "plots": {"p1": p}})()
+    ctrl._model = type("M", (), {"sink": type("S", (), {"overload": lambda self: "clipping"})()})()
+    ctrl.report_error = None
+    shown = ctrl.render()["p1"]
+    assert [k for k, _ in shown.readout].count("Input") == 1
+    assert "Input" not in dict(p._shown.readout) # the frame the plot keeps is as it made it
+
+def test_network_does_not_transmit_again_to_redraw_a_stopped_block_and_keeps_a_standard_once():
+    state = {"g": -1.0}
+    p, src = _network(lambda f: state["g"] * np.exp(-2j * np.pi * f * 1e-6), mode="S11 reflection")
+    src.seq = 1
+    p.set("standard", "short")
+    p.update()
+    short = p._cal["short"].copy()
+    state["g"] = 0.3 # the device is connected before Measure is chosen: the short stays what it was
+    src.seq = 2
+    p.update()
+    np.testing.assert_array_equal(p._cal["short"], short)
+    src.playing, sent = False, src.model.sink.sent
+    p.set("standard", "open")
+    assert "step, play or Capture" in dict(p.update().readout)["Standard"] and src.model.sink.sent == sent and "open" not in p._cal
+
+def test_the_counting_plots_count_a_block_once_however_often_it_is_drawn():
+    model = FakeModel(fs=1e6, nfft=1024)
+    src = Source(model)
+    occupancy, meter, counter = PLOTS.get("Channel Occupancy")(src), PLOTS.get("Power Meter")(src, unit="dBFS"), PLOTS.get("Frequency Counter")(src)
+    model.samples = _tone_block(123456.0, noise=0.01)
+    src.tick()
+    first = dict(occupancy.update().readout)["Frames"]
+    for p in (meter, counter):
+        p.update()
+    for _ in range(3):
+        assert dict(occupancy.update().readout)["Frames"] == first
+        meter.update()
+        counter.update()
+    assert len(meter.readings) == len(counter.readings) == 1
+
+def test_an_edge_that_has_to_last_fires_once_it_has():
+    from pyspecan.measure.trigger import held_edges
+    level = np.array([0, 0, 5, 5, 5, 5, 0, 5, 0, 5, 5])
+    hit, crossed, over, run = held_edges(level, 1, need=3, slope="rising")
+    assert np.flatnonzero(hit).tolist() == [4] and crossed == 3 and over and run == 2
+    more, *_ = held_edges(np.array([5, 5]), 1, need=3, slope="rising", last=over, run=run)
+    assert np.flatnonzero(more).tolist() == [0]
+
+def test_a_locked_in_phase_holds_from_block_to_block():
+    model = FakeModel(fs=1e6, nfft=1024)
+    model.sink = type("Sink", (), {"block_index": 0})()
+    src = Source(model)
+    p = PLOTS.get("Lock-in")(src, ref="123457", tc="2m")
+    phases = []
+    n = 20000
+    for i in range(3):
+        model.sink.block_index = i * n
+        model.samples = np.exp(2j * np.pi * 123457 * (np.arange(n) + i * n) / 1e6).astype(np.complex64)
+        src.tick()
+        phases.append(float(dict(p.update().readout)["Phase"].split()[0]))
+    assert phases == pytest.approx([0.0] * 3, abs=0.05)
+
+def test_dragging_one_of_a_plots_own_boxes_moves_only_it():
+    boxes = [Band(lo=lo, hi=lo + 10.0, edit=("lo", "hi"), owner="") for lo in (0.0, 100.0, 200.0)]
+    axis = Axis(bands=boxes)
+    drag = Drag(0, "move", 100.0, 110.0, edit=("lo", "hi"), start=105.0)
+    drag.to(135.0, 30.0)
+    assert [(b.lo, b.hi) for b in preview(axis, drag, 0).bands] == [(0.0, 10.0), (130.0, 140.0), (200.0, 210.0)]
+
+def test_a_sweep_on_the_other_channel_reports_that_channels_calibration():
+    model = FakeModel(fs=1000.0, nfft=64)
+    src = Source(model)
+    shown = {"offset": -10.0, "accuracy": 0.5, "max_input_dbm": 0.0}
+    src.level_calibration = lambda: shown # type: ignore
+    src.sweep_channel = lambda: 1         # type: ignore
+    p = PLOTS.get("Sweep")(src, start="0", stop="6000", unit="dBm")
+    p._cals = {0.0: {"offset": -20.0, "accuracy": 1.0, "max_input_dbm": -15.0}, 1.0: {"offset": -21.0, "accuracy": 3.0, "max_input_dbm": -5.0}}
+    assert p.cal_readout() == [("Cal", "radio, ±3 dB")]
+    assert p.readout_calibration()["max_input_dbm"] == -15.0
+    p._cals[2.0] = None # a step without one took the manual Cal
+    assert p.cal_readout()[0] == ("Cal", "manual")
+    p.set("aside", "streaming channel")
+    assert p.readout_calibration() is shown

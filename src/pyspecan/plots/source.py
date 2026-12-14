@@ -11,11 +11,14 @@ A stream keeps the samples that did not fill a frame and prepends them to the
 next block, so frames stay continuous across ticks. Streams are shared, plots
 asking for the same (mode, nfft, window) get the same frames, computed once per tick.
 """
+from typing import cast
+
 import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
+from numpy.typing import NDArray
 
 from ..measure import units, windows
 from ..measure.windows import WindowLUT
+from ..utils import fft
 
 SWEPT = "swept" # frame mode: back to back frames, hop nfft
 RT = "rt"       # frame mode: overlapping frames, see Model overlap
@@ -29,21 +32,20 @@ class Stream:
         self.nfft = nfft
         self.hop = hop
         self.win = np.asarray(WindowLUT[window](nfft), dtype=np.float32) # float32 keeps the fft complex64
-        self._center = nfft % 2 == 1
-        self._mod = self.win # fft(x * (-1)**n) is fftshift(fft(x)) for an even size: the centering costs no extra pass
-        if not self._center:
-            self._mod = self.win * np.where(np.arange(nfft) % 2, -1.0, 1.0).astype(np.float32)
         self.carry = np.empty(0, dtype=np.complex64)
         self.seen = -2        # tick of the last block consumed
-        self._frames: np.ndarray | None = None # (k, nfft) frames of the block (a view), before the transform
+        self._buf: np.ndarray | None = None    # the block's samples, and the number of frames in them (k): before the transform
+        self._k = 0
+        self._powers: dict = {}                 # last -> |X|^2 of the frames (or of the newest), once somebody asked for it
         self._result: np.ndarray | None = None  # all k spectra, once somebody asked for them
         self._last: np.ndarray | None = None    # the newest one, once somebody asked for it
         self._psd: dict = {}                    # (key, last) -> a dB conversion of them, for this block
 
-    def _fft(self, view: np.ndarray) -> np.ndarray:
-        out = np.fft.fft(view * self._mod, axis=1)
-        if self._center:
-            out = np.fft.fftshift(out, axes=1)
+    def _fft(self, first: int, count: int) -> np.ndarray:
+        """The spectra of `count` frames from frame `first`, read where they lie in the block"""
+        assert self._buf is not None
+        start = first * self.hop
+        out = fft.blocks(self._buf[start:start + (count - 1) * self.hop + self.nfft], self.nfft, self.hop, self.win)
         out.setflags(write=False)
         return out
 
@@ -55,36 +57,55 @@ class Stream:
             self.carry = self.carry[:0]
         self.seen = seq
         self._result = self._last = None
+        self._powers = {}
         self._psd = {}
         buf = np.concatenate((self.carry, samples)) if self.carry.size else np.asarray(samples)
         n = len(buf)
         if n < self.nfft:
             self.carry = buf.copy()
-            self._frames = None
+            self._buf, self._k = None, 0
             return
         k = (n - self.nfft) // self.hop + 1
-        self._frames = sliding_window_view(buf, self.nfft)[::self.hop][:k]
+        self._buf, self._k = np.ascontiguousarray(buf), k
         self.carry = buf[k*self.hop:].copy()
 
     def frames(self, last: bool = False) -> np.ndarray:
         """(k, nfft) centered spectra of the frames the block completed, k may be 0. `last`: only the newest
         (min(k, 1) rows), which costs one transform instead of k"""
-        if self._frames is None:
+        if self._buf is None:
             return np.empty((0, self.nfft), dtype=np.complex64)
         if self._result is not None:
             return self._result[-1:] if last else self._result
         if last:
             if self._last is None:
-                self._last = self._fft(self._frames[-1:])
+                self._last = self._fft(self._k - 1, 1)
             return self._last
-        self._result = self._fft(self._frames)
+        self._result = self._fft(0, self._k)
         return self._result
 
+    def power(self, last: bool = False) -> np.ndarray:
+        """(k, nfft) |X|^2 of the frames, centered (`last`: only the newest), read-only, shared like the spectra: it is made
+        without them when nobody asked for those this block"""
+        if self._buf is None:
+            return np.empty((0, self.nfft), dtype=np.float32)
+        got = self._powers.get(last)
+        if got is None:
+            if self._result is not None:
+                s = self._result[-1:] if last else self._result
+                p = s.real * s.real + s.imag * s.imag # type: ignore
+            else:
+                first, count = (self._k - 1, 1) if last else (0, self._k)
+                start = first * self.hop
+                p = fft.block_power(self._buf[start:start + (count - 1) * self.hop + self.nfft], self.nfft, self.hop, self.win)
+            p.setflags(write=False)
+            got = self._powers[last] = p
+        return got
+
     def psd(self, key: tuple, make, last: bool = False) -> np.ndarray:
-        """`make(spectra)` (a dB conversion), computed once for the plots asking with the same `key` this block"""
+        """`make(power)` (a dB conversion of |X|^2), computed once for the plots asking with the same `key` this block"""
         got = self._psd.get((key, last))
         if got is None:
-            got = self._psd[(key, last)] = make(self.frames(last))
+            got = self._psd[(key, last)] = make(self.power(last))
             got.setflags(write=False)
         return got
 
@@ -93,6 +114,8 @@ class Source:
     def __init__(self, model):
         self.model = model
         self.seq = 0
+        self.playing = True     # the controller says when it is not
+        self.continues = False  # a controller that draws again what a plot left unfinished (a sweep's turns), also stopped
         self.epoch = 0 # bumped by reset(): plots keeping their own sample history drop it when it changes
         self._streams: dict[tuple, Stream] = {}
         self._asked = 0     # the largest FFT size a plot asked for this tick
@@ -102,6 +125,8 @@ class Source:
         self._level = None # the source's level calibration, and the tick it was read at
         self._level_seq = -1
         self.analyzer = None # the DSP plots' shared analyzer (plots.dsp.analyzer.analyzer makes it on first use)
+        self.flatness = None # the receiver's response across its band (measure.Flatness), taken out where asked (psd's flat)
+        self._flat_front: tuple = () # the sink's front_end it was measured through
 
     # --- per tick --- #
     def tick(self, contiguous: bool = True):
@@ -130,7 +155,7 @@ class Source:
 
     # --- model view --- #
     @property
-    def samples(self) -> np.ndarray:
+    def samples(self) -> NDArray[np.complex64]:
         return self.model.samples
 
     @property
@@ -144,6 +169,18 @@ class Source:
         """The block's first sample's time [s: wall clock, or into a file], None when not known"""
         sink = getattr(self.model, "sink", None)
         return getattr(sink, "block_time", None)
+
+    def losses(self) -> dict:
+        """What the source lost or skipped since it started or was last retuned: {"lost": samples the radio lost, "skipped":
+        samples dropped to show the newest block, "detection": how well the radio can see its own losses (pysdrlib's
+        `caps.loss_detection`: "complete", "partial", "rate_only", "none"; "unknown" when it does not say, "file" for a
+        recording, which has none to lose)}"""
+        sink = getattr(self.model, "sink", None)
+        if sink is None or not getattr(sink, "RADIO", False):
+            return {"lost": 0, "skipped": 0, "detection": "file"}
+        caps = getattr(getattr(sink, "dev", None), "caps", None)
+        return {"lost": int(getattr(sink, "dropped", 0) or 0), "skipped": int(getattr(sink, "skipped", 0) or 0),
+                "detection": str(getattr(caps, "loss_detection", None) or "unknown")}
 
     def level_calibration(self) -> dict | None:
         """The source's own level calibration (`Sink.level_calibration`), read once a tick"""
@@ -164,9 +201,68 @@ class Source:
         """The source is a radio that can be retuned across a span"""
         return bool(getattr(getattr(self.model, "sink", None), "RADIO", False))
 
-    def sweep(self, freqs, count: int, offset: float = 0.0):
-        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`)"""
+    def tune_range(self) -> tuple[float, float] | None:
+        """The lowest and highest frequency the radio tunes, None when not known"""
+        return self.model.sink.tune_range() if self.can_sweep() else None
+
+    def sweep_channel(self) -> int | None:
+        """A channel of the radio, other than the one streaming, that tunes on its own: None when there is none"""
+        fn = getattr(getattr(self.model, "sink", None), "sweep_channel", None)
+        return cast("int | None", fn()) if callable(fn) else None
+
+    def sweep(self, freqs, count: int, offset: float = 0.0, aside: bool = False):
+        """[(frequency, samples)]: `count` samples at each of `freqs`, the radio retuned to each in turn (offset: see `Sink.sweep`).
+        `aside`: on the other channel, the one streaming left as it is"""
+        if aside:
+            return self.model.sink.sweep(freqs, count, offset, aside=True)
         return self.model.sink.sweep(freqs, count, offset)
+
+    def can_transmit(self) -> bool:
+        """The source is a radio that may transmit (--allow-tx) and can"""
+        sink = getattr(self.model, "sink", None)
+        return bool(getattr(sink, "RADIO", False) and sink.can_transmit()) # type: ignore
+
+    def why_not_transmit(self, transmit: bool) -> str | None:
+        """Why a stimulus plot cannot send one (not a radio that transmits; its Transmit setting off), or None"""
+        if not self.can_transmit():
+            return "needs a live radio that transmits, and --allow-tx"
+        if not transmit:
+            return "transmit is off: cable the transmitter to the receiver (through an attenuator, or a load), set the transmit gain, and turn Transmit on"
+        return None
+
+    def stimulate(self, burst, tail: float = 0.01, clean: bool = False):
+        """(samples, meta): `burst` transmitted once and received back (see `SinkLive.stimulate`)"""
+        return self.model.sink.stimulate(burst, tail, clean=clean)
+
+    def swept_calibration(self, freq: float, cal_db: float, ext_gain: float, cal_source: str = "auto") -> tuple[float, float]:
+        """`calibration` for the step at `freq` of a sweep on the other channel: that channel's own, not the shown one's"""
+        cals = getattr(getattr(self.model, "sink", None), "swept_cals", {})
+        cal = cals.get(float(freq)) if cal_source == "auto" else None
+        if cal is not None and cal["offset"] is not None:
+            return cal["offset"], ext_gain
+        return cal_db, ext_gain
+
+    def swept_cals(self) -> dict:
+        """{frequency: level calibration} of the steps of the last `sweep`, when it ran on the other channel"""
+        return dict(getattr(getattr(self.model, "sink", None), "swept_cals", {}))
+
+    def aside_level_calibration(self, cals: dict) -> dict | None:
+        """`level_calibration` for a sweep on the other channel, whose steps had `cals` (none yet: that channel's now).
+        One answer for all of them: the worst accuracy, the lowest input limit, an offset only when every step had one"""
+        if not cals:
+            sink = getattr(self.model, "sink", None)
+            return sink.level_calibration(self.sweep_channel()) if sink is not None else None
+        known = [c for c in cals.values() if c is not None]
+        if not known:
+            return None
+        every = len(known) == len(cals) and all(c["offset"] is not None for c in known)
+        return {"offset": known[0]["offset"] if every else None,
+                "accuracy": max((c["accuracy"] for c in known if c["accuracy"] is not None), default=None),
+                "max_input_dbm": min((c["max_input_dbm"] for c in known if c["max_input_dbm"] is not None), default=None)}
+
+    def swept_clipped(self) -> list[tuple[float, float]]:
+        """[(frequency, share of samples at full scale)] of the steps of the last `sweep` that clipped"""
+        return self.model.sink.swept_clipped
 
     @property
     def fs(self) -> float:
@@ -220,9 +316,28 @@ class Source:
         return self._stream(mode, window, nfft, second).frames(last)
 
     def psd(self, mode: str, window: str, unit: str, cal_db: float, ext_gain: float, nfft: int | None = None,
-            last: bool = False, second: bool = False) -> np.ndarray:
-        """The spectra in dB of `unit`, computed once for the plots asking for the same this tick (read-only)"""
+            last: bool = False, second: bool = False, flat: bool = False) -> np.ndarray:
+        """The spectra in dB of `unit`, computed once for the plots asking for the same this tick (read-only).
+        `flat`: the receiver's response (`flatness`) taken out, when one was measured at this sample rate"""
         fs = self.fs
-        def make(spectra):
-            return units.scale(spectra, fs, windows.window(window, spectra.shape[-1]), unit, cal_db, ext_gain)
-        return self._stream(mode, window, nfft, second).psd((fs, unit, cal_db, ext_gain), make, last)
+        gain = self.flat_gain(fs, nfft or self.nfft) if flat else None
+        def make(power):
+            psd = units.scale_power(power, fs, windows.window(window, power.shape[-1]), unit, cal_db, ext_gain)
+            return psd if gain is None else psd - gain.astype(psd.dtype)
+        return self._stream(mode, window, nfft, second).psd((fs, unit, cal_db, ext_gain, gain is not None and id(self.flatness)), make, last)
+
+    def front_end(self) -> tuple:
+        sink = getattr(self.model, "sink", None)
+        return sink.front_end() if sink is not None else ()
+
+    def store_flatness(self, flatness):
+        """Keep (None: forget) a response measured through the source as it is now"""
+        self.flatness, self._flat_front = flatness, self.front_end()
+
+    def flat_here(self) -> bool:
+        """There is a flatness, measured through this radio, channel and filter (or file)"""
+        return self.flatness is not None and self._flat_front == self.front_end()
+
+    def flat_gain(self, fs: float, n: int) -> np.ndarray | None:
+        """The flatness on `n` bins at `fs`, None without one measured at that rate through this front end"""
+        return self.flatness.at(fs, n) if self.flatness is not None and self.flat_here() else None

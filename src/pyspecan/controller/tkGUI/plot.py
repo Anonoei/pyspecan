@@ -22,7 +22,7 @@ from .table import MarkerTableMixin
 
 def _signature(frame: Frame):
     """What decides the figure's layout, the figure is rebuilt when it changes"""
-    return tuple((ax.projection, ax.image is not None, ax.square, ax.aspect) for ax in frame.axes)
+    return tuple((ax.projection, ax.image is not None, ax.square, ax.aspect, ax.levels is not None) for ax in frame.axes)
 
 
 EXPORTS = (("csv", "Traces (CSV)"), ("table", "Table (CSV)"), ("json", "Frame (JSON)"), ("png", "Image (PNG)"))
@@ -41,7 +41,7 @@ class PlotPane(AxesMixin, InteractionMixin, MarkerTableMixin):
         self.plot = ctrl.plots.get(pid)
         self.keep = keep if keep is not None else {}
         self.plotter: BlitPlot | None = None
-        self.canvas_widget = None
+        self.canvas_widget: tk.Canvas | None = None
         self.sig = None
         self.scrollers: dict[int, Scroller] = self.keep.setdefault("scrollers", {})
         self.images: dict[int, np.ndarray] = self.keep.setdefault("images", {}) # full image per axis
@@ -222,6 +222,15 @@ class PlotPane(AxesMixin, InteractionMixin, MarkerTableMixin):
             self._draw_axis(i, preview(ax, self.drag, i))
         self._draw_hover(frame)
         self.plotter.update()
+
+    def _move_hover(self):
+        """The crosshair at the pointer's new place, over the plot as it was drawn: a pointer moves far more often
+        than frames come, and drawing every trace again each time costs many times as much"""
+        frame = self.keep.get("frame")
+        if frame is None or self.plotter is None or self.dirty or _signature(frame) != self.sig:
+            return # a frame waiting to be drawn brings the crosshair with it
+        self._draw_hover(frame)
+        self.plotter.update_overlay()
 
 
 

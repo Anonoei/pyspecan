@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .peaks import floor_of
+
 _LN10_10 = math.log(10.0) / 10.0
 
 
@@ -20,11 +22,6 @@ class Merged:
     from_low: np.ndarray
     internal: np.ndarray
     floor: float
-
-
-def floor_of(db: np.ndarray) -> float:
-    """The noise floor of a spectrum in dB: its median, which signals sparse in the span do not move"""
-    return float(np.median(db))
 
 
 def merge(high: np.ndarray, low: np.ndarray, margin: float = 10.0, tolerance: float = 6.0) -> Merged:
@@ -53,7 +50,9 @@ class Cross:
     def __init__(self, n: int = 100):
         self.n = max(1, int(n))
         self.count = 0
-        self.sxy = self.sxx = self.syy = None
+        self.sxy: np.ndarray | None = None # None until the first frames are added
+        self.sxx: np.ndarray | None = None
+        self.syy: np.ndarray | None = None
 
     def reset(self):
         self.count = 0
@@ -77,15 +76,18 @@ class Cross:
     @property
     def power(self) -> np.ndarray:
         """|Sxy|, in the units of a spectrum's power (|X|^2)"""
+        assert self.sxy is not None, "nothing added yet"
         return np.abs(self.sxy)
 
     @property
     def coherence(self) -> np.ndarray:
         """|Sxy|^2 / (Sxx Syy): 1 where the channels carry the same signal, near 0 where they have only their own noise
         (one frame always reads 1)"""
+        assert self.sxy is not None and self.sxx is not None and self.syy is not None, "nothing added yet"
         return np.abs(self.sxy) ** 2 / np.maximum(self.sxx * self.syy, 1e-300)
 
     @property
     def phase(self) -> np.ndarray:
         """The phase of channel a relative to b [rad] at each bin"""
+        assert self.sxy is not None, "nothing added yet"
         return np.angle(self.sxy)

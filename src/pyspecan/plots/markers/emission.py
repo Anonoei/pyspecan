@@ -3,6 +3,7 @@
 import numpy as np
 
 from ...measure import peaks
+from ...measure.peaks import floor_of
 from ..frame import RED, Band, Marker, Trace
 from ..parse import fmt_hz, hz, mask_segments, mask_text
 from ..settings import Setting
@@ -90,7 +91,7 @@ class Spurious(MarkerKind):
         if car is None:
             return Result([["-", "carrier outside span"]])
         c, bw, peak = car
-        floor = float(np.median(ctx.trace)) + p["above_floor"]
+        floor = floor_of(ctx.trace) + p["above_floor"]
         limit = (peak + p["limit"]) if p["ref"] == "dBc" else p["limit"]
         rows, marks, worst = [], [], None
         listed = 0

@@ -13,8 +13,9 @@ import socket
 import socketserver
 import struct
 import threading
+from typing import cast
 
-from .scpi import Scpi
+from .scpi import Closed, Scpi, read_exact, serve
 
 PORT = 4880
 VERSION = 0x0100
@@ -34,18 +35,6 @@ HEADER = struct.Struct(">2sBBIQ") # "HS", type, control code, message parameter,
 
 def pack(kind: int, control: int = 0, param: int = 0, payload: bytes = b"") -> bytes:
     return HEADER.pack(b"HS", kind, control, param & 0xFFFFFFFF, len(payload)) + payload
-
-class Closed(Exception):
-    pass
-
-def read_exact(sock: socket.socket, n: int) -> bytes:
-    out = bytearray()
-    while len(out) < n:
-        chunk = sock.recv(n - len(out))
-        if not chunk:
-            raise Closed()
-        out += chunk
-    return bytes(out)
 
 def read_message(sock: socket.socket) -> tuple[int, int, int, bytes]:
     """(type, control code, parameter, payload) of the next message, ValueError for one that is not HiSLIP or too long"""
@@ -99,6 +88,11 @@ class HislipServer(socketserver.ThreadingTCPServer):
             return self.sessions[sid]
 
 class _Handler(socketserver.BaseRequestHandler):
+    @property
+    def hislip(self) -> "HislipServer":
+        """`server`, as the HislipServer it is (socketserver types it as a BaseServer)"""
+        return cast("HislipServer", self.server)
+
     def handle(self):
         sock = self.request
         sock.settimeout(None)
@@ -124,7 +118,7 @@ class _Handler(socketserver.BaseRequestHandler):
         if name not in ("hislip0", "inst0", ""):
             sock.sendall(pack(FATAL_ERROR, 3, 0, f"unknown sub-address {name!r}: hislip0".encode())) # 3: invalid initialization
             return
-        session = self.server.new_session()
+        session = self.hislip.new_session()
         sock.sendall(pack(INITIALIZE_RESPONSE, 0, (VERSION << 16) | session.id)) # control 0: synchronized mode
         buf = bytearray()
         last_id = 0xFFFFFF00
@@ -147,8 +141,8 @@ class _Handler(socketserver.BaseRequestHandler):
                     sock.sendall(pack(FATAL_ERROR, 1, 0, f"unexpected message type {kind} on the synchronous channel".encode()))
                     return
         finally:
-            with self.server.mutex:
-                self.server.sessions.pop(session.id, None)
+            with self.hislip.mutex:
+                self.hislip.sessions.pop(session.id, None)
 
     def execute(self, sock, session: Session, text: bytes, message_id: int):
         for line in text.decode("utf-8", "replace").replace("\r", "").split("\n"):
@@ -165,7 +159,7 @@ class _Handler(socketserver.BaseRequestHandler):
 
     # --- the asynchronous channel: status, locks, device clear --- #
     def asynchronous(self, sock, sid: int):
-        session = self.server.sessions.get(sid)
+        session = self.hislip.sessions.get(sid)
         if session is None:
             sock.sendall(pack(FATAL_ERROR, 3, 0, b"no such session"))
             return
@@ -183,7 +177,7 @@ class _Handler(socketserver.BaseRequestHandler):
                 session.lock_holder = control == 1
                 sock.sendall(pack(ASYNC_LOCK_RESPONSE, 1, 0))
             elif kind == ASYNC_LOCK_INFO:
-                sock.sendall(pack(ASYNC_LOCK_INFO_RESPONSE, int(session.lock_holder), len(self.server.sessions)))
+                sock.sendall(pack(ASYNC_LOCK_INFO_RESPONSE, int(session.lock_holder), len(self.hislip.sessions)))
             elif kind == ASYNC_REMOTE_LOCAL:
                 sock.sendall(pack(ASYNC_REMOTE_LOCAL_RESPONSE, 0, 0))
             elif kind == ASYNC_DEVICE_CLEAR:
@@ -194,8 +188,4 @@ class _Handler(socketserver.BaseRequestHandler):
 
 def start(controller, address: str) -> HislipServer:
     """Serve HiSLIP for `controller` on host:port, either optional (127.0.0.1:4880 by default); ValueError for a bad address"""
-    try:
-        server = HislipServer(controller, str(address))
-    except (ValueError, OSError) as e:
-        raise ValueError(f"--hislip {address}: {e}") from None
-    return server.start()
+    return serve(HislipServer, "--hislip", controller, address)

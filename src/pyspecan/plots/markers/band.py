@@ -69,29 +69,43 @@ class ChannelPower(_Band):
 
 @marker_kind("acpr")
 class ACPR(_Band):
-    """Each adjacent channel against the main channel, in dBc"""
+    """Each adjacent channel against the main channel, in dBc. With `carriers` over 1 the main channel is that many carriers
+    side by side (ACLR of a multicarrier signal): the adjacent channels are read against the power of all of them, their
+    offsets from the outermost carrier's centre on their side"""
     COLOR = GREEN
     PARAMS = (
         SETTING_FREQ, SETTING_BW,
         Setting("adj_bw", "Adjacent BW", "text", default="", coerce=freq_text, hint="= bandwidth"),
         Setting("offsets", "Offsets", "text", default="", coerce=freq_list_text, hint="= bandwidth", help="adjacent channel center offsets, like '1M, 2M'"),
+        Setting("carriers", "Carriers", "int", default=1, min=1, max=64, help="how many carriers side by side make the main channel (centered on the frequency)"),
+        Setting("spacing", "Carrier spacing", "text", default="", coerce=freq_text, hint="preset's, else bandwidth",
+                help="centre to centre between neighbouring carriers"),
         SETTING_PRESET, SETTING_FILTER, SETTING_ROLLOFF,
     )
 
     def evaluate(self, ctx, mid, p):
         c, bw = hz(p["freq"], ctx.cf), self.span(ctx, p)
         adj = hz(p["adj_bw"], bw)
-        if ctx.outside(c - bw/2, c + bw/2):
-            return Result([[f"{fmt_hz(c)} / {fmt_hz(bw)}", "outside span"]])
+        n = int(p["carriers"])
+        step = hz(p["spacing"], self.spacing(p) or bw)
+        half = (n - 1) * step / 2 + bw / 2 # half of the main channel: every carrier
+        if ctx.outside(c - half, c + half):
+            return Result([[f"{fmt_hz(c)} / {fmt_hz(2 * half)}", "outside span"]])
         offsets = [abs(o) for o in hz_list(p["offsets"])] or [self.spacing(p) or bw]
-        main, lower, upper = channel.acpr(ctx.density(), ctx.freqs, c, bw, offsets, adj, self.alpha(p), ctx.widths)
+        powers, total, lower, upper = channel.aclr(ctx.density(), ctx.freqs, c, bw, n, step, offsets, adj, self.alpha(p), ctx.widths)
         lo, hi = ctx.edges
-        bands = [Band(c - bw/2, c + bw/2, self.COLOR, label=mid, owner=mid, edit=("freq", "bw"))]
-        rows = [[f"{fmt_hz(c)} / {fmt_hz(bw)}", f"{units.lin_to_db(main):.2f} {POWER_UNIT[ctx.unit]}"]]
-        values = [("power", float(units.lin_to_db(main)), POWER_UNIT[ctx.unit])]
+        centers = channel.carrier_centers(c, n, step)
+        pu = POWER_UNIT[ctx.unit]
+        bands = [Band(k - bw/2, k + bw/2, self.COLOR, label=mid if i == 0 else "", owner=mid, edit=("freq", "bw") if n == 1 else None)
+                 for i, k in enumerate(centers)]
+        rows = [[f"{fmt_hz(c)} / {fmt_hz(2 * half)}" if n > 1 else f"{fmt_hz(c)} / {fmt_hz(bw)}", f"{units.lin_to_db(total):.2f} {pu}"]]
+        values = [("power", float(units.lin_to_db(total)), pu)]
+        if n > 1:
+            for i, (k, w) in enumerate(zip(centers, powers, strict=True), 1):
+                rows.append([f"carrier {i} {fmt_hz(k)}", f"{units.lin_to_db(w):.2f} {pu}"])
         for o, l, u in zip(offsets, lower, upper, strict=True):
             for sign, dbc in ((-1, l), (1, u)):
-                centre = c + sign * o
+                centre = (centers[0] if sign < 0 else centers[-1]) + sign * o
                 inside = centre - adj/2 >= lo and centre + adj/2 <= hi # a channel cut by the span would read low
                 label = ("-" if sign < 0 else "+") + fmt_hz(o)
                 rows.append([label, f"{dbc:.2f} dBc" if inside else "outside span"])

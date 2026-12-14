@@ -1,14 +1,19 @@
 """EMI Scan: a sweep over CISPR bands, and a final measurement with detectors and a dwell time on its strongest peaks"""
+import math
+from dataclasses import replace
+
 import numpy as np
 
+from .. import settings
 from ..measure import cispr, limits, peaks, units, windows
+from ..utils import fft
 from ..utils.units import parse_ms
 from .base import About, plot
 from .frame import GREEN, RED, Marker, Table, TableRow, Trace
 from .freq import to_psd
 from .parse import fmt_hz, quantity
 from .settings import Setting
-from .sweep import Sweep
+from .sweep import Sweep, parse_segments
 
 
 @quantity("time")
@@ -19,7 +24,6 @@ def dwell_text(value) -> str:
         raise ValueError(f"the dwell is above 0, not {text!r}")
     return text
 
-MAX_SAMPLES = 1 << 23 # a dwell is cut to this many samples
 LIMIT_NONE = "none"
 
 @plot("EMI Scan")
@@ -57,8 +61,12 @@ class EmiScan(Sweep):
         self.finals: list[dict] = []
 
     def ranges(self):
-        from .sweep import parse_segments
-        return parse_segments(self.segments or self.DEFAULT_SEGMENTS) # type: ignore
+        if self.segments: # type: ignore
+            return parse_segments(self.segments) # type: ignore
+        segs = parse_segments(self.DEFAULT_SEGMENTS)
+        lo, hi = self.source.tune_range() or (-math.inf, math.inf)
+        held = [replace(s, start=max(s.start, lo), stop=min(s.stop, hi)) for s in segs if s.stop > lo and s.start < hi]
+        return held or segs # none within reach: the radio says why
 
     def segmented(self) -> bool:
         return True
@@ -109,17 +117,17 @@ class EmiScan(Sweep):
         fs = self.source.fs
         nfft = cispr.nfft(fs, band.bw6, self.window)
         hop = max(nfft // 4, 1) # overlapped, so the weighting sees frames well inside its time constants
-        count = int(min(max(self.dwell_s() * fs, nfft * 8), MAX_SAMPLES))
+        count = int(min(max(self.dwell_s() * fs, nfft * 8), settings.emi.MAX_SAMPLES))
         # not tuned onto the signal: a radio's DC offset (and its removal) sits at the middle of the band, so pysdrlib tunes fs/4 off
         # and shifts the samples back: the signal is at the middle of what comes, the spike a quarter of the band away
         ((_, x),) = self.source.sweep([f], count, offset=fs / 4.0)
+        clipped = bool(self.source.swept_clipped())
         starts = np.arange(0, len(x) - nfft + 1, hop)
-        frames = np.stack([x[s:s + nfft] for s in starts]) * windows.window(self.window, nfft)
-        spectra = np.fft.fftshift(np.fft.fft(frames, axis=1), axes=1)
+        spectra = fft.framed(x, starts, nfft, windows.window(self.window, nfft))
         rows = to_psd(spectra, fs, self.window, self.unit, *self.calibration())
         rbw = units.rbw(fs, nfft, windows.window(self.window, nfft))
         env = cispr.centre(rows, fs / nfft, band.bw6, rbw, units.is_density(self.unit)) + self.factor(np.array([f]))
-        out: dict = {"freq": f, "band": band.name, **cispr.readings(env, hop / fs, f), "seconds": len(x) / fs}
+        out: dict = {"freq": f, "band": band.name, **cispr.readings(env, hop / fs, f), "seconds": len(x) / fs, "clipped": clipped}
         if line is not None:
             pts, unit, det = line
             out["limit"] = float(np.interp(f, [a for a, _ in pts], [b for _, b in pts]))
@@ -144,7 +152,8 @@ class EmiScan(Sweep):
             margin = ""
             if r.get("margin") is not None:
                 margin = f", margin {r['margin']:+.1f} dB {'PASS' if r['margin'] >= 0 else 'FAIL'}"
-            frame.readout.append((fmt_hz(r["freq"]), f"PK {r['peak']:.1f} QP {qp} AV {r['average']:.1f} {self.unit}{margin}"))
+            clipped = ", CLIPPED: lower the gain" if r["clipped"] else ""
+            frame.readout.append((fmt_hz(r["freq"]), f"PK {r['peak']:.1f} QP {qp} AV {r['average']:.1f} {self.unit}{margin}{clipped}"))
             color = RED if r.get("margin") is not None and r["margin"] < 0 else GREEN
             ax.markers.append(Marker(r["freq"], r["peak"], f"{r['freq'] / 1e6:.3f}M", color))
         if self.finals and (frame.table is None or not frame.table.rows):

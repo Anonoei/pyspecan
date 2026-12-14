@@ -78,13 +78,15 @@ journalctl -u pyspecan -f
   does the same from a terminal.
 - **Restarts:** settings, layout and options are read at launch. Change them, then `systemctl restart pyspecan`.
 - **As yourself, without root:** the same file as `~/.config/systemd/user/pyspecan.service` (leave out `User=` and
-  `WantedBy=multi-user.target`, use `WantedBy=default.target`), then `systemctl --user enable --now pyspecan`.
+  `WantedBy=multi-user.target`, use `WantedBy=default.target`), and point `--record_dir` and `--layout` at paths you own, then
+  `systemctl --user enable --now pyspecan`.
   `loginctl enable-linger $USER` keeps it running when you are logged out.
 
 ## Who can reach it
 
 **There is no login.** Whoever can open the page can retune the radio, start and stop recordings and browse and open the files under
-`--root` (without it, every directory and file the service's user can read). Choose how it is exposed:
+`--root` (without it, every directory and file the service's user can read). A web page from somewhere else open in the
+same browser can't: the websocket refuses another origin (a proxy in front has to pass `Host` through). Choose how it is exposed:
 
 - **Only this machine** (`--host 127.0.0.1`, the default), reached with an SSH tunnel: `ssh -L 8000:127.0.0.1:8000 pi`,
   then http://127.0.0.1:8000. Nothing else to set up.
@@ -128,8 +130,8 @@ protocol VISA uses for `TCPIP::host::hislip0::INSTR`, so lab software finds the 
 socket's `::5025::SOCKET`. It is protocol version 1.0 in synchronized mode: one command answered before the next, the status
 byte (bit 2 is the error queue), locks that are granted and keep nobody out, device clear and trigger (`*TRG`); no overlap, no
 TLS, no service requests. **It has no login, like the page and `--scpi`:** keep it on the machine or a private network. It
-was written from the specification and tested against a client written from it and against pyvisa-py's, not against a
-vendor's VISA library (NI-VISA, Keysight IO Libraries): report what does not connect.
+was written from the specification and tested against a client written from it and against pyvisa-py's, not against
+the VISA library of the instrument software you use: report what does not connect.
 
 ### VXI-11
 
@@ -143,10 +145,13 @@ client has it. **It has no login either.** Tested against a client written from 
 
 ## Other ways to use it
 
+- **In a container.** [Docker](docker.md) runs the web view, on a radio or on files.
 - **A radio on one machine, the analyzer on another.** Run [`pysdrlib server`](https://anonoei.github.io/pysdrlib/guide/server/)
   where the radio is, and pyspecan anywhere: `-d radiohost/` (it picks a radio), `-d radiohost/hackrf-0`, or
-  `--remote radiohost -d hackrf`. Several programs can watch the same radio, and `--claim` takes control of a free one
-  ([Sources](sources.md)). That keeps the radio's USB and drivers in one place and the heavy plots on a faster computer.
+  `--remote radiohost -d hackrf`, or `-d none --servers radiohost` to open no radio until somebody picks one. Several programs can watch the same radio, and `--claim` takes control of a free one
+  ([Sources](sources.md)). Without it a radio pyspecan opens there (`-d radiohost/b210@SERIAL`) is set up and released,
+  not started: it stays free for another program until you claim it. That keeps the radio's USB and drivers in one place and the heavy plots on a faster computer.
+  A server hosts its radios receive-only unless it was started with `--allow-tx`, so the Network and Loopback plots, which transmit, need that on the server as well as `--allow-tx` here.
 - **A fixed band on a wall screen.** `--autoplay --layout monitor.json` with the web view, and a browser in kiosk mode
   (`chromium --kiosk http://pi:8000`). The layout holds the plots, their settings and markers; save one from any view with
   "Save layout".
@@ -161,7 +166,7 @@ client has it. **It has no login either.** Tested against a client written from 
 - **A terminal over SSH.** `-v cui` needs no browser, window system or plotting library: the plots are drawn as text in
   the terminal, `help` lists the commands.
 - **In your own program.** `SpecAn(..., run=False)` builds the model, view and controller and leaves them for you
-  ([Library](library.md)); the web view can be served from a script the same way.
+  ([Using pyspecan from Python](library.md)); the web view can be served from a script the same way.
 
 ## Checking on it
 

@@ -8,11 +8,13 @@ import asyncio
 import json
 import pathlib
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ...model.model import Model
-from ...plots import PLOTS, colormap
+from ...model.sink.file import SinkFile
+from ...plots import PLOTS, colormap, parse
 from ...plots.drag import TOOLS
 from ...plots.frame import IMAGE, LINE, SCATTER, THREE_D, Frame
 from ...utils import args
@@ -31,9 +33,15 @@ def args_ctrl(parser):
     ctrl.add_argument("--root", default=None, help="restrict the browser's file picker to this directory")
     return ctrl
 
+def same_origin(origin: str | None, host: str) -> bool:
+    """May a websocket with this Origin header talk to the server it reached as `host`? A browser always says where the page
+    that opens one came from, and any page can open one: only pyspecan's own may (a script sends none). The host is compared,
+    not the port, which a proxy's `Host` header may leave out"""
+    return origin is None or urlsplit(origin).hostname == urlsplit(f"//{host}").hostname
+
 class Controller(_Controller):
     """WEB Controller"""
-    FEATURES = {LINE, SCATTER, IMAGE, THREE_D} # 3d: drawn by app.js, turned with the mouse
+    FEATURES = {LINE, SCATTER, IMAGE, THREE_D} # 3d: drawn by the page (app-draw.js), turned with the mouse
 
     def __init__(self, model: Model, view: GUI, **kwargs):
         super().__init__(model, view, **kwargs)
@@ -41,6 +49,8 @@ class Controller(_Controller):
         self.root = pathlib.Path(kwargs["root"]).resolve() if kwargs.get("root") else None
         if self.root is not None and not kwargs.get("record_dir"):
             self.record_dir = self.root # recordings land where the browser can open them
+        # start up is over: what was named until now was the operator's, what comes from a page stays under --root
+        parse.restrict(self.root)
 
         self._worker = ThreadPoolExecutor(1, thread_name_prefix="ws-message") # messages wait for the lock here, not in the shared pool
         self.ws = WebSocketManager(self)
@@ -58,9 +68,20 @@ class Controller(_Controller):
 
         @app.websocket("/ws")
         async def websocket_endpoint(websocket: WebSocket):
-            client_id = await self.ws.connect(websocket)
+            if not same_origin(websocket.headers.get("origin"), websocket.headers.get("host", "")):
+                self.log.warning("refused a websocket from a page of another origin: %s", websocket.headers.get("origin"))
+                await websocket.close(code=1008)
+                return
+            client_id = await self.ws.connect(websocket, joining=True)
             try:
-                await self.ws.send(client_id, self.state_message(full=True))
+                # the state takes the lock, and asks the radio: never on the event loop, where a radio that does not answer
+                # would stop the page and every other client with it
+                for _ in range(3): # something changed while it was built: built again, so the change is not lost
+                    seen = self.ws.states
+                    state = await asyncio.get_running_loop().run_in_executor(self._worker, self.state_message, True)
+                    if seen == self.ws.states:
+                        break
+                await self.ws.join(client_id, state)
                 while client_id in self.ws.clients: # a failed send drops the client
                     msg = json.loads(await websocket.receive_text())
                     if msg.get("type") == "ack":
@@ -79,6 +100,7 @@ class Controller(_Controller):
 
     # --- core hooks --- #
     CONSOLE_STATUS = True
+    HERE = "the pyspecan server" # the radios attached where pyspecan runs, as a browser elsewhere sees them
 
     def can_stream(self) -> bool:
         return self.ws.watching()
@@ -91,7 +113,7 @@ class Controller(_Controller):
         """Runs serialized (under the controller lock), so the encoder's previous frame is the one published last"""
         if not self.ws.ready(): # every client is busy or hidden: this frame would be dropped, do not encode it
             return
-        full, lean = self.encoder.encode(frames, status, lean=self.ws.lean_useful())
+        full, lean = self.encoder.encode(frames, status, lean=self.ws.lean_useful(), full=self.ws.full_needed())
         self.ws.publish(full, frame=True, lean=lean)
 
     def state_changed(self, radio: bool = True):
@@ -135,7 +157,8 @@ class Controller(_Controller):
     def list_dir(self, path: str | None) -> dict:
         """List a directory for the file picker, defaults to the current file's directory"""
         with self.lock:
-            cur = self.sink.get_path() if self.sink.SEEKABLE else None
+            sink = self.sink
+            cur = sink.get_path() if isinstance(sink, SinkFile) else None
         if not path:
             path = str(pathlib.Path(cur).parent) if cur else (str(self.root) if self.root else ".")
         d = pathlib.Path(path).expanduser().resolve()
@@ -195,7 +218,7 @@ class Controller(_Controller):
     def plot_ops(self) -> dict:
         """What a client's {"type": "plot", "op": ...} message does: op -> function(message)"""
         return {
-            "add": lambda m: self.add_plot(m["name"], m.get("tab")),
+            "add": lambda m: self.add_plot(m["name"], m.get("tab"), m.get("target"), m.get("where")),
             "del": lambda m: self.del_plot(m["id"]),
             "type": lambda m: self.set_plot_type(m["id"], m["name"]),
             "move": lambda m: self.move_plot(m["id"], m.get("target"), m["where"], m.get("tab")),
@@ -208,6 +231,16 @@ class Controller(_Controller):
             "link": lambda m: self.link_plot(m["id"], m["target"]),
             "unlink": lambda m: self.unlink_plot(m["id"]),
             "layout_load": lambda m: self.load_layout(m["text"]),
+            "trace_restart": lambda m: self.restart_trace(m["id"], int(m["trace"]) - 1),
+            "autocouple": lambda m: setattr(self, "message", self.auto_couple(m.get("id"))),
+            "autotune": lambda m: setattr(self, "message", self.auto_tune(m.get("id"))),
+            "preset_save": lambda m: self.save_preset(m["name"]),
+            "preset_load": lambda m: self.recall_preset(m["name"]),
+            "preset_del": lambda m: self.delete_preset(m["name"]),
+            "register_save": lambda m: self.save_register(m["n"]),
+            "register_load": lambda m: self.recall_register(m["n"]),
+            "register_del": lambda m: self.delete_register(m["n"]),
+            "preset_default": lambda m: self.preset_default(),
             "state_load": lambda m: self.load_state(m["text"]),
             "set": lambda m: self.set_plot(m["id"], m["key"], m.get("value")),
             "marker_add": lambda m: self.add_marker(m["id"], m["kind"], **(m.get("params") or {})),

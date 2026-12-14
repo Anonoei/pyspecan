@@ -2,6 +2,8 @@
 import asyncio
 import json
 import logging
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -246,4 +248,88 @@ def test_a_slow_client_does_not_hold_up_the_others():
         slow.gate.set()
         await ws.drain()
         assert slow.got == ["one"]
+    asyncio.run(run())
+
+def test_a_blocked_controller_does_not_stop_the_page(tmp_path):
+    """The state a new client gets takes the controller's lock and asks the radio: a radio that never answers holds the lock,
+    and that must not freeze the event loop (every other client, and the page itself)"""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from pyspecan.specan import SpecAn
+    path = tmp_path / "c.cf32"
+    np.zeros(20000, np.complex64).tofile(path)
+    app = SpecAn("web", "file", run=False, path=str(path), fmt="cf32", Fs="1M", nfft=256)
+    ctl = app.controller
+    held, release = threading.Event(), threading.Event()
+    def hold():
+        with ctl.lock:
+            held.set()
+            release.wait(10)
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(5)
+    try:
+        with TestClient(app.view.app) as client:
+            got = []
+            def connect():
+                with client.websocket_connect("/ws") as ws:
+                    got.append(ws.receive_bytes())
+            t = threading.Thread(target=connect, daemon=True)
+            t.start()
+            time.sleep(0.5) # connected, waiting for the lock
+            try:
+                t0 = time.monotonic()
+                assert client.get("/api/status").status_code == 200
+                assert time.monotonic() - t0 < 3 # the loop is free, not waiting for the lock too
+            finally:
+                release.set()
+            t.join(10)
+            assert got
+    finally:
+        release.set()
+        ctl.quit()
+
+
+def test_the_full_frame_is_left_out_when_every_client_takes_the_lean_one():
+    frames = {"p1": Frame([Axis(traces=[Trace(np.arange(8.0), np.arange(8.0), name="a")])])}
+    enc = Encoder()
+    full, lean = enc.encode(frames, {}, full=False)
+    assert full is not None and lean is None # the first: there is no lean one yet
+    full, lean = enc.encode(frames, {}, full=False)
+    assert full is None and lean is not None
+
+
+def test_only_pages_of_the_same_host_open_the_websocket():
+    from pyspecan.controller.WEB.base import same_origin
+    assert same_origin(None, "127.0.0.1:8000") # a script
+    assert same_origin("http://127.0.0.1:8000", "127.0.0.1:8000")
+    assert same_origin("https://sdr.example", "sdr.example")
+    assert same_origin("http://[::1]:8000", "[::1]:8000")
+    assert not same_origin("http://evil.example", "127.0.0.1:8000")
+    assert not same_origin("null", "127.0.0.1:8000")
+
+
+def test_a_client_that_is_joining_gets_nothing_before_its_state():
+    class Socket:
+        def __init__(self):
+            self.got = []
+        async def accept(self):
+            pass
+        async def send_bytes(self, data):
+            self.got.append(data)
+
+    async def run():
+        ws = WebSocketManager(type("P", (), {"log": logging.getLogger("t")})())
+        socket = Socket()
+        client = await ws.connect(socket, joining=True)
+        assert not ws.ready()
+        await ws.broadcast(b"frame", frame=True, seq=1)
+        await ws.broadcast(b"news")
+        await ws.join(client, b"state")
+        await ws.broadcast(b"next")
+        await ws.drain()
+        assert socket.got == [b"state", b"next"]
+        ws.disconnect(client)
+
     asyncio.run(run())

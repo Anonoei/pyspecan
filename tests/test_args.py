@@ -1,4 +1,9 @@
 """The command line: every view and sink combination builds, and the layout flags"""
+import os
+import pathlib
+import subprocess
+import sys
+
 import pytest
 
 from pyspecan._internal import main as m
@@ -37,6 +42,12 @@ def test_list_defaults_to_the_live_sink():
     assert m.parse_args([]).sink == Sink.FILE.name
     assert m.parse_args(["--list", "-s", "file"]).sink == Sink.FILE.name
 
+def test_list_needs_no_tkinter(monkeypatch):
+    for name in [n for n in sys.modules if n.startswith("pyspecan.controller.tk")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "tkinter", None) # what a slim container has
+    assert m.parse_args(["--list"]).list
+
 def test_tcpiq_and_web_have_separate_ports():
     _importable(View.WEB)
     ns = m.parse_args(["-v", "web", "-s", "tcpiq", "--tcp_port", "4321", "--port", "8080"])
@@ -58,16 +69,15 @@ def test_short_choices_in_help(capsys):
     assert "{cui,tk,web}" in out and "{file,live,tcpiq}" in out
 
 def test_file_format_is_capital_f_and_d_is_the_radio():
-    assert m.parse_args(["-F", "ci16t"]).fmt == "ci16t"
+    assert m.parse_args(["-F", "ci16"]).fmt == "ci16"
     assert m.parse_args(["-s", "live", "-d", "uhd"]).device == "uhd"
     with pytest.raises(SystemExit):
         m.parse_args(["-d", "cf64"]) # file sink: no -d any more
 
-def test_file_format_takes_pysdrlibs_other_spellings(capsys):
-    assert m.parse_args(["-F", "ci16"]).fmt == "ci16t" # pysdrlib's alias, named as -h lists it
+def test_file_format_is_one_of_pysdrlibs_names(capsys):
     with pytest.raises(SystemExit):
-        m.parse_args(["-F", "cs16"])
-    assert "one of ci4t" in capsys.readouterr().err
+        m.parse_args(["-F", "cs16"]) # an extension, not a format's name
+    assert "one of ci4, ci8, ci16" in capsys.readouterr().err
 
 def test_each_layer_gets_only_its_options():
     from pyspecan.arguments import split
@@ -134,23 +144,31 @@ def test_sweep_time_reads_milliseconds_and_units():
     assert ns.sweep_time == 100
 
 def test_device_options_say_what_radio_is_asked_for():
-    from pyspecan.model.sink.options import Request, request
-    assert request({"device": "sim"}) == Request("sim")
-    assert request({"device": "hackrf", "serial": "7", "init": ["n=3"], "arg": ["path=x"]}) == \
-        Request("hackrf", "7", None, {"n": 3}, {"path": "x"})
-    assert request({"device": "hackrf@12", "remote": "radiohost:5556"}) == Request("radiohost:5556/hackrf@12", "12")
-    assert request({"remote": "radiohost"}) == Request("radiohost/")
-    assert request({"device": "hackrf", "remote": "radiohost", "serial": "9"}).target == "radiohost/hackrf@9"
+    from pysdrlib.options import Request, request
+    ns = m.parse_args(["-v", "cui", "-s", "live", "-d", "hackrf", "--serial", "7", "--init", "n=3", "--arg", "path=x"])
+    assert request(ns, ns.device) == Request("hackrf", "7", None, {"n": 3}, {"path": "x"}) # pysdrlib's, read from pyspecan's parser
+    ns = m.parse_args(["-v", "cui", "-s", "live", "--remote", "radiohost"])
+    assert request(ns, ns.device).target == "radiohost/"
     with pytest.raises(ValueError, match="--remote"):
-        request({"device": "radiohost/sim-0", "remote": "other"})
-    with pytest.raises(ValueError, match="KEY=VALUE"):
-        request({"init": ["oops"]})
+        request({"remote": "other"}, "radiohost/sim-0")
 
 def test_the_device_flags_are_on_the_live_parser():
     ns = m.parse_args(["-v", "cui", "-s", "live", "-d", "sim", "--label", "x", "--init", "a=1", "--arg", "b=2", "--remote", "h"])
-    assert (ns.device, ns.label, ns.init, ns.arg, ns.remote) == ("sim", "x", ["a=1"], ["b=2"], "h")
+    assert (ns.device, ns.label, ns.init, ns.arg, ns.remote) == ("sim", "x", ["a=1"], ["b=2"], ["h"])
 
 def test_idle_release_is_a_time():
     assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "5m"]).idle_release == 300000
     assert m.parse_args(["-v", "web", "-s", "live"]).idle_release == 300000 # 5 minutes unless said otherwise
     assert m.parse_args(["-v", "web", "-s", "live", "--idle_release", "0"]).idle_release == 0
+
+
+def test_without_tkinter_help_works_and_the_tk_view_says_what_it_needs():
+    code = ("import sys; sys.modules['tkinter'] = None\n"
+            "from pyspecan._internal.main import main\n"
+            "main()\n")
+    env = dict(os.environ, PYTHONPATH=str(pathlib.Path(__file__).resolve().parent.parent / "src"))
+    run = lambda *a: subprocess.run([sys.executable, "-c", code, *a], capture_output=True, text=True, env=env, timeout=60)
+    helped = run("--help")
+    assert helped.returncode == 0 and "--view" in helped.stdout, helped.stderr
+    said = run("missing.cf32")
+    assert said.returncode == 1 and "-v web" in said.stderr and "Traceback" not in said.stderr, said.stderr

@@ -120,7 +120,7 @@ class MarkerKind:
     def evaluate(self, ctx: Context, mid: str, p: dict) -> Result:
         raise NotImplementedError()
 
-    def act(self, ctx: Context, mid: str, p: dict, action: str):
+    def act(self, ctx: Context, mid: str, p: dict, action: str) -> None:
         """Change the params `p` by an action (a peak marker's next peak) on the plot's latest trace"""
         raise ValueError(f"{self.NAME} has no action {action!r}")
 

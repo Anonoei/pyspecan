@@ -1,4 +1,5 @@
 """Create a GUI view"""
+import pathlib
 import tkinter as tk
 import tkinter.ttk as ttk
 
@@ -18,6 +19,7 @@ class View(_View):
     def __init__(self, sink, root=None, **kwargs):
         self.root = root or tk.Tk()
         self.root.title("pyspecan")
+        self.root.iconphoto(True, tk.PhotoImage(master=self.root, file=pathlib.Path(__file__).parent / "icon.png"))
 
         theme_mpl.get(kwargs.get("theme", ViewConfig.theme))() # Set matplotlib theme
 
@@ -55,6 +57,16 @@ class View(_View):
         self.tb_btn_controls.pack(side=tk.LEFT, padx=(8, 2))
         self.tb_btn_inspector = ttk.Button(self.tb_fr_add, text="Inspector", command=lambda: self.toggle_pane("inspector"))
         self.tb_btn_inspector.pack(side=tk.LEFT, padx=2)
+        self.tb_mb_presets = ttk.Menubutton(self.tb_fr_add, text="Presets ▾")
+        self.tb_menu_presets = tk.Menu(self.tb_mb_presets, tearoff=0)
+        self.tb_mb_presets.config(menu=self.tb_menu_presets)
+        self.tb_mb_presets.pack(side=tk.LEFT, padx=2)
+        self.tb_btn_autotune = ttk.Button(self.tb_fr_add, text="Auto tune")
+        self.tb_btn_autotune.pack(side=tk.LEFT, padx=2)
+        self.tb_btn_autocouple = ttk.Button(self.tb_fr_add, text="Auto couple")
+        self.tb_btn_autocouple.pack(side=tk.LEFT, padx=2)
+        self.tb_btn_setup = ttk.Button(self.tb_fr_add, text="Setup")
+        self.tb_btn_setup.pack(side=tk.LEFT, padx=2)
         self.tb_btn_start: ttk.Button = None # type: ignore
         self.tb_btn_stop: ttk.Button = None # type: ignore
         self.tb_btn_reset: ttk.Button = None # type: ignore
@@ -85,6 +97,8 @@ class View(_View):
         self.fr_tb.pack(side=tk.TOP, fill=tk.X)
 
         ttk.Separator(self._main, orient=tk.HORIZONTAL).pack(fill=tk.X)
+        self.lbl_meas = ttk.Label(self._main, text="", style="Time.TLabel") # what the selected plot measures: Center, Span, RBW...
+        self.lbl_meas.pack(side=tk.TOP, fill=tk.X, padx=6)
 
         self.main.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
@@ -115,7 +129,13 @@ class View(_View):
             self.main.add(widget)
 
     def draw_tb(self):
-        """Draw toolbar frame"""
+        """Draw toolbar frame: the source and playback, under it the plots and panes, under that the message. One row of
+        them all is wider than most screens"""
+        self.draw_tb_msg(self.tb_fr_msg)
+        self.tb_fr_msg.pack(side=tk.BOTTOM, fill=tk.X)
+        self.tb_fr_add.pack(side=tk.BOTTOM, anchor=tk.W)
+        ttk.Separator(self.fr_tb, orient=tk.HORIZONTAL).pack(side=tk.BOTTOM, fill=tk.X)
+
         self.sink.draw_tb(self.tb_fr_sink)
         self.tb_fr_sink.pack(fill=tk.Y, side=tk.LEFT)
 
@@ -128,15 +148,6 @@ class View(_View):
 
         self.draw_tb_btn(self.tb_fr_btn)
         self.tb_fr_btn.pack(fill=tk.Y, side=tk.LEFT, pady=2)
-
-        ttk.Separator(self.fr_tb, orient=tk.VERTICAL).pack(fill=tk.Y, side=tk.LEFT)
-
-        self.tb_fr_add.pack(fill=tk.Y, side=tk.LEFT)
-
-        ttk.Separator(self.fr_tb, orient=tk.VERTICAL).pack(fill=tk.Y, side=tk.LEFT)
-
-        self.draw_tb_msg(self.tb_fr_msg)
-        self.tb_fr_msg.pack(fill=tk.BOTH, side=tk.RIGHT)
 
     def draw_tb_time(self, parent, col=0):
         ttk.Label(parent, text="Sweep").grid(row=0,column=col)
@@ -166,14 +177,14 @@ class View(_View):
 
     def draw_tb_msg(self, parent, col=0):
         self.tb_lbl_msg = ttk.Label(parent, text="")
-        self.tb_lbl_msg.grid(row=0,column=col, rowspan=2, sticky=tk.E)
+        self.tb_lbl_msg.grid(row=0,column=col, sticky=tk.W, padx=6)
         parent.grid_columnconfigure(col, weight=1)
         col += 1
         self.tb_var_draw_time = tk.StringVar(parent)
         self.tb_lbl_draw_time = ttk.Label(parent, textvariable=self.tb_var_draw_time)
-        ttk.Label(parent, text="Draw time").grid(row=0,column=col, sticky=tk.E)
-        self.tb_lbl_draw_time.grid(row=1,column=col, sticky=tk.E)
-        parent.grid_columnconfigure(col, weight=1)
+        ttk.Label(parent, text="Draw time").grid(row=0,column=col, sticky=tk.E, padx=4)
+        col += 1
+        self.tb_lbl_draw_time.grid(row=0,column=col, sticky=tk.E, padx=(0, 6))
         return col
 
     def draw_cl(self):

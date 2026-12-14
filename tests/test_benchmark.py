@@ -14,10 +14,10 @@ def test_benchmark_writes_costs_in_psds(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "PSD reference" in proc.stdout and "x PSD" in proc.stdout and "declared" in proc.stdout and "Marker" in proc.stdout
     d = json.loads(out.read_text())
-    assert d["reference"]["plot"] == "PSD" and d["config"]["block"] == 10000
-    assert set(d["plots"]) == {"PSD", "Scope", "Spectrogram"} # the reference always runs
-    assert all(r["median"] > 0 and r["first"] > 0 for r in d["plots"].values())
-    assert "peak" in d["markers"] and "extra" in d["markers"]["peak"]
+    assert d["bench"] == "plots" and d["meta"]["args"]["block"] == 10000
+    r = d["results"]
+    assert {"PSD ms", "Scope x PSD", "Spectrogram x PSD", "marker peak"} <= set(r) # the reference always runs
+    assert all(r[k]["value"] > 0 for k in ("PSD ms", "Scope x PSD", "Spectrogram x PSD"))
 
 def test_benchmark_times_the_dsp_plots_with_their_search_and_background_run(tmp_path):
     import pytest
@@ -31,5 +31,4 @@ def test_benchmark_times_the_dsp_plots_with_their_search_and_background_run(tmp_
                           capture_output=True, text=True, timeout=600, check=False)
     assert proc.returncode == 0, proc.stderr
     d = json.loads(out.read_text())
-    assert {"Constellation", "Signal Profile"} <= set(d["plots"])
-    assert all("error" not in r for r in d["plots"].values()), d["plots"]
+    assert all(d["results"][f"{name} x PSD"]["value"] for name in ("Constellation", "Signal Profile")), proc.stdout

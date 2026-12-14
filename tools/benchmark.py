@@ -5,7 +5,8 @@
     python tools/benchmark.py --plots psd,scope,scalogram
     python tools/benchmark.py --markers                  # also what each marker kind adds to a PSD
     python tools/benchmark.py --set "Scope trig_mode=roll" --set "PSD points=0"
-    python tools/benchmark.py --json benchmark.json        # the numbers, to compare runs
+    python tools/benchmark.py --update-baseline            # keep this run as this machine's baseline
+    python tools/benchmark.py --check                      # compare with it; exit 1 on a regression
 
 Each plot runs alone on its own source, so it pays for everything it needs (in a layout, plots share the source's
 FFT frames and the DSP plots one signal search and lock). The first blocks are a warm-up (caches, the DSP plots' full
@@ -19,7 +20,6 @@ The blocks come from tools/demo.py's synthetic capture (QPSK, FM, tones, a burst
 QPSK at 150 kHz.
 """
 import argparse
-import json
 import pathlib
 import shlex
 import statistics
@@ -31,6 +31,7 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from _bench import Record, add_args, finish  # noqa: E402
 from demo import capture  # noqa: E402
 
 REFERENCE = "PSD"
@@ -48,6 +49,11 @@ class Model:
     def get_cf(self): return self._cf
     def get_nfft(self): return self.nfft
     def get_overlap(self): return self.overlap
+    @property
+    def samples_b(self):
+        """The second channel of a pair (Dual Gain, Cross Spectrum, Cross Delay, Phase Noise's cross method): the first, a few samples late"""
+        return np.roll(self.samples, 3)
+    gain_offset_b = None
 
 def run(name: str, settings: dict, a, data: np.ndarray, markers: tuple = ()) -> dict:
     """Render `name` on blocks of `data`, alone on a fresh source: {"times": [s per block, warm-up first]}"""
@@ -101,11 +107,12 @@ def main():
     ap.add_argument("--sweep", type=float, default=50.0, help="block length (ms), the analyzer's sweep time")
     ap.add_argument("--blocks", type=int, default=20, help="blocks timed per plot")
     ap.add_argument("--warmup", type=int, default=3, help="blocks rendered first and not counted")
+    ap.add_argument("--runs", type=int, default=3, help="passes over every plot: the cost is the median of each pass's ratio to its PSD (a shared machine varies by a third between runs)")
     ap.add_argument("--plots", default="", help="comma separated plot names (default: all), the PSD is always run")
     ap.add_argument("--set", action="append", default=[], metavar="'PLOT key=value ...'", help="settings for a plot")
     ap.add_argument("--markers", action="store_true", help="also time each marker kind on a PSD")
     ap.add_argument("--sort", choices=("cost", "name"), default="cost")
-    ap.add_argument("--json", default=None, metavar="FILE", help="write the numbers here")
+    add_args(ap)
     a = ap.parse_args()
     from pyspecan.plots import MARKER_KINDS, PLOTS, layout
     a.block = int(round(a.fs * a.sweep / 1000))
@@ -122,15 +129,27 @@ def main():
 
     print(f"{a.fs / 1e6:g} MS/s, FFT {a.nfft}, blocks of {a.block} samples ({a.sweep:g} ms), "
           f"{a.blocks} timed after {a.warmup} warm-up", file=sys.stderr)
-    results = {}
-    for name in names:
-        print(f"  {name}...", end="", flush=True, file=sys.stderr)
-        try:
-            r = stats(run(name, sets.get(name, {}), a, data)["times"], a.warmup)
-        except Exception as e: # one plot failing (rpps missing...) does not stop the others
-            r = {"error": f"{type(e).__name__}: {e}"}
-        results[name] = r
-        print(f" {r['median'] * 1e3:.2f} ms" if "median" in r else f" {r['error']}", file=sys.stderr)
+    passes = []
+    for n in range(max(1, a.runs)):
+        results = {}
+        for name in names:
+            print(f"  {name}...", end="", flush=True, file=sys.stderr)
+            try:
+                r = stats(run(name, sets.get(name, {}), a, data)["times"], a.warmup)
+            except Exception as e: # one plot failing (rpps missing...) does not stop the others
+                r = {"error": f"{type(e).__name__}: {e}"}
+            results[name] = r
+            print(f" {r['median'] * 1e3:.2f} ms" if "median" in r else f" {r['error']}", file=sys.stderr)
+        passes.append(results)
+    results = passes[len(passes) // 2]
+    if len(passes) > 1: # the median ratio to the PSD of the same pass, on the median PSD time
+        ref_ms = statistics.median(p_[REFERENCE]["median"] for p_ in passes)
+        for name, r in results.items():
+            ratios = [p_[name]["median"] / p_[REFERENCE]["median"] for p_ in passes if "median" in p_.get(name, {}) and "median" in p_[REFERENCE]]
+            if "median" in r and ratios:
+                r["median"] = statistics.median(ratios) * ref_ms
+                r["spread"] = (max(ratios) - min(ratios)) / statistics.median(ratios)
+        results[REFERENCE]["median"] = ref_ms
     ref = results[REFERENCE]["median"]
 
     rows = []
@@ -143,7 +162,7 @@ def main():
             continue
         cost = r["median"] / ref
         r["declared"] = declared
-        off = declared is not None and not 0.5 <= cost / max(declared, 1e-9) <= 2.0
+        off = declared is not None and not PLOTS.get(name).NEEDS_RADIO and not 0.5 <= cost / max(declared, 1e-9) <= 2.0 # (a radio's plot has no capture to time: its cost is its draw)
         if off:
             stale.append(name)
         rows.append([name, f"{cost:.2f}", "-" if declared is None else f"{declared:g}{' !' if off else ''}", f"{r['median'] * 1e3:.2f}",
@@ -172,11 +191,15 @@ def main():
         mrows.sort(key=lambda r: -float(r[1]) if r[1] != "-" else 1e9)
         print(table(mrows, ["Marker", "+ x PSD", "+ ms", "PSD with it, ms"]))
 
-    if a.json:
-        out = {"config": {"fs": a.fs, "nfft": a.nfft, "overlap": a.overlap, "block": a.block, "blocks": a.blocks, "warmup": a.warmup},
-               "reference": {"plot": REFERENCE, "median": ref}, "plots": results, "markers": marks}
-        pathlib.Path(a.json).write_text(json.dumps(out, indent=2))
-        print(f"\nwrote {a.json}", file=sys.stderr)
+    rec = Record("plots")
+    rec.add(f"{REFERENCE} ms", ref * 1e3, "ms", better="lower")
+    for name, r in results.items():
+        if name != REFERENCE: # one that failed has no value: --check counts that as worse
+            rec.add(f"{name} x PSD", r["median"] / ref if "median" in r else None, "x", better="lower")
+    for kind, m in marks.items():
+        if "extra" in m:
+            rec.add(f"marker {kind}", m["extra"] / ref, "x PSD", better="lower", tol=0.5) # (near zero and noisy: absolute)
+    return finish(a, rec)
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

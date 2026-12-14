@@ -11,8 +11,9 @@ Trees are kept normal (`normalize`): no split with one child, no split inside a 
 summing to 1. Leaves are compared with ==, the plot ids of a tree are unique. A split is addressed by its path, the
 child indexes from the root ([] is the root, [1] its second child).
 """
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from typing import TypeGuard
 
 DIRS = ("h", "v")
 EDGES = {"left": ("h", 0), "right": ("h", 1), "above": ("v", 0), "below": ("v", 1)} # where -> (direction, after)
@@ -27,7 +28,7 @@ class Split:
         if not self.sizes and self.children:
             self.sizes = [1 / len(self.children)] * len(self.children)
 
-def is_split(node) -> bool:
+def is_split(node) -> TypeGuard["Split"]:
     return isinstance(node, Split)
 
 def leaves(node) -> list:
@@ -145,7 +146,7 @@ def check_sizes(sizes, n: int) -> list[float]:
     total = sum(out)
     return [s / total for s in out]
 
-def splits(node, path=()):
+def splits(node, path=()) -> Iterator[tuple[list[int], "Split"]]:
     """(path, Split) of every split, outer first"""
     if is_split(node):
         yield list(path), node

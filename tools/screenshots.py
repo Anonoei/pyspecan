@@ -63,6 +63,14 @@ SCENES = [
     Scene("picker", "web", ["PSD marker=signals", "Spectrogram max_count=40"], steps=20, menu="Eye Diagram"),
     Scene("time", "web", ["Scope trig_mode=auto", "Frequency vs Time", None, "IQ Density", "Power vs Time"], steps=6),
     Scene("3d", "web", ["3D Spectrogram", "IQ 3D", None, "Surface Spectrogram cmap=hot max_count=32", "Occupancy"], steps=34, turn=2),
+    Scene("views", "web", ["Spectrogram Slices cut_freq=-420k max_count=30", "Decay Spectrogram decay=30 max_count=30", None, "Occupancy Map max_count=30", "Peak Track", None,
+                           "Delta Spectrogram max_count=30", "Cepstrum"], steps=40),
+    Scene("quality", "web", ["IQ Quality", "Channel Occupancy", None, "Floor Trend", "Modulation Map", None, "Spur Finder", "Spectral Kurtosis"],
+          steps=40),
+    Scene("meters", "web", ["Frequency Counter", "Power Meter", None, "Lock-in", "Frequency Stability", None, "Phase Noise", "Spectral Kurtosis"],
+          steps=40),
+    Scene("cameras", "web", ["3D Spectrogram camera=waterfall ridge=on", "3D Spectrogram camera=side", None,
+                             "Surface Spectrogram camera=top cmap=hot max_count=32", "3D Spectrogram camera=front plane=-60"], steps=34),
     Scene("dsp", "web", ["PSD marker=signals", "Constellation", None, "Eye Diagram", "Network Analyzer"], steps=6, args=DSP, dsp=True),
     Scene("vsa", "web", ["3D Constellation", "Error Vector", None, "Impulse Response", "Cyclic Spectrum"], steps=6, args=DSP, dsp=True),
     Scene("bursts", "web", ["PSD trig_mode=gated vbw=0 t1_mode=average marker=signals", "Waveform ID", None, "Bursts", "Hopping"],
@@ -73,6 +81,8 @@ SCENES = [
     Scene("spectrum", "tk", ["PSD marker=peak marker=obw:freq=150k,span=100k", "Spectrogram max_count=40", None,
                              "Persistence show_max=on", "3D Spectrogram"], steps=30),
     Scene("dsp", "tk", ["PSD marker=signals", "Constellation", None, "Eye Diagram", "Error Vector"], steps=6, args=DSP, dsp=True),
+    Scene("views", "cui", ["Spectrogram Slices cut_freq=-420k max_count=20", "Peak Track", None, "Cepstrum", "Occupancy Map max_count=20"],
+          steps=26, size=(150, 60)),
     Scene("spectrum", "cui", ["PSD marker=peak", "Spectrogram max_count=24"], steps=26, size=(150, 48)),
 ]
 

@@ -1,11 +1,13 @@
 """What pyspecan takes from pysdrlib 0.5: file formats and SigMF, a live radio's RxMeta (lost and skipped samples),
 recording, and sweeping. Live parts run against pysdrlib's simulated radio"""
+import dataclasses
+import functools
 import time
 
 import numpy as np
 import pysdrlib
 import pytest
-from pysdrlib import FileSink, RxMeta
+from pysdrlib import FileSink, RxMeta, err
 
 from pyspecan.config import Sink
 from pyspecan.controller.base import Controller
@@ -30,7 +32,7 @@ def test_the_format_comes_from_the_extension(tmp_path):
     x = tones()
     (x * 100).astype(np.complex64).view(np.float32).astype(np.int16).tofile(tmp_path / "c.cs16") # int16 I, Q
     sink = GetModel(Sink.FILE)(path=str(tmp_path / "c.cs16"), Fs="1M", nfft=256).sink
-    assert sink.get_fmt().name == "ci16t" and sink.max_samp == len(x) and not sink.note
+    assert sink.get_fmt().name == "ci16" and sink.max_samp == len(x) and not sink.note
     x.tofile(tmp_path / "c.cfile")
     sink.set_path(tmp_path / "c.cfile") # each file its own format
     assert sink.get_fmt().name == "cf32" and sink.max_samp == len(x)
@@ -48,9 +50,9 @@ def test_a_format_given_holds_for_every_file(tmp_path):
     tones().tofile(tmp_path / "a.cs16") # its name says ci16, it is really cf32
     sink = GetModel(Sink.FILE)(path=str(tmp_path / "a.cs16"), fmt="cf32", Fs="1M", nfft=256).sink
     assert sink.get_fmt().name == "cf32"
-    sink.set_fmt("ci8t")
+    sink.set_fmt("ci8")
     sink.set_path(tmp_path / "a.cs16")
-    assert sink.get_fmt().name == "ci8t"
+    assert sink.get_fmt().name == "ci8"
 
 def _sigmf(tmp_path, rate=2e6, freq=433.92e6):
     with FileSink(tmp_path / "rec.sigmf", rate=rate, freq=freq) as out:
@@ -130,12 +132,35 @@ def test_a_radio_that_is_gone_says_so(radio):
     with pytest.raises(ConnectionError, match="gone"):
         radio.sink.next(256)
 
-def test_a_spectrum_mirrored_by_the_chain_is_turned_back(radio):
+def test_a_spectrum_mirrored_by_the_chain_is_turned_back_by_pysdrlib(radio):
     sink = radio.sink
-    x = np.exp(2j*np.pi*0.1*np.arange(1000)).astype(np.complex64)
-    sink.dev.read = lambda count, **kw: (x[:count].copy(), RxMeta(index=0, count=count, freq=100e6, rate=1e6))
-    sink.inverted, sink.dc_block = True, False
-    assert sink.next(1000) and np.allclose(sink.samples, x.conj())
+    assert sink.dev.spectrum_inversion # pysdrlib's read conjugates where the chain mirrors (none on the sim: nothing done)
+    assert not sink.inverted() and not sink.status()["inverted"]
+
+def test_auto_is_the_first_antenna_and_the_default(radio, monkeypatch):
+    sink = radio.sink
+    picked = []
+    def info(channel=0, auto=False): # pysdrlib's rows of a two port radio
+        by = not picked or picked[-1] == "auto"
+        rows = [{"port": p, "label": p, "antenna": None, "inverted": False, "selected": not by and picked[-1] == p} for p in ("TX/RX", "RX2")]
+        return ([{"port": "auto", "label": "auto", "antenna": None, "inverted": False, "selected": by}] if auto else []) + rows
+    monkeypatch.setattr(sink.dev, "rx_antenna_info", info)
+    monkeypatch.setattr(sink.dev, "get_rx_antenna", lambda channel=0: "RX2")
+    monkeypatch.setattr(sink.dev, "set_rx_antenna", lambda name, channel=0: picked.append(name))
+    monkeypatch.setattr(sink.dev, "is_rx_antenna_auto", lambda channel=0: not picked or picked[-1] == "auto")
+    first, *rest = sink.antennas()
+    assert first["port"] == "auto" and first["selected"] and first["label"] == "auto (RX2)" and not any(a["selected"] for a in rest)
+    sink.set_antenna("TX/RX")
+    assert picked == ["TX/RX"] and not sink.antennas()[0]["selected"] and sink.antennas()[1]["selected"] # a port picked stays picked
+    sink.set_option("antenna", "auto") # the control goes through the sink, which knows it is auto again
+    assert picked[-1] == "auto" and sink.antennas()[0]["selected"]
+
+def test_the_views_follow_an_antenna_port_switched_on_a_retune(radio):
+    sink = radio.sink
+    switched = pysdrlib.base.stream.Event(offset=0, kind="antenna", value="RX2")
+    scripted(sink, [RxMeta(index=0, count=256, freq=100e6, rate=1e6), RxMeta(index=256, count=256, freq=100e6, rate=1e6, events=(switched,))])
+    assert sink.next(256) and not sink.take_changed()
+    assert sink.next(256) and sink.take_changed() and not sink.take_changed()
 
 # --- recording --- #
 def test_recording_keeps_every_sample_and_the_tuning(radio, tmp_path):
@@ -176,7 +201,7 @@ def test_a_path_with_a_format_records_that_format(radio, tmp_path):
         sink.next(256)
     n = sink.recorder.count
     sink.stop_record()
-    assert path.endswith("x.cs16") and pysdrlib.File(path).max_samp == n and pysdrlib.File(path).fmt.name == "ci16t"
+    assert path.endswith("x.cs16") and pysdrlib.File(path).max_samp == n and pysdrlib.File(path).fmt.name == "ci16"
 
 def test_a_failing_recording_stops_and_says_why_without_stopping_the_display(radio, tmp_path):
     sink = radio.sink
@@ -291,8 +316,11 @@ def test_the_sweep_plan_tiles_the_span_on_one_grid():
     centers, keep = plan(88e6, 108e6, 1e6, 1024)
     df = 1e6 / 1024
     assert keep % 2 == 0 and keep <= 0.8 * 1024
-    assert np.allclose(np.diff(centers), keep * df) # each step starts where the last one's kept bins end
+    assert np.allclose(np.diff(centers)[:-1], keep * df) # each step starts where the last one's kept bins end
     assert centers[0] - keep * df / 2 == 88e6 and centers[-1] + keep * df / 2 >= 108e6
+    assert 108e6 - df < centers[-1] <= 108e6 # the last step is not tuned beyond the span: it overlaps the one before
+    centers, _ = plan(100e6, 100.1e6, 1e6, 1024) # narrower than half a step
+    assert len(centers) == 1 and 100e6 < centers[0] <= 100.1e6
     with pytest.raises(ValueError):
         plan(108e6, 88e6, 1e6, 1024)
 
@@ -310,6 +338,7 @@ def test_the_sweep_finds_a_carrier_outside_the_tuned_span_and_tunes_back(tone_ra
     c = Recorder(tone_radio, nfft=1024)
     assert "Sweep" in c.plot_types
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.set_plot(pid, "start", "98M")
     c.set_plot(pid, "stop", "104M")
     c.step()
@@ -332,6 +361,7 @@ def test_a_sweep_is_not_offered_for_a_file_and_says_why_without_control(tmp_path
     assert "Sweep" not in Recorder(GetModel(Sink.FILE)(**kw), **kw).plot_types
     c = Recorder(tone_radio, nfft=1024)
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     tone_radio.sink.start_record(tmp_path / "r.sigmf") # a sweep would retune the radio under the recording
     c.step()
     assert "recording" in dict(c.latest[pid].readout)["Sweep"]
@@ -391,6 +421,7 @@ def test_segments_parse_and_say_what_is_wrong():
 def test_a_segmented_sweep_measures_each_range_with_its_own_resolution(tone_radio):
     c = Recorder(tone_radio, nfft=1024)
     pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     c.set_plot(pid, "segments", "98M-99M:2k:2;101M-102M:8k:2")
     c.step()
     plot = c.plots.get(pid)
@@ -419,6 +450,7 @@ def test_an_emi_scan_sweeps_cispr_bands_and_measures_its_peaks_with_detectors(to
     c = Recorder(tone_radio, nfft=1024)
     assert "EMI Scan" in c.plot_types
     pid = c.add_plot("EMI Scan")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
     for key, value in (("segments", "98M-103M:cispr-cd"), ("unit", "dBuV"), ("dwell", "100"), ("peaks", 2),
                        ("limit", "CISPR 32 B conducted QP"), ("margin", -6.0)):
         c.set_plot(pid, key, value)
@@ -457,3 +489,488 @@ def test_an_unwatched_local_radio_stops_streaming_and_starts_again(tone_radio):
     c.watch_idle()
     assert not c.idled and tone_radio.sink.dev.state["rx"] and not c.message
     assert c.tick() # blocks again
+
+# --- the radio's limits (the sim tunes 1 Hz to 10 GHz) --- #
+def test_a_frequency_the_radio_cannot_tune_is_refused_and_nothing_moves(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    with pytest.raises(pysdrlib.err.InvalidValue):
+        c.setting("cf", "20G")
+    assert c.sink.get_cf() == 100e6
+    with pytest.raises(ValueError, match="--cf"):
+        GetModel(Sink.LIVE)(device="sim", cf="20G", nfft=1024)
+
+def test_a_radio_chosen_later_that_cannot_reach_the_frequency_keeps_its_own(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    c.sink.adopt(cf=20e9) # as if the radio before this one went there
+    c.setting("device", "sim")
+    assert c.sink.get_cf() < 10e9 and "keeps its own center frequency" in c.message
+
+def test_a_sweep_stops_where_the_radio_does(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    c.setting("cf", "9999M")
+    pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
+    c.step()
+    plot = c.plots.get(pid)
+    assert plot.span() == (9999e6 - 2.5e6, 10e9) # blank ends
+    freqs = plot.bin_freqs(len(plot.last))
+    assert freqs[-1] <= 10e9 and np.allclose(np.diff(freqs), 1e6 / 1024) # the overlapping last step joins on the grid
+
+def test_a_gain_the_radio_changed_by_itself_is_followed(radio):
+    import dataclasses
+    from types import SimpleNamespace
+    sink = radio.sink
+    real = sink.dev.read
+    def read(*a, **kw):
+        x, meta = real(*a, **kw)
+        return x, dataclasses.replace(meta, events=(SimpleNamespace(kind="gain"),))
+    sink.status() # the controls are cached
+    sink.dev.set_rx_gain(0.25)
+    sink.dev.read = read
+    assert sink.next(1024)
+    assert sink.take_changed() and not sink.take_changed()
+    assert sink.get_rx() == pytest.approx(0.25, abs=0.05)
+    assert float(next(o for o in sink.status()["options"] if o["key"] == "gain")["value"]) == pytest.approx(0.25, abs=0.05)
+
+def test_a_retune_asks_the_radio_for_its_gain_again(radio):
+    sink = radio.sink
+    sink.status()
+    sink.dev.set_rx_gain(0.25)
+    radio.set_cf("150M")
+    assert sink.get_rx() == pytest.approx(0.25, abs=0.05) and sink._opts is None
+
+def test_a_sweep_says_which_steps_clipped(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    pid = c.add_plot("Sweep")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
+    c.set_plot(pid, "start", "98M")
+    c.set_plot(pid, "stop", "104M")
+    c.step()
+    assert "Clipping" not in dict(c.latest[pid].readout)
+    tone_radio.sink.dev.tones = [{"freq": 101.2e6, "level": 3}] # over full scale: the steps that hear it clip
+    c.step()
+    assert "lower the gain" in dict(c.latest[pid].readout)["Clipping"]
+    for offset in (0.0, 250e3): # also with the samples shifted back
+        tone_radio.sink.sweep([101.1e6], 4096, offset) # not on the carrier: DC correction would remove it
+        assert tone_radio.sink.swept_clipped
+        tone_radio.sink.sweep([99e6], 4096, offset)
+        assert not tone_radio.sink.swept_clipped
+
+# --- 0.9.0 regressions --- #
+def test_a_rate_change_keeps_the_center_panned_to(monkeypatch):
+    sim = pytest.importorskip("pysdrlib.sim.sim")
+    from pysdrlib.base.caps import Range
+    caps = sim.Sim.caps.fget
+    # a radio that makes low rates with its DDC, which is what a pan moves
+    monkeypatch.setattr(sim.Sim, "caps", property(lambda self: dataclasses.replace(caps(self), rates=[Range(2e6, 20e6)])))
+    sink = GetModel(Sink.LIVE)(device="sim", Fs="250k", cf="100M", nfft=256).sink
+    try:
+        sink.set_cf(100.6e6)
+        assert sink.dev.get_rx_offset() == pytest.approx(600e3) # panned, not retuned
+        sink.set_fs(1e6) # the DDC reaches less far at this rate
+        assert sink.get_cf() == pytest.approx(100.6e6) and sink.dev.get_rx_freq() == pytest.approx(100.6e6)
+    finally:
+        sink.close()
+
+def test_a_watched_radio_somebody_else_took_is_still_closed(radio, monkeypatch):
+    sink, closed = radio.sink, []
+    class Taken:
+        is_controller = False
+        state = {"rx": False}
+        def claim(self):
+            raise pysdrlib.err.Busy("somebody has it")
+        def close(self):
+            closed.append(True)
+    sink.dev.close()
+    monkeypatch.setattr(sink, "dev", Taken())
+    monkeypatch.setattr(sink, "remote", True)
+    monkeypatch.setattr(sink, "hosted", False)
+    sink.close()
+    assert closed == [True]
+
+def test_gapless_reads_what_queued_up_and_shows_all_of_it():
+    m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, gapless=True)
+    try:
+        sink = m.sink
+        seen = []
+        def read(count, timeout=None, meta=False, latest=False, **kw):
+            seen.append((count, latest))
+            return np.ones(count, np.complex64), RxMeta(index=sum(c for c, _ in seen[:-1]), count=count, freq=100e6, rate=1e6)
+        sink.dev.read = read
+        sink.dev.wait_available = lambda *a, **k: 100_000
+        assert sink.next(1000)
+        assert seen[0][0] == 100_000 and seen[0][1] is False and len(sink.samples) == 100_000 and sink.skipped == 0
+        sink.dev.wait_available = lambda *a, **k: 10_000_000
+        assert sink.next(1000) and seen[1][0] == int(sink.GAPLESS_READ_S * 1e6) # capped: the rest waits for the next read
+        assert sink.contiguous and sink.live_status()["gapless"] is True
+    finally:
+        m.sink.close()
+
+def test_not_gapless_reads_the_newest(radio):
+    sink = radio.sink
+    got = []
+    def read(count, timeout=None, meta=False, latest=False, **kw):
+        got.append(latest)
+        return np.ones(count, np.complex64), RxMeta(index=0, count=count, freq=100e6, rate=1e6)
+    sink.dev.read = read
+    assert sink.next(1000) and got == [True] and not sink.gapless
+
+def test_a_stimulus_is_pysdrlibs_and_only_with_allow_tx(radio, monkeypatch):
+    """pysdrlib times the burst and restarts the stream: pyspecan says whether it may transmit, and on which channel"""
+    sink, asked = radio.sink, []
+    def stimulate(burst, **kwargs):
+        asked.append(kwargs)
+        return np.zeros(len(burst) + 10, np.complex64), RxMeta(index=0, count=len(burst) + 10, freq=100e6, rate=1e6)
+    monkeypatch.setattr(sink.dev, "stimulate", stimulate)
+    monkeypatch.setitem(sink.dev.caps.channels, "tx", 1)
+    with pytest.raises(ValueError, match="--allow-tx"):
+        sink.stimulate(np.ones(1000, np.complex64))
+    assert not asked
+    sink.allow_tx, sink._next_index = True, 5
+    assert sink.can_transmit()
+    x, meta = sink.stimulate(np.ones(1000, np.complex64), clean=True)
+    assert len(x) == meta.count and asked == [{"tail": 0.01, "timeout": None, "clean": True, "channel": sink.channel}]
+    assert sink._next_index is None
+
+def test_a_rate_the_radio_cannot_keep_up_with_is_warned_of(radio, caplog):
+    sink = radio.sink
+    assert sink.max_rate() == sink.dev.caps.max_rate(1) and not sink.rate_warning()
+    sink.dev.caps.reliable_rate = 500e3 # (what an RTL-SDR declares: it loses samples above)
+    assert sink.max_rate() == 500e3 and "expected to lose samples" in sink.rate_warning()
+    assert sink.live_status()["rate_warning"] == sink.rate_warning()
+    with caplog.at_level("WARNING"):
+        sink.set_fs(400e3)
+        assert not sink.rate_warning() and not caplog.records
+        sink.set_fs(1e6)
+    assert "expected to lose samples" in caplog.text
+
+def test_the_radios_own_account_of_itself_is_in_its_status(radio):
+    status = radio.sink.status()
+    assert status["hardware"]["rx_freq"] == 100e6 and "reference locked" in status["hardware_text"]
+    assert status["max_rate"] == radio.sink.dev.caps.max_rate(1)
+
+def test_tracking_headroom_is_kept_across_gain_modes(radio):
+    sink = radio.sink
+    assert any(o["key"] == "headroom_db" for o in sink.options())
+    sink.set_option("headroom_db", "3")
+    assert sink.dev.get_rx_gain_headroom(0) == 3.0
+    sink.set_option("gain_mode", "track")
+    assert sink.dev.get_rx_gain_mode(0) == "track" and sink.dev._trackers[0].headroom_db == 3.0
+    sink.set_option("headroom_db", "")
+    assert sink.dev.get_rx_gain_headroom(0) is None and sink.dev._trackers[0].headroom_db is None
+
+def _steady(test):
+    """A burst through the simulated air needs a computer that keeps up: on a loaded one (a shared CI runner) pysdrlib's sim
+    refuses a timed start as late, or starts the read 0.1 s or so off without saying. Tried again, the checks as they are"""
+    @functools.wraps(test)
+    def run(*args, **kwargs):
+        for left in range(4, -1, -1):
+            try:
+                return test(*args, **kwargs)
+            except (AssertionError, IndexError, err.Late):
+                if not left:
+                    raise
+                time.sleep(1.0)
+    return run
+
+@_steady
+def test_the_network_plot_through_a_simulated_radio_on_the_air():
+    """pysdrlib's air: the sim transmits into it and hears itself, so the whole path (stimulus, capture, alignment, transfer)
+    runs, and the air's link is the device between: its loss is the gain read back. (Untimed on the wall clock the delay moves by
+    milliseconds from one shot to the next, so a delay or a reflection against calibration is not tested here: timed transmit is)"""
+    from pyspecan.plots import PLOTS, Source
+    m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, allow_tx=True, arg=[f"air=pyspecan-test-{id(object())}", "transmit=true"])
+    try:
+        air = m.sink.dev.air
+        src = Source(m)
+        assert src.can_transmit()
+        p = PLOTS.get("Network")(src, transmit=True, duration=4.0, tail=300.0) # the sim hears the air 100 ms late
+        gains = []
+        for loss in (0.0, 6.0206):
+            air.loss_db = loss
+            frame = p.update()
+            r = dict(frame.readout)
+            assert "Gain" in r, r
+            assert float(r["Coherence"].split()[0]) > 0.9
+            gains.append(float(r["Gain"].split()[0]))
+        assert gains[0] - gains[1] == pytest.approx(6.02, abs=0.3)
+        frame.to_dict()
+    finally:
+        m.sink.close()
+
+def _timed_sim(name):
+    m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, allow_tx=True, arg=[f"air={name}-{id(object())}", "transmit=true"])
+    if not m.sink.dev.caps.timed_tx:
+        m.sink.close()
+        pytest.skip("this pysdrlib's sim can't transmit at a time (it needs its timed transmit on an air)")
+    return m
+
+@_steady
+def test_a_timed_stimulus_comes_back_after_the_same_delay_every_time():
+    from pyspecan.measure import network
+    m = _timed_sim("timed")
+    try:
+        sink, burst = m.sink, network.chirp(4096, -4e5, 4e5, 1e6) * np.float32(0.1)
+        lags = []
+        for delay in (0.0, 0.0, 20e-6, 20e-6):
+            sink.dev.air.delay = delay
+            x, _ = sink.stimulate(burst, 0.2)
+            lags.append(network.delay(burst, x, 1e6)[0])
+        assert lags[0] == pytest.approx(lags[1], abs=1e-9) and lags[2] == pytest.approx(lags[3], abs=1e-9)
+        assert lags[2] - lags[0] == pytest.approx(20e-6, abs=1e-6) # the air's delay, to a fraction of a sample
+    finally:
+        m.sink.close()
+
+@_steady
+def test_a_reflection_is_found_at_its_distance_through_a_simulated_air():
+    """Short, open and load are the air's phase and loss; the device is a loss and a further delay: a TDR on the simulated link"""
+    from pyspecan.plots import PLOTS, Source
+    m = _timed_sim("tdr")
+    try:
+        air, src = m.sink.dev.air, Source(m)
+        vf, extra = 0.66, 4e-6
+        p = PLOTS.get("Network")(src, transmit=True, duration=4.0, tail=250.0, mode="S11 reflection", vf=vf)
+        for std, phase, loss in (("short", np.pi, 0.0), ("open", 0.0, 0.0), ("load", 0.0, 120.0)):
+            air.phase, air.loss_db, air.delay = phase, loss, 0.0
+            p.set("standard", std)
+            p.update()
+        air.phase, air.loss_db, air.delay = 0.0, 20 * np.log10(1 / 0.3), extra
+        p.set("standard", "measure")
+        r = dict(p.update().readout)
+        assert r["Calibration"] == "short, open and load"
+        magnitude, where = r["Reflection 1"].split(" at ")
+        assert float(magnitude) == pytest.approx(0.3, abs=0.05)
+        assert float(where.split()[0]) == pytest.approx(vf * 299_792_458.0 * extra / 2, abs=15)
+    finally:
+        m.sink.close()
+
+@_steady
+def test_the_loopback_tests_through_a_simulated_air():
+    from pyspecan.plots import PLOTS, Source
+    m = _timed_sim("loop")
+    try:
+        air, src = m.sink.dev.air, Source(m)
+        air.loss_db = 6.0206
+        p = PLOTS.get("Loopback")(src, transmit=True, tail=250.0, steps=7)
+        assert "press Run" in dict(p.update().readout)["Loopback"]
+        p.act("run")
+        r = dict(p.update().readout)
+        assert float(r["Gain"].split()[0]) == pytest.approx(-6.02, abs=0.5) and float(r["Flatness"].split()[0]) < 1.0
+        p.set("test", "linearity"); p.set("amplitude", 0.5); p.set("range", 20.0)
+        p.act("run")
+        frame = p.update()
+        r = dict(frame.readout)
+        assert float(r["Small signal gain"].split()[0]) == pytest.approx(-6.02, abs=0.5)
+        assert len(frame.axes) == 2 and "not reached" in r["1 dB compression"] # a linear sim does not compress
+        p.set("test", "image")
+        p.act("run")
+        r = dict(p.update().readout)
+        assert "Image" in r and float(r["LO leakage"].split()[0]) < -20
+        frame.to_dict()
+    finally:
+        m.sink.close()
+
+def test_the_loopback_run_needs_transmit_on(radio):
+    from pyspecan.plots import PLOTS, Source
+    p = PLOTS.get("Loopback")(Source(radio))
+    with pytest.raises(ValueError, match="transmit"):
+        p.act("run")
+
+@_steady
+def test_network_single_capture_holds_the_capture_and_gates_and_marks_the_reflection():
+    from pyspecan.plots import PLOTS, Source
+    m = _timed_sim("hold")
+    try:
+        air, src = m.sink.dev.air, Source(m)
+        vf, extra = 0.66, 4e-6
+        p = PLOTS.get("Network")(src, transmit=True, duration=4.0, tail=250.0, mode="S11 reflection", vf=vf, continuous=False)
+        assert "press Capture" in dict(p.update().readout)["Network"]
+        for std, phase, loss in (("short", np.pi, 0.0), ("open", 0.0, 0.0), ("load", 0.0, 120.0)):
+            air.phase, air.loss_db, air.delay = phase, loss, 0.0
+            p.set("standard", std)
+            p.act("capture")
+            p.update()
+        air.phase, air.loss_db, air.delay = 0.0, 20 * np.log10(1 / 0.3), extra
+        p.set("standard", "measure")
+        p.act("capture")
+        frame = p.update()
+        r = dict(frame.readout)
+        assert r["Calibration"] == "short, open and load" and frame.axes[0].markers[0].label == "1"
+        air.loss_db = 40.0 # held: another update does not transmit again
+        again = dict(p.update().readout)
+        assert again["Reflection 1"] == r["Reflection 1"]
+        d = float(r["Reflection 1"].split(" at ")[1].split()[0])
+        p.set("gate_start", d + 100.0); p.set("gate_stop", d + 200.0) # a gate away from the reflection
+        gated = p.update()
+        assert "Gate" in dict(gated.readout) and gated.axes[0].bands
+        p.set("mode", "S11 Smith chart")
+        smith = p.update()
+        assert [mk.label for mk in smith.axes[0].markers] == ["start", "mid", "end"]
+    finally:
+        m.sink.close()
+
+def test_two_simulated_radios_start_together_and_feed_the_cross_plots():
+    from pyspecan.plots import Source
+    m = GetModel(Sink.LIVE)(device="sim", device_b="sim", Fs="1M", cf="100M", nfft=256, arg=[f"air=pyspecan-pair-{id(object())}"])
+    try:
+        sink = m.sink
+        if sink.group is None:
+            pytest.skip("this pysdrlib has no RxGroup")
+        assert sink.group.start_time is not None and sink.dev_b is not sink.dev
+        src = Source(m)
+        for _ in range(3):
+            assert sink.next(4096)
+        a, b = np.asarray(sink.samples), np.asarray(sink.samples_b)
+        assert len(a) == len(b) == 4096 and src.paired and not sink.note
+        sink.set_cf(101e6) # both follow: the stream starts again together, and goes on
+        assert sink.next(4096) and len(sink.samples_b) == 4096 and sink.group.start_time is not None
+        assert abs(sink.dev_b.get_rx_freq(channel=0) - sink.dev.get_rx_freq(channel=0)) < 1
+    finally:
+        m.sink.close()
+    assert m.sink.dev_b is None and m.sink.group is None
+
+def test_device_b_takes_channel_zero_only():
+    with pytest.raises(ValueError, match="device-b"):
+        GetModel(Sink.LIVE)(device="sim", device_b="sim", pair=1, Fs="1M", cf="100M", nfft=256)
+
+def test_phase_noise_cross_takes_two_radios():
+    from pyspecan.plots import PLOTS, Source
+    m = GetModel(Sink.LIVE)(device="sim", device_b="sim", Fs="1M", cf="100M", nfft=256, arg=[f"air=pyspecan-pn-{id(object())}"])
+    try:
+        src = Source(m)
+        assert m.sink.next(16384)
+        p = PLOTS.get("Phase Noise")(src, method="cross")
+        assert "needs" not in str(dict(p.update().readout).get("Cross", ""))
+    finally:
+        m.sink.close()
+
+def test_the_sink_hears_the_radios_events_instead_of_asking(monkeypatch):
+    from pysdrlib.base import settings as psettings
+    monkeypatch.setattr(psettings.events, "LOCK_CHECK", 0.0)
+    m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256)
+    sink = m.sink
+    try:
+        assert sink.next(4096) and sink._listening == [sink.dev]
+        sink.dev.overload(0.5)
+        assert sink.next(4096) and sink.overloads == 1
+        sink.dev.set_locked(ref=False)
+        sink.next(4096), sink.next(4096)
+        assert "ref" in sink.live_status()["unlocked"] and "lost its lock" in sink.note
+        sink.dev.set_locked(ref=True)
+        sink.next(4096), sink.next(4096)
+        st = sink.live_status()
+        assert st["unlocked"] == "" and sink.note == "" and st["overloads"] == 1
+        assert {e["kind"] for e in st["events"]} >= {"unlocked", "locked"}
+    finally:
+        sink.close()
+    assert sink._listening == []
+
+def test_servers_that_announce_themselves_reach_the_radio_list(monkeypatch):
+    from pysdrlib.remote import discovery
+    from pysdrlib.targets import Radio
+    heard, asked, closed = [], [], []
+    class Announcing: # zeroconf's stand-in: says what `heard` holds
+        def __init__(self, on_change=None):
+            pass
+        def servers(self, all_versions=False, errors=None):
+            return [{"address": a} for a in heard]
+        def close(self):
+            closed.append(True)
+    def discover(servers=(), **kwargs):
+        asked[:] = servers
+        return [Radio("A radio", f"{s}/sim", "new", "sim", "1", s) for s in servers]
+    monkeypatch.setattr(discovery, "Browser", Announcing)
+    monkeypatch.setattr(pysdrlib.targets, "discover", discover)
+    sink = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, browse=True, no_local=True).sink
+    try:
+        assert sink._radio_watch.wait(5) and sink.radios()[:-1] == [] # listening before anyone asks; none yet
+        before = sink.live_status()["radios_seen"]
+        heard.append("tcp://10.0.0.5:5555")
+        sink._radio_watch.refresh()
+        assert sink.live_status()["radios_seen"] > before
+        assert [r["target"] for r in sink.radios()[:-1]] == ["tcp://10.0.0.5:5555/sim"]
+        sink.servers = ["tcp://10.0.0.6:5555"] # the servers known changed: the same browser asks them too
+        watch = sink._radio_watch
+        assert len(sink.radios()[:-1]) == 2 and sink._radio_watch is watch
+    finally:
+        sink.close()
+    assert closed and sink._radio_watch is None
+
+def test_the_console_says_when_the_servers_changed_until_radios_lists_them(radio, monkeypatch):
+    c = Recorder(radio, nfft=256)
+    sink = c.sink
+    assert "radios changed" not in " ".join(c.console_parts()) # what there was at the start is not news
+    monkeypatch.setattr(type(sink), "radios_seen", property(lambda self: 1)) # a server came
+    assert "radios changed" in " ".join(c.console_parts())
+    from pyspecan.controller.CUI.source_commands import SourceCommands
+    SourceCommands.cmd_radios(c, []) # the console's own command
+    assert "radios changed" not in " ".join(c.console_parts())
+
+
+def test_the_sweep_spectrogram_stacks_sweeps_into_a_waterfall(tone_radio):
+    c = Recorder(tone_radio, nfft=1024)
+    assert "Sweep Spectrogram" in c.plot_types
+    pid = c.add_plot("Sweep Spectrogram")
+    c.set_plot(pid, "steps", 64); c.set_plot(pid, "alternate", False)  # the whole sweep on a block, whatever else is shown
+    c.set_plot(pid, "start", "98M")
+    c.set_plot(pid, "stop", "104M")
+    c.set_plot(pid, "cols", 600)
+    c.step()
+    c.step()
+    frame = c.latest[pid]
+    ax = frame.axes[0]
+    assert ax.xmin == 98e6 and ax.xmax == 104e6 and ax.image is not None and ax.image.scroll
+    assert ax.image.data.shape == (1, 600) and not ax.image.clear and dict(frame.readout)["Steps"] == "8"
+    plot = c.plots.get(pid)
+    assert len(plot._rows) == 2 and plot._dt and plot._dt > 0 # a row a sweep, timed on the clock
+    peak = 98e6 + (np.argmax(np.asarray(plot._rows[-1], dtype=float)) + 0.5) * 6e6 / 600
+    assert abs(peak - 101.2e6) < 15e3 # the carrier outside the tuned span
+    assert tone_radio.sink.dev.get_rx_freq() == 100e6 # tuned back
+    frame.to_dict()
+    # a redraw of the same block sweeps no more and adds no row
+    c.latest.pop(pid, None)
+    plot.render()
+    assert len(plot._rows) == 2
+    c.set_plot(pid, "segments", "98M-99M:2k:2;101M-102M:8k:2")
+    c.step()
+    row = np.asarray(plot._rows[-1], dtype=float)
+    cols = len(row)
+    mid = row[int(cols * 0.40):int(cols * 0.60)] # 99.6 to 100.4 MHz: the gap between the segments
+    assert mid.max() == pytest.approx(mid.min()) and row.max() > mid.max() + 20 # the floor, under the carrier
+    plot.set("cols", 600)
+
+def test_the_sweep_spectrogram_says_why_it_cannot_sweep(tmp_path):
+    from conftest import FakeModel  # a source that is not a radio
+    from pyspecan.plots import PLOTS
+    from pyspecan.plots.source import Source
+    src = Source(FakeModel(fs=1e6, nfft=1024))
+    p = PLOTS.get("Sweep Spectrogram")(src, start="1M", stop="2M")
+    src.model.samples = np.zeros(4096, np.complex64)
+    src.tick()
+    f = p.update()
+    assert f is not None and "radio" in dict(f.readout)["Sweep"]
+
+def test_radios_that_lose_their_common_start_are_read_again(monkeypatch):
+    m = GetModel(Sink.LIVE)(device="sim", device_b="sim", Fs="1M", cf="100M", nfft=256, arg=[f"air=pyspecan-regroup-{id(object())}"])
+    try:
+        sink = m.sink
+        real, lost = sink.group.read, [True]
+        def read(*a, **k):
+            got = real(*a, **k)
+            return dataclasses.replace(got, ok=False) if lost and lost.pop() else got
+        monkeypatch.setattr(sink.group, "read", read)
+        assert sink.next(4096) and not lost and len(sink.samples) == 4096 # not False, which ends playback
+    finally:
+        m.sink.close()
+
+def test_a_long_block_shows_its_front_as_it_is_read():
+    model = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256)
+    sink = model.sink
+    seen = []
+    try:
+        assert sink.next(500_000, lambda x, share: seen.append((x, x.copy(), share)))
+        assert [round(share, 1) for _, _, share in seen] == [0.2, 0.4, 0.6, 0.8] and len(sink.samples) == 500_000
+        for x, then, share in seen: # each preview the front of the one block, not changed by what came after
+            assert np.shares_memory(x, seen[0][0]) and np.array_equal(x, then) and np.array_equal(x, sink.samples[:len(x)])
+    finally:
+        sink.close()

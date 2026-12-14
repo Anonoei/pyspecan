@@ -2,6 +2,7 @@
 import numpy as np
 
 from ....measure import units
+from ....utils import fft
 from ...base import About, plot
 from ...frame import BLUE, GREEN, IMAGE, LINE, Axis, Band, Frame, Image, Table, TableRow, fmt_time
 from ...parse import fmt_hz
@@ -17,7 +18,7 @@ def track_hops(x: np.ndarray, fs: float, nfft: int, snr_db: float):
     h = hopping.track(x, fs, nfft=nfft, snr_db=snr_db)
     hop = nfft // 2
     k = (len(x) - nfft) // hop + 1
-    S = np.abs(np.fft.fftshift(np.fft.fft(x[np.arange(nfft)[None, :] + hop * np.arange(max(k, 0))[:, None]] * np.hanning(nfft), axis=1), axes=1)) ** 2
+    S = np.abs(fft.framed(x, hop * np.arange(max(k, 0)), nfft, np.hanning(nfft))) ** 2
     return h, 10 * np.log10(np.maximum(S, units.FLOOR))
 
 
@@ -37,7 +38,7 @@ class Hopping(DSPPlot):
         use=("Measure a hopper's dwell time, hop rate and channel spacing",
              "Find the hop set (and the channels a hopper avoids)",
              "Tell hopping from a wideband signal"),
-        cost=8, # the tracking included (on its own thread)
+        cost=5.3, # the tracking included (on its own thread)
     )
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("nfft", "FFT size", "select", default="256", options=("64", "128", "256", "512", "1024", "2048"), reset=True,

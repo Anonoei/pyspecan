@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-MAX_HELD = 64 * 1024 * 1024 # samples held in memory (512 MB of complex64)
+from .. import settings
 
 
 class Snapshot(NamedTuple):
@@ -41,8 +41,8 @@ class Keeper:
         n = len(x)
         if not n:
             return False
-        refused = "" if self.seconds * fs <= MAX_HELD else (
-            f"{self.seconds:g} s at {fs:g} S/s is more than {MAX_HELD // 1_000_000} million samples to hold: keep less time or use a lower rate")
+        refused = "" if self.seconds * fs <= settings.keeper.MAX_HELD else (
+            f"{self.seconds:g} s at {fs:g} S/s is more than {settings.keeper.MAX_HELD // 1_000_000} million samples to hold: keep less time or use a lower rate")
         changed = refused != self.refused
         self.refused = refused
         if refused:
@@ -72,10 +72,11 @@ class Keeper:
 
     @staticmethod
     def write(snapshot, path, note: str | None = None) -> str:
-        """Write a `snapshot` to `path` (SigMF unless its extension names a format): returns the path of the samples"""
-        from pysdrlib import FileSink, Formats
+        """Write a `snapshot` to `path`: a SigMF recording, or the samples in the format its extension names with their SigMF
+        metadata beside them (cap.cu8 and cap.cu8.sigmf-meta). Returns the path of the samples"""
+        from pysdrlib import FileSink
         path = str(pathlib.Path(path).expanduser())
-        sink = FileSink(path, sigmf=Formats.from_extension(path) is None, scale=True, clip=True, rate=snapshot.fs, freq=snapshot.cf,
+        sink = FileSink(path, scale=True, clip=True, rate=snapshot.fs, freq=snapshot.cf,
                         description=note or f"the last {snapshot.seconds:.1f} s kept by pyspecan")
         sink.open()
         try:
