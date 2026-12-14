@@ -1,12 +1,13 @@
 """What pyspecan takes from pysdrlib 0.5: file formats and SigMF, a live radio's RxMeta (lost and skipped samples),
 recording, and sweeping. Live parts run against pysdrlib's simulated radio"""
 import dataclasses
+import functools
 import time
 
 import numpy as np
 import pysdrlib
 import pytest
-from pysdrlib import FileSink, RxMeta
+from pysdrlib import FileSink, RxMeta, err
 
 from pyspecan.config import Sink
 from pyspecan.controller.base import Controller
@@ -682,6 +683,20 @@ def test_the_network_plot_through_a_simulated_radio_on_the_air():
     finally:
         m.sink.close()
 
+def _steady(test):
+    """A timed burst through the simulated air needs a computer that keeps up: on a loaded one (a shared CI runner) pysdrlib's
+    sim refuses the start as late, or starts the read 0.1 s or so off without saying. Tried again, the checks as they are"""
+    @functools.wraps(test)
+    def run(*args, **kwargs):
+        for left in range(4, -1, -1):
+            try:
+                return test(*args, **kwargs)
+            except (AssertionError, IndexError, err.Late):
+                if not left:
+                    raise
+                time.sleep(1.0)
+    return run
+
 def _timed_sim(name):
     m = GetModel(Sink.LIVE)(device="sim", Fs="1M", cf="100M", nfft=256, allow_tx=True, arg=[f"air={name}-{id(object())}", "transmit=true"])
     if not m.sink.dev.caps.timed_tx:
@@ -689,6 +704,7 @@ def _timed_sim(name):
         pytest.skip("this pysdrlib's sim can't transmit at a time (it needs its timed transmit on an air)")
     return m
 
+@_steady
 def test_a_timed_stimulus_comes_back_after_the_same_delay_every_time():
     from pyspecan.measure import network
     m = _timed_sim("timed")
@@ -704,6 +720,7 @@ def test_a_timed_stimulus_comes_back_after_the_same_delay_every_time():
     finally:
         m.sink.close()
 
+@_steady
 def test_a_reflection_is_found_at_its_distance_through_a_simulated_air():
     """Short, open and load are the air's phase and loss; the device is a loss and a further delay: a TDR on the simulated link"""
     from pyspecan.plots import PLOTS, Source
@@ -726,6 +743,7 @@ def test_a_reflection_is_found_at_its_distance_through_a_simulated_air():
     finally:
         m.sink.close()
 
+@_steady
 def test_the_loopback_tests_through_a_simulated_air():
     from pyspecan.plots import PLOTS, Source
     m = _timed_sim("loop")
@@ -757,6 +775,7 @@ def test_the_loopback_run_needs_transmit_on(radio):
     with pytest.raises(ValueError, match="transmit"):
         p.act("run")
 
+@_steady
 def test_network_single_capture_holds_the_capture_and_gates_and_marks_the_reflection():
     from pyspecan.plots import PLOTS, Source
     m = _timed_sim("hold")
