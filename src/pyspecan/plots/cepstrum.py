@@ -34,7 +34,7 @@ class Cepstrum(FreqPlot):
     SETTINGS = FreqPlot.SETTINGS + (
         Setting("mode", "Mode", "select", default=MODES[0], options=MODES, group="Measurement", help="cepstrum, or the modulation spectrum of the envelope"),
         Setting("band_center", "Band centre", "text", default="", coerce=freq_text, hint="all", group="Measurement",
-                help="modulation: the centre of the band the envelope is taken in; blank takes the whole signal"),
+                help="modulation: the centre of the band the envelope is taken in; blank takes the selected band, or the whole signal"),
         Setting("band_width", "Band width", "text", default="", coerce=freq_text, hint="all", group="Measurement",
                 help="modulation: the width of that band"),
         Setting("peaks_n", "Peaks", "int", default=3, min=1, max=10, group="Measurement", help="how many peaks are listed"),
@@ -76,10 +76,11 @@ class Cepstrum(FreqPlot):
         x, fs = np.asarray(src.samples), src.fs
         if len(x) < 256:
             return None
-        if self.band_center and self.band_width: # type: ignore
+        sel = None if self.band_center or self.band_width else self.selected_band() # type: ignore
+        if sel or (self.band_center and self.band_width): # type: ignore
             spec = fft.fft(x)
             f = np.fft.fftfreq(len(x), 1 / fs)
-            c, w = hz(self.band_center, 0) - src.cf, hz(self.band_width, 0) # type: ignore
+            c, w = (sel[0] - src.cf, sel[1]) if sel else (hz(self.band_center, 0) - src.cf, hz(self.band_width, 0)) # type: ignore
             spec[np.abs(f - c) > w / 2] = 0
             x = fft.ifft(spec)
         half = bool(self.band_center) != bool(self.band_width)

@@ -130,7 +130,7 @@ class Controller(_Controller):
             self._static = {
                 "colormaps": {name: colormap.STOPS[name] for name in colormap.names()},
                 "drag_tools": list(TOOLS),
-                "plot_fields": {name: [s.to_dict() for s in PLOTS.get(name).SETTINGS] for name in self.plot_types},
+                "plot_fields": {name: [s.to_dict() for s in PLOTS.get(name).SETTINGS if not s.hidden] for name in self.plot_types},
             }
         state.update(self._static)
         return state

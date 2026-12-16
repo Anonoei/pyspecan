@@ -2,18 +2,95 @@
 // drawing: markers by the mouse, the canvases and the 3d axes: a classic script, loaded after the one before it (the page's scripts share one scope)
 
 // --- mouse: draw, move and resize markers --- //
-const EDGE_PX = 6, MIN_DRAG_PX = 6, MAX_HZ_DIGITS = 1;
+const EDGE_PX = 6, MIN_DRAG_PX = 6, MAX_HZ_DIGITS = 1, OVERVIEW_H = 4;
 const hz_ = (v) => v.toFixed(MAX_HZ_DIGITS); // a plain number of Hz, the server parses it like "1.2M"
 
 // zooming the x axis (wheel, pinch, shift-drag): only an axis with a range of its own, so the window keeps its place while data come
 const zoomable = (axis) => axis.xmin != null && axis.xmax != null && !axis.xlog && !axis.square && axis.projection !== "3d";
+// a plot with a "view" setting tells the server its frequency window: it draws the window in more detail, and linked plots follow
+const sharesZoom = (id, axis) => axis.xfmt === "freq" && !!state.plots[id] && "view" in (state.plots[id].settings || {});
 function setZoom(id, i, lo, hi) {
     const rt = runtime[id], g = rt.geom[i];
     if (!g || g.is3d || g.xlog) return;
-    const full = g.fmax - g.fmin, span = Math.min(Math.max(hi - lo, full / 2000), full);
+    const full = g.fmax - g.fmin, span = Math.min(Math.max(hi - lo, full / 200000), full);
+    rememberZoom(rt);
     if (span >= full * 0.999) delete rt.zoom[i];
     else { const start = Math.min(Math.max(lo, g.fmin), g.fmax - span); rt.zoom[i] = [start, start + span]; }
+    zoomChanged(id, i);
+}
+// where the zoom was, for Backspace: one step for a run of wheel notches or a whole drag
+function rememberZoom(rt) {
+    const now = performance.now();
+    if (now - (rt.zoomAt || -1e9) > 500) (rt.zoomBack ||= []).push({x: {...rt.zoom}, y: {...rt.yzoom}});
+    if (rt.zoomBack && rt.zoomBack.length > 50) rt.zoomBack.shift();
+    rt.zoomAt = now;
+}
+function zoomChanged(id, i, now = false) {
+    const rt = runtime[id], axis = rt.frame && rt.frame.axes[i];
+    if (axis && sharesZoom(id, axis)) {
+        const z = rt.zoom[i];
+        rt.viewWant = z ? `${z[0].toFixed(3)}:${z[1].toFixed(3)}` : "";
+        if (now) { clearTimeout(rt.viewTimer); sendView(id); } // one act, not a gesture still going
+        else if (!rt.viewTimer) rt.viewTimer = setTimeout(() => sendView(id), 120);
+    }
     drawPlot(id);
+}
+function sendView(id) {
+    const rt = runtime[id];
+    if (!rt) return;
+    rt.viewTimer = null;
+    const value = rt.viewWant;
+    if (value === (rt.viewSent ?? state.plots[id].settings.view)) return;
+    (rt.viewEchoes ||= []).push(value);
+    if (rt.viewEchoes.length > 30) rt.viewEchoes.shift();
+    rt.viewSent = value;
+    plotOp("set", {id, key: "view", value});
+    const p = state.plots[id], range = value ? value.split(":").map(Number) : null;
+    for (const other of (p.link && state.links[p.link]) || []) { // the linked plots follow now, not a round trip later
+        const o = runtime[other];
+        if (other === id || !o || !o.frame) continue;
+        (o.viewEchoes ||= []).push(value);
+        o.viewSent = value;
+        o.frame.axes.forEach((axis, i) => {
+            if (axis.xfmt !== "freq" || !zoomable(axis)) return;
+            if (range) o.zoom[i] = [...range]; else delete o.zoom[i];
+        });
+        drawPlot(other);
+    }
+}
+// the window the server has for this plot (set here, in a linked plot or in another browser), taken when it changes
+function adoptView(id, rt) {
+    const p = state.plots[id];
+    if (!p || !p.settings || !("view" in p.settings) || !rt.frame) return;
+    const v = p.settings.view;
+    if (v === rt.viewSeen) return;
+    const mine = (rt.viewEchoes || []).indexOf(v);
+    rt.viewSeen = v;
+    if (mine >= 0) { rt.viewEchoes.splice(0, mine + 1); return; } // our own, coming back
+    if (rt.viewTimer) return;
+    rt.viewSent = v;
+    const range = v ? v.split(":").map(Number) : null;
+    rt.frame.axes.forEach((axis, i) => {
+        if (axis.xfmt !== "freq" || !zoomable(axis)) return;
+        if (range && range.every(Number.isFinite)) rt.zoom[i] = range;
+        else delete rt.zoom[i];
+    });
+}
+function resetZoom(id) {
+    const rt = runtime[id], shared = Object.keys(rt.zoom).map(Number);
+    rememberZoom(rt);
+    rt.zoom = {}; rt.yzoom = {};
+    for (const i of shared) zoomChanged(id, i, true);
+    drawPlot(id);
+}
+function zoomBack(id) {
+    const rt = runtime[id], was = (rt.zoomBack || []).pop();
+    if (!was) return false;
+    const touched = new Set([...Object.keys(rt.zoom), ...Object.keys(was.x)].map(Number));
+    rt.zoom = was.x; rt.yzoom = was.y; rt.zoomAt = -1e9;
+    for (const i of touched) zoomChanged(id, i, true);
+    drawPlot(id);
+    return true;
 }
 const zoomAround = (id, i, at, factor) => { // factor < 1: closer; `at` stays where it is on the screen
     const g = runtime[id].geom[i];
@@ -124,7 +201,7 @@ function dragged(rt, axis, i) {
 
 // can new markers be drawn on axis i: a frequency axis of a plot that has markers
 const canDraw = (id, rt, i) => rt.tool !== "off" && i >= 0 && !!rt.frame && rt.frame.axes[i].xfmt === "freq"
-    && !!(state.plots[id] && state.plots[id].markers);
+    && !!state.plots[id] && (rt.tool === "select" || !!state.plots[id].markers);
 
 function bindCanvas(id, canvas) {
     canvas.style.touchAction = "none";
@@ -144,11 +221,12 @@ function bindCanvas(id, canvas) {
         const rt = runtime[id];
         if (rt.pointers.has(ev.pointerId)) rt.pointers.set(ev.pointerId, pointerPos(rt, ev));
         if (rt.pinch) { if (rt.pointers.size >= 2) movePinch(id, rt); return; }
-        if (rt.pan) { // shift- or middle-drag along the axis
-            const [px] = pointerPos(rt, ev), d = ((rt.pan.px - px) / rt.pan.g.w) * (rt.pan.hi - rt.pan.lo);
+        if (rt.pan) { // shift- or middle-drag along the axis, or the overview's window
+            const [px] = pointerPos(rt, ev), pg = rt.pan.g, d = rt.pan.over ? ((px - rt.pan.px) / pg.w) * (pg.fmax - pg.fmin) : ((rt.pan.px - px) / pg.w) * (rt.pan.hi - rt.pan.lo);
             setZoom(id, rt.pan.i, rt.pan.lo + d, rt.pan.hi + d);
             return;
         }
+        if (rt.box) { [rt.box.x1, rt.box.y1] = pointerPos(rt, ev); drawPlot(id); return; }
         [rt.hover_x, rt.hover_y] = pointerPos(rt, ev);
         rt.hover = true;
         if (rt.turn) { // turning a 3d axis
@@ -192,6 +270,16 @@ function bindCanvas(id, canvas) {
         if (ev.pointerType === "touch") rt.pointers.set(ev.pointerId, [px, py]); // a mouse never pinches (and a missed release would leave it counted)
         if (rt.pointers.size === 2) { canvas.setPointerCapture(ev.pointerId); startPinch(rt); ev.preventDefault(); return; }
         if (rt.pointers.size > 2 || rt.pinch) return;
+        const over = (rt.geom || []).findIndex((g) => g && g.overview && px >= g.x0 && px <= g.x0 + g.w && Math.abs(py - g.overview.y - OVERVIEW_H / 2) <= EDGE_PX);
+        if (ev.button === 0 && over >= 0) {
+            const g = rt.geom[over], half = (g.xmax - g.xmin) / 2, at = g.fmin + ((px - g.x0) / g.w) * (g.fmax - g.fmin);
+            let [lo, hi] = [g.xmin, g.xmax];
+            if (at < lo || at > hi) { [lo, hi] = [at - half, at + half]; setZoom(id, over, lo, hi); lo = rt.zoom[over] ? rt.zoom[over][0] : g.fmin; hi = lo + 2 * half; }
+            rt.pan = {i: over, px, lo, hi, g: {...g}, over: true};
+            canvas.setPointerCapture(ev.pointerId);
+            ev.preventDefault();
+            return;
+        }
         const at = axisAt(rt, py);
         const panAxis = rt.geom[at];
         if ((ev.button === 1 || (ev.button === 0 && ev.shiftKey)) && panAxis && zoomable(rt.frame.axes[at])) {
@@ -201,6 +289,13 @@ function bindCanvas(id, canvas) {
             return;
         }
         if (ev.button !== 0) return;
+        closeBandMenu();
+        if (ev.altKey && panAxis && !panAxis.is3d && zoomable(rt.frame.axes[at])) { // a box: both axes at once
+            rt.box = {i: at, x0: px, y0: py, x1: px, y1: py};
+            canvas.setPointerCapture(ev.pointerId);
+            ev.preventDefault();
+            return;
+        }
         if (at >= 0 && rt.geom[at] && rt.geom[at].is3d) { // turn the view
             const v = view3d(rt, at);
             rt.turn = {i: at, px, py, az: v.az, el: v.el};
@@ -228,6 +323,7 @@ function bindCanvas(id, canvas) {
         rt.pointers.delete(ev.pointerId);
         if (rt.pinch) { if (rt.pointers.size < 2) rt.pinch = null; return; }
         if (rt.pan) { rt.pan = null; return; }
+        if (rt.box) { const b = rt.box; rt.box = null; if (!cancel) boxZoom(id, b); drawPlot(id); return; }
         if (rt.turn) { rt.turn = null; canvas.style.cursor = "grab"; return; }
         const d = rt.drag;
         if (!d) return;
@@ -245,7 +341,7 @@ function bindCanvas(id, canvas) {
             for (const key of lv.edit) plotOp("set", {id, key, value: "auto"});
             return;
         }
-        if (i >= 0 && rt.zoom[i]) { delete rt.zoom[i]; drawPlot(id); return; } // the whole axis again
+        if (i >= 0 && (rt.zoom[i] || rt.yzoom[i])) { resetZoom(id); return; } // the whole axis again
         if (i >= 0 && rt.geom[i] && rt.geom[i].is3d) { const cam = CAMERAS[rt.frame.axes[i].camera]; rt.view3d[i] = cam ? {az: cam[0], el: cam[1]} : {...VIEW3D}; drawPlot(id); }
     });
     canvas.addEventListener("pointercancel", (ev) => finish(ev, true));
@@ -276,6 +372,11 @@ function commitDrag(id, rt, d, g) {
     const wide = (pixX(g, hi) - pixX(g, lo)) >= MIN_DRAG_PX;
     let sent = true;
     if (d.mode === "new") {
+        if (rt.tool === "select") {
+            rt.drag = null;
+            if (wide && d.moved) openBandMenu(id, d.i, lo, hi);
+            return;
+        }
         if (rt.tool === "point" && !wide) plotOp("marker_add", {id, kind: "point", params: {freq: hz_(d.hi)}});
         else if (rt.tool !== "point" && wide) {
             const params = rt.tool === "obw" ? {freq: hz_((lo + hi) / 2), span: hz_(hi - lo)} : {freq: hz_((lo + hi) / 2), bw: hz_(hi - lo)};
@@ -312,6 +413,7 @@ function extent(axis, key) {
 function drawPlot(id) {
     const rt = runtime[id];
     if (!rt || !rt.canvas || !rt.canvas.isConnected) return; // a plot not on the page (another tab, one maximized)
+    adoptView(id, rt);
     const canvas = rt.canvas, dpr = window.devicePixelRatio || 1;
     const cw = canvas.parentElement.clientWidth, ch = canvas.parentElement.clientHeight;
     if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
@@ -328,14 +430,21 @@ function drawPlot(id) {
     rt.geom = [];
     axes.forEach((axis, i) => {
         const [fmin, fmax] = axis.image ? [axis.xmin ?? 0, axis.xmax ?? 1] : extent(axis, "x");
-        const known = rt.zoomFull[i];
-        if (rt.zoom[i] && (!zoomable(axis) || (known && (known[0] !== fmin || known[1] !== fmax)))) delete rt.zoom[i]; // retuned: it is another range
+        const known = rt.zoomFull[i], z = rt.zoom[i];
+        if (z && !zoomable(axis)) delete rt.zoom[i];
+        else if (z && known && (known[0] !== fmin || known[1] !== fmax) && (axis.xfmt !== "freq" || z[1] <= fmin || z[0] >= fmax)) delete rt.zoom[i]; // retuned away from it
         rt.zoomFull[i] = [fmin, fmax];
-        const out = {view: view3d(rt, i, axis.camera), zoom: rt.zoom[i]};
-        drawAxis(ctx, dragged(rt, axis, i), rt.images[i], 0, i * ah, cw, ah, out);
+        const out = {view: view3d(rt, i, axis.camera), zoom: rt.zoom[i], yzoom: rt.yzoom[i]};
+        drawAxis(ctx, withSelection(rt, dragged(rt, axis, i), i), rt.images[i], 0, i * ah, cw, ah, out);
         rt.geom[i] = out.geom;
     });
-    if (rt.zoomBtn) rt.zoomBtn.hidden = !Object.keys(rt.zoom).length;
+    if (rt.box) {
+        const b = rt.box;
+        ctx.strokeStyle = "#5cb85c"; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+        ctx.strokeRect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0));
+        ctx.setLineDash([]);
+    }
+    if (rt.zoomBtn) rt.zoomBtn.hidden = !Object.keys(rt.zoom).length && !Object.keys(rt.yzoom).length;
     drawHover(ctx, id, rt);
 }
 
@@ -428,7 +537,9 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
         [xmin, xmax] = [Math.max(fmin, out.zoom[0]), Math.min(fmax, out.zoom[1])];
         if (!(xmax > xmin)) [xmin, xmax] = [fmin, fmax];
     }
-    const [ymin, ymax] = isImage && axis.ymin == null ? [0, 1] : extent(axis, "y");
+    let [ymin, ymax] = isImage && axis.ymin == null ? [0, 1] : extent(axis, "y");
+    const [fymin, fymax] = [ymin, ymax];
+    if (out.yzoom && !isImage) [ymin, ymax] = out.yzoom;
     const xlog = !!axis.xlog && xmin > 0 && xmax > xmin;
     const lx0 = xlog ? Math.log10(xmin) : 0, lspan = xlog ? Math.log10(xmax) - lx0 : 1;
     const xOf = xlog ? (v) => x0 + ((Math.log10(v) - lx0) / lspan) * w : (v) => x0 + ((v - xmin) / (xmax - xmin)) * w;
@@ -436,7 +547,7 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
     const fmtX = fmtXOf(axis, xmin, xmax, false);
     const fmtY = axis.yfmt === "log10" ? fmtLog10 : axis.yfmt === "freq" ? fmtHz : axis.yfmt === "logfreq" ? (v) => fmtHz(10 ** v) : fmtNum;
     const labelY = !isImage || axis.ymin != null; // a scrolling image has no y values to label
-    out.geom = {x0, y0, w, h, xmin, xmax, ymin, ymax, isImage, xlog, fmin, fmax};
+    out.geom = {x0, y0, w, h, xmin, xmax, ymin, ymax, isImage, xlog, fmin, fmax, fymin, fymax};
 
     ctx.font = "12px sans-serif";
     ctx.lineWidth = 1;
@@ -484,16 +595,27 @@ function drawAxis(ctx, axis, image, ox, oy, W, H, out = {}) {
     if (xmin > fmin || xmax < fmax) { // say it is a window, and how big
         ctx.textAlign = "right";
         ctx.fillStyle = TEXT;
-        ctx.fillText(`${((fmax - fmin) / (xmax - xmin)).toFixed(1)}× zoom`, x0 + w - 6, y0 + 14);
+        const times = (fmax - fmin) / (xmax - xmin);
+        ctx.fillText(`${times < 10 ? times.toFixed(1) : Math.round(times)}× zoom`, x0 + w - 6, y0 + 14);
+        // the overview: the whole axis above the plot, the window on it (drag it to move the window)
+        const oy0 = y0 - OVERVIEW_H - 2, ow = Math.max(((xmax - xmin) / (fmax - fmin)) * w, 6);
+        const ox0 = x0 + Math.min(((xmin - fmin) / (fmax - fmin)) * w, w - ow);
+        ctx.fillStyle = "rgba(255,255,255,0.08)";
+        ctx.fillRect(x0, oy0, w, OVERVIEW_H);
+        ctx.fillStyle = "rgba(92,184,92,0.75)";
+        ctx.fillRect(ox0, oy0, ow, OVERVIEW_H);
+        out.geom.overview = {y: oy0};
     }
 
     if (isImage) {
         if (image) {
             ctx.imageSmoothingEnabled = false;
-            if (xmin > fmin || xmax < fmax) { // the columns of the window
-                const cols = image.canvas.width, sx = ((xmin - fmin) / (fmax - fmin)) * cols, sw = ((xmax - xmin) / (fmax - fmin)) * cols;
-                ctx.drawImage(image.canvas, sx, 0, Math.max(sw, 1), image.canvas.height, x0, y0, w, h);
-            } else ctx.drawImage(image.canvas, x0, y0, w, h);
+            const [ia, iz] = axis.image.x || [fmin, fmax]; // what of the axis the image covers
+            const a = Math.max(xmin, ia), z = Math.min(xmax, iz);
+            if (z > a) {
+                const cols = image.canvas.width, sx = ((a - ia) / (iz - ia)) * cols, sw = ((z - a) / (iz - ia)) * cols;
+                ctx.drawImage(image.canvas, sx, 0, Math.max(sw, 1e-3), image.canvas.height, xOf(a), y0, xOf(z) - xOf(a), h);
+            }
         }
         if (bar) drawColorbar(ctx, axis.image.cmap, x0 + w + 8, y0, 10, h, axis.zmin, axis.zmax);
         if (scaleW) out.geom.scale = drawLevelScale(ctx, axis.image.cmap, axis.levels, x0 + w + 10, y0, scaleW - 12, h);
@@ -825,3 +947,90 @@ function drawOffscale(ctx, axis, x0, y0, w, h) {
     ctx.textAlign = "left";
     ctx.fillText(axis.offscale === "above" ? "▲ above range" : "▼ below range", x0 + 8, axis.offscale === "above" ? y0 + 16 : y0 + h - 8);
 }
+
+// --- a selected band: the menu that asks what to do with it, and the selection the plots share --- //
+function boxZoom(id, b) {
+    const rt = runtime[id], g = rt.geom[b.i], axis = rt.frame.axes[b.i];
+    const cx = (v) => Math.min(Math.max(v, g.x0), g.x0 + g.w), cy = (v) => Math.min(Math.max(v, g.y0), g.y0 + g.h);
+    if (Math.abs(cx(b.x1) - cx(b.x0)) < MIN_DRAG_PX) return;
+    const xs = [dataX(g, cx(b.x0)), dataX(g, cx(b.x1))].sort((a, z) => a - z);
+    setZoom(id, b.i, xs[0], xs[1]);
+    if (!axis.image && Math.abs(cy(b.y1) - cy(b.y0)) >= MIN_DRAG_PX) // levels too, where the axis is lines
+        rt.yzoom[b.i] = [dataY(g, cy(b.y0)), dataY(g, cy(b.y1))].sort((a, z) => a - z);
+}
+// a setting's frequency ("433.9M", "1.2e6") in Hz, NaN for blank
+function hzOf(text) {
+    const m = /^\s*([-+]?[\d.]+(?:e[-+]?\d+)?)\s*([kKMG]?)\s*(?:hz)?\s*$/i.exec(String(text ?? ""));
+    return m ? Number(m[1]) * ({k: 1e3, m: 1e6, g: 1e9}[m[2].toLowerCase()] || 1) : NaN;
+}
+const canSelect = () => !!(state && state.globals && "dsp_freq" in state.globals.settings); // (not without rpps)
+function selection() {
+    const s = state && state.globals && state.globals.settings;
+    const f = s ? hzOf(s.dsp_freq) : NaN, bw = s ? hzOf(s.dsp_bw) : NaN;
+    return Number.isFinite(f) && bw > 0 ? [f - bw / 2, f + bw / 2] : null;
+}
+let bandMenu = null; // {id, i, lo, hi, root}
+function closeBandMenu() {
+    if (!bandMenu) return;
+    const {id, root} = bandMenu;
+    bandMenu = null;
+    root.remove();
+    if (runtime[id]) drawPlot(id);
+}
+function withSelection(rt, axis, i) {
+    if (axis.xfmt !== "freq" || axis.projection === "3d") return axis;
+    const extra = [], sel = selection();
+    if (bandMenu && bandMenu.id === rt.id && bandMenu.i === i) extra.push({lo: bandMenu.lo, hi: bandMenu.hi, color: "#5cb85c", alpha: 0.18, label: ""});
+    if (sel) extra.push({lo: sel[0], hi: sel[1], color: "#4dd0e1", alpha: 0.08, label: "selection"});
+    return extra.length ? {...axis, bands: [...(axis.bands || []), ...extra]} : axis;
+}
+function selectBand(lo, hi) {
+    set("dsp_freq", hz_((lo + hi) / 2));
+    set("dsp_bw", hz_(hi - lo));
+}
+const ANALYZE = ["Power Meter", "Zero Span", "Analog Demod", "Constellation", "Waveform ID", "Cepstrum"]; // the plots that take the selection
+function openBandMenu(id, i, lo, hi) {
+    closeBandMenu();
+    const rt = runtime[id], g = rt.geom[i], p = state.plots[id];
+    const root = el("div", {className: "band-menu", role: "dialog"});
+    root.setAttribute("aria-label", "selected band");
+    const row = el("div", {className: "band-menu-row"});
+    const act = (label, title, fn) => el("button", {textContent: label, title, onclick: () => { closeBandMenu(); fn(); }});
+    const pick = (label, title, entries) => {
+        const sel = el("select", {title}, new Option(label, ""), ...entries.map(([text]) => new Option(text, text)));
+        sel.onchange = () => { const e = entries.find(([text]) => text === sel.value); closeBandMenu(); if (e) e[1](); };
+        return sel;
+    };
+    row.append(act("Zoom", "show only this band", () => setZoom(id, i, lo, hi)));
+    if (p.markers) {
+        const mark = (kind, params) => () => plotOp("marker_add", {id, kind, params: {freq: hz_((lo + hi) / 2), ...params}});
+        row.append(pick("Measure", "add a measurement of this band", [
+            ["Channel power", mark("channel", {bw: hz_(hi - lo)})],
+            ["ACPR", mark("acpr", {bw: hz_(hi - lo)})],
+            ["Occupied bandwidth", mark("obw", {span: hz_(hi - lo)})],
+        ]));
+    }
+    const plots = ANALYZE.filter((n) => (state.plot_types || []).includes(n));
+    if (canSelect()) row.append(pick("Analyze", "select this band and add a plot of it", plots.map((n) => [n, () => {
+        selectBand(lo, hi);
+        plotOp("add", {name: n, target: id, where: "below"});
+    }])));
+    if (canSelect()) row.append(act("Select", "make this the band that plots without one of their own use", () => selectBand(lo, hi)));
+    if (selection()) row.append(act("Deselect", "clear the selected band", () => { set("dsp_freq", ""); set("dsp_bw", ""); }));
+    if (!$("in-cf").disabled && state.ready !== false && state.max_samp === undefined)
+        row.append(act("Tune here", "center the radio on this band", () => set("cf", hz_((lo + hi) / 2))));
+    root.append(el("div", {className: "band-menu-title", textContent: `${fmtHzFull(lo)} – ${fmtHzFull(hi)}  ·  ${fmtHz(hi - lo)}`}), row);
+    document.querySelector(".pyspecan").append(root); // inside it: the page's colors and controls
+    bandMenu = {id, i, lo, hi, root};
+    const r = rt.canvas.getBoundingClientRect();
+    const mid = r.left + (pixX(g, lo) + pixX(g, hi)) / 2, w = root.offsetWidth;
+    root.style.left = Math.max(4, Math.min(mid - w / 2, window.innerWidth - w - 4)) + "px";
+    root.style.top = Math.max(4, Math.min(r.top + g.y0 + 24, window.innerHeight - root.offsetHeight - 4)) + "px";
+    drawPlot(id);
+}
+document.addEventListener("pointerdown", (ev) => {
+    if (bandMenu && !bandMenu.root.contains(ev.target) && !ev.target.closest("canvas")) closeBandMenu();
+}, true);
+document.addEventListener("keydown", (ev) => {
+    if (bandMenu && ev.key === "Escape") { ev.stopPropagation(); closeBandMenu(); }
+}, true);

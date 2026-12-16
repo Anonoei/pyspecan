@@ -12,6 +12,7 @@ from .freq import FreqPlot
 from .parse import ref_level
 from .settings import SETTING_CAMERA, SETTING_CMAP, Setting, parse_time
 from .source import MODES, RT, SWEPT
+from .zoom import ZOOM_SETTINGS, ZoomMixin
 
 
 class LevelHistogram:
@@ -114,7 +115,7 @@ class LevelRange:
             super().act(action) # type: ignore
 
 
-class _Spectrogram(LevelRange, FreqPlot):
+class _Spectrogram(ZoomMixin, LevelRange, FreqPlot):
     """Spectrogram, newest on top. Subclasses pick how the block is reduced. The rows are kept in dB, so a change of
     level range colors the history again instead of clearing it. The y axis is time back from the newest row: a row is
     the time between two renders (a block, or "Update every" of them), measured on the stream when the source says
@@ -125,7 +126,7 @@ class _Spectrogram(LevelRange, FreqPlot):
         SETTING_CMAP,
         Setting("max_count", "History", "text", default=256, coerce=history_value, group="Display", hint="rows or time",
                 help=f"what the spectrogram keeps: a number of rows (up to {settings.spg.MAX_ROWS}), or the time they span, like 10s or 500ms"),
-    )
+    ) + ZOOM_SETTINGS
 
     def reset(self):
         super().reset()
@@ -137,6 +138,9 @@ class _Spectrogram(LevelRange, FreqPlot):
         self._at = None
         self._block = None
         self._long = 0    # steps in a row far longer than a row
+        self._marks: deque = deque(maxlen=self._rows.maxlen) # where each row's samples end (Source.mark), for zooming into it
+        self._fine: list[np.ndarray | None] = [] # the rows at the zoom window's resolution, beside _rows
+        self._fine_key: tuple | None = None      # the window and FFT size they are for
 
     def changed(self, key):
         super().changed(key)
@@ -178,6 +182,8 @@ class _Spectrogram(LevelRange, FreqPlot):
         if not isinstance(self.max_count, int) and rows.maxlen and abs(n - rows.maxlen) <= 0.05 * rows.maxlen:
             return
         self._rows = deque(rows, maxlen=n)
+        self._marks = deque(self._marks, maxlen=n)
+        self._fine_key = None
         self._hist.refill(np.asarray(self._rows))
         self._clear = True
 
@@ -209,26 +215,91 @@ class _Spectrogram(LevelRange, FreqPlot):
         rows = self.smooth(raw)
         if self._rows and len(self._rows[0]) != rows.shape[-1]: # the fft size changed
             self._rows.clear()
+            self._marks.clear()
             self._hist.refill([])
             self._clear = True
+        if self.zooms(): # a radio's samples are kept from now on, for this row and the ones after it
+            self.source.want_back(self.zoom_nfft(raw.shape[-1]) or 1)
+        mark = self.source.mark() if fresh else None
         for row in rows.astype(np.float16) if fresh else (): # a tenth of a dB is plenty for a color
             if len(self._rows) == n:
                 self._hist.remove(self._rows[0])
             self._rows.append(row)
+            self._marks.append(mark)
             self._hist.add(row)
         lo, hi = self.level_range(rows)
+        fine = self.fine_history(len(rows) if fresh else 0)
         full = self._clear or not fresh or self._range != (lo, hi) # new levels, or a redraw: the whole history again
         self._range = (lo, hi)
-        data = encode(np.asarray(self._rows) if full else rows, lo, hi)
+        if fine is None:
+            data, image_x, zoomed = encode(np.asarray(self._rows) if full else rows, lo, hi), None, []
+        else:
+            shown, image_x, size = fine
+            data = encode(np.asarray(shown if full else shown[-len(rows):]), lo, hi)
+            sharp = sum(r is not None for r in self._fine)
+            zoomed = [self.zoom_readout(size), ("Zoom rows", f"{sharp} of {len(self._fine)} at this RBW")]
         self._clear = False
         fmin, fmax = self.freq_span()
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ylabel="time", zmin=lo, zmax=hi,
-            image=Image(data, cmap=self.cmap, scroll=True, rows=n, clear=full, span=n * dt if dt > 0 else None),
+            image=Image(data, cmap=self.cmap, scroll=True, rows=n, clear=full, span=n * dt if dt > 0 else None, x=image_x),
             levels=self._hist.levels(lo, hi, ("color_min", "color_max")),
-        )], title=self.TITLE, readout=self.rbw_readout(rows.shape[-1]) + [("History", f"{n} rows, {fmt_time(n * dt)}" if dt > 0 else f"{n} rows")] + self.extra_readout())
+        )], title=self.TITLE, readout=self.rbw_readout(rows.shape[-1]) + zoomed + [("History", f"{n} rows, {fmt_time(n * dt)}" if dt > 0 else f"{n} rows")] + self.extra_readout())
         self.apply_markers(frame)
         return frame
+
+    # --- zoomed past the bins: the history again, finer, from the samples each row was made of --- #
+    def zooms(self) -> bool:
+        return bool(self._rows) and self.freq_span() == self.source.freq_range() and self.zoom_nfft(len(self._rows[0])) is not None
+
+    def fine_row(self, mark: int | None, size: int, freqs: np.ndarray) -> np.ndarray | None:
+        """The row ending at `mark` from a `size` point FFT, on `freqs`; None when its samples are not there any more"""
+        if mark is None:
+            return None
+        x = self.source.back(size, mark)
+        if len(x) <= len(self._rows[-1]): # no more than the row was made from
+            return None
+        n = min(size, 1 << (len(x).bit_length() - 1))
+        if n <= len(self._rows[-1]):
+            return None
+        f, rows = self.fine_rows(x[-n:], n, n)
+        y = rows[0]
+        if len(y) > len(freqs): # more bins than columns: the strongest of each
+            edges = np.linspace(0, len(y), len(freqs) + 1).astype(np.intp)
+            y = np.maximum.reduceat(y, edges[:-1])
+        elif len(y) < len(freqs): # a shorter FFT than the others had
+            y = y[np.clip(np.searchsorted(f, freqs, side="right") - 1, 0, len(y) - 1)]
+        return y.astype(np.float16)
+
+    def fine_history(self, new: int):
+        """(rows, the frequencies they span, FFT size) of the history over the zoom window, None while the rows' own bins
+        do. `new`: how many rows were just added. A row whose samples are gone is its own bins, stretched"""
+        size = self.zoom_nfft(len(self._rows[0])) if self.zooms() else None
+        if size is None:
+            if self._fine_key is not None:
+                self._fine_key, self._fine = None, []
+                self._clear = True
+            return None
+        src = self.source
+        fs, (fmin, _) = src.fs, src.freq_range()
+        i, j = self.window_bins(size) # type: ignore[misc]
+        cols = min(j - i, settings.zoom.ROW_BINS)
+        span = (fmin + i * fs / size, fmin + j * fs / size)
+        freqs = span[0] + np.arange(cols) * ((span[1] - span[0]) / cols)
+        key = (i, j, size, fs, fmin, self.unit, self.window)
+        count = len(self._rows)
+        if key != self._fine_key:
+            self._fine_key = key
+            self._clear = True
+            self._fine = [self.fine_row(m, size, freqs) for m in self._marks]
+        elif new:
+            keep = count - new
+            self._fine = (self._fine[-keep:] if keep else []) + [self.fine_row(m, size, freqs) for m in list(self._marks)[keep:]]
+        n = len(self._rows[0])
+        at = np.clip(np.floor((freqs - fmin) * (n / fs)).astype(np.intp), 0, n - 1)
+        first = count if self._clear or not new else new # only the rows that are sent
+        shown = [self._rows[k][at] if self._fine[k] is None else self._fine[k] for k in range(count - first, count)]
+        return shown, span, size
 
 @plot("Spectrogram")
 class SPG(_Spectrogram):

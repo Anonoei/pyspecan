@@ -43,9 +43,9 @@ class PowerMeter(FreqPlot):
         unit={"default": "dBm", "scope": "plot", "options": ("dBFS", "dBm", "dBmV", "dBuV")}, ref_level={"scope": "plot"}, scale_div={"scope": "plot"},
     ) + (
         Setting("freq", "Frequency", "text", default="", coerce=freq_text, hint="center", group="Measurement", reset=True,
-                help="the center of the band measured, blank for the center of the span"),
+                help="the center of the band measured, blank for the selected band, or the center of the span"),
         Setting("bw", "Bandwidth", "text", default="", coerce=freq_text, hint="whole span", group="Measurement", reset=True,
-                help="the width of the band measured, blank for the whole sample rate"),
+                help="the width of the band measured, blank for the selected band's, or the whole sample rate"),
         Setting("aperture", "Aperture", "text", default="auto", coerce=time_text, hint="auto, 10u", group="Measurement",
                 help="the averaging time of the peak and minimum readings: 'auto' is one over the bandwidth"),
         Setting("accuracy", "Accuracy", "text", default="", coerce=accuracy_text, hint="not stated", group="Measurement",
@@ -68,8 +68,9 @@ class PowerMeter(FreqPlot):
         x, fs = np.asarray(src.samples), src.fs
         if len(x) < 16:
             return None
-        f = hz(self.freq, src.cf) # type: ignore
-        bw = hz(self.bw, fs) # type: ignore
+        sel = self.selected_band() if not (self.freq or self.bw) else None # type: ignore
+        f = sel[0] if sel else hz(self.freq, src.cf) # type: ignore
+        bw = sel[1] if sel else hz(self.bw, fs) # type: ignore
         if abs(f - src.cf) + bw / 2 > fs / 2 + 1e-6:
             raise ValueError(f"{fmt_hz(bw)} around {fmt_hz(f)} is outside the {fmt_hz(fs)} span around {fmt_hz(src.cf)}")
         ap = parse_time(self.aperture) or 1.0 / bw # type: ignore

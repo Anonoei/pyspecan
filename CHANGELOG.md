@@ -4,6 +4,24 @@ pyspecan is 0.x: a minor version may rename or remove things, and old names are 
 what breaks under **Breaking**, with what to use instead. Each release is tagged `vX.Y.Z` on GitHub, and the same version
 is on PyPI.
 
+## Unreleased
+
+### Added
+
+- Zooming a PSD, Spectrogram or Persistence plot in the web view raises its resolution: once the window has too few bins it is
+  transformed again with a longer FFT of the newest samples (`Zoom RBW` in the readout), and a spectrogram's history is redrawn
+  from the samples its rows were made of (a file's, or what is still kept of a radio's). Markers, measurements and holds read
+  the whole span as before.
+- Dragging over a frequency plot in the web view selects a band and asks what to do with it: zoom, measure, analyze, select, or
+  tune to it. Power Meter, Zero Span and Cepstrum without a band of their own use the selected one.
+- Linked plots zoom together (also the `view` setting, `low:high`), and a zoom stays through a retune that still reaches it.
+  An overview strip shows the window in the span, Backspace goes back a zoom, and alt-drag zooms a box.
+
+### Changed
+
+- A drag over empty space in the web view no longer draws a channel marker right away: pick Measure > Channel power from the
+  menu, or set the plot's **Drag draws** back to `channel`.
+
 ## 0.9.0 (2026-12-13)
 
 ### Highlights

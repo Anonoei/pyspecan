@@ -298,7 +298,7 @@ function plotBox(id, p) {
     const ptime = el("span", {id: `ptime-${id}`, className: "muted ptime", title: "the plot's title for this frame, and the time it took to compute"});
     rt.canvas = el("canvas");
     rt.zoomBtn = el("button", {className: "icon", textContent: "1:1", hidden: true, title: "show the whole axis again (also: double-click the plot)",
-        onclick: () => { rt.zoom = {}; drawPlot(id); }});
+        onclick: () => resetZoom(id)});
     bindCanvas(id, rt.canvas);
     const header = el("div", {className: "plot-header", title: "drag to move: drop on a side of another plot, or on a tab"},
         el("span", {className: "grip", textContent: "⠿"}),

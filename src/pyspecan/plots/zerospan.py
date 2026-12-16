@@ -34,7 +34,7 @@ class ZeroSpan(FreqPlot):
         rbw={"help": "resolution bandwidth of the filter (-3 dB, Gaussian): 'auto' is 1% of the sample rate"},
     ) + (
         Setting("freq", "Frequency", "text", default="", coerce=freq_text, hint="center", group="Span",
-                help="the frequency to measure at, blank for the center"),
+                help="the frequency to measure at, blank for the selected band's center, or the center of the span"),
         Setting("sweep", "Sweep time", "text", default="auto", coerce=time_text, hint="auto, 2m", group="Span",
                 help="time across the screen: 'auto' is the block read (the filter's settling is not shown)"),
         Setting("detector", "Detector", "select", default="peak", options=detector.MODES, group="Span",
@@ -68,7 +68,8 @@ class ZeroSpan(FreqPlot):
         x, fs = np.asarray(src.samples), src.fs
         if not len(x):
             return None
-        f = hz(self.freq, src.cf) # type: ignore
+        sel = None if self.freq else self.selected_band() # type: ignore
+        f = sel[0] if sel else hz(self.freq, src.cf) # type: ignore
         rbw = self.span_rbw()
         if abs(f - src.cf) + rbw / 2 > fs / 2:
             raise ValueError(f"{fmt_hz(f)} with an RBW of {fmt_hz(rbw)} is outside the {fmt_hz(fs)} span around {fmt_hz(src.cf)}")

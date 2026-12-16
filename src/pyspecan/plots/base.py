@@ -140,7 +140,7 @@ class Plot:
 
     def fields(self) -> list[dict]:
         """Description of the editable settings, for building a view's widgets"""
-        return [s.to_dict() for s in self.SETTINGS]
+        return [s.to_dict() for s in self.SETTINGS if not s.hidden]
 
     def notes(self) -> dict[str, str]:
         """What a setting was asked for against what it got (`utils.notes`), {key: "asked 3 kHz, got 3.05 kHz"}: a view shows it

@@ -494,3 +494,10 @@ kbd { border: 1px solid var(--border-muted); border-radius: 3px; padding: 0 5px;
     .pyspecan .toolbar button { padding: 2px 4px; font-size: 0.9rem; }
     .pyspecan .toolbar button.icon, .pyspecan .toolbar #btn-add-plot, .pyspecan .toolbar #btn-more { min-width: 2rem; }
 }
+
+/* what to do with a band selected on a plot */
+.pyspecan .band-menu { position: fixed; z-index: 40; background: var(--bg-light); border: 1px solid var(--border-muted); border-radius: 6px; padding: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.5); max-width: calc(100vw - 8px); }
+.pyspecan .band-menu-title { font-size: 0.75rem; color: var(--text-muted); margin: 0 2px 5px; font-variant-numeric: tabular-nums; white-space: pre; }
+.pyspecan .band-menu-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.pyspecan .band-menu-row select { width: auto; }
+@media (pointer: coarse) { .pyspecan .band-menu-row > * { min-height: 40px; } }

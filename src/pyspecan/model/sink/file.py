@@ -126,6 +126,15 @@ class SinkFile(Sink):
         start = self.dev.meta.start_time if self.dev.meta is not None else None
         self.block_time = (start or 0.0) + at / self.get_fs()
 
+    def peek(self, start: int, count: int):
+        """`count` samples from sample `start`, the position left where it is"""
+        at = self.dev.cur_samp
+        self.dev.seek(start)
+        try:
+            return self.dev.read(count)
+        finally:
+            self.dev.seek(at)
+
     def seek(self, samp: int):
         """Jump to sample `samp`"""
         self.dev.seek(max(0, min(int(samp), self.max_samp)))

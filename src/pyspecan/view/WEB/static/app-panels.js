@@ -90,7 +90,7 @@ function buildInspector(s) {
 // server's (state.drag_tools, plots/drag.py)
 function toolMenu(id) {
     const sel = el("select", {id: `tool-${id}`, title: "what dragging over the plot draws (existing markers can always be moved and resized)"},
-        ...state.drag_tools.map((t) => new Option(t === "off" ? "nothing" : t, t)));
+        new Option("a band, then ask", "select"), ...state.drag_tools.map((t) => new Option(t === "off" ? "nothing" : t, t)));
     sel.value = runtime[id].tool;
     sel.onchange = () => { runtime[id].tool = sel.value; };
     return sel;

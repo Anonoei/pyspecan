@@ -151,6 +151,15 @@ class FreqPlot(Plot):
         nfft = nfft or self.plot_nfft()
         return units.rbw(self.source.fs, nfft, windows.window(self.window, nfft))
 
+    def selected_band(self) -> tuple[float, float] | None:
+        """(center, width) [Hz] of the band selected for every plot (the globals `dsp_freq` / `dsp_bw`) when there is one
+        and it is inside the span: what a plot without a band of its own measures"""
+        g = self.globals # type: ignore # (without rpps there is no selection)
+        f, bw = hz(g.get("dsp_freq", ""), float("nan")), hz(g.get("dsp_bw", ""), float("nan"))
+        if not (np.isfinite(f) and bw > 0) or abs(f - self.source.cf) + bw / 2 > self.source.fs / 2:
+            return None
+        return f, bw
+
     def bin_freqs(self, n: int) -> np.ndarray:
         """Frequency of each bin of a centered n point spectrum"""
         fmin, _ = self.source.freq_range()

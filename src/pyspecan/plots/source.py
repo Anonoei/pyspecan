@@ -16,6 +16,7 @@ from typing import cast
 import numpy as np
 from numpy.typing import NDArray
 
+from .. import settings
 from ..measure import units, windows
 from ..measure.windows import WindowLUT
 from ..utils import fft
@@ -127,6 +128,14 @@ class Source:
         self.analyzer = None # the DSP plots' shared analyzer (plots.dsp.analyzer.analyzer makes it on first use)
         self.flatness = None # the receiver's response across its band (measure.Flatness), taken out where asked (psd's flat)
         self._flat_front: tuple = () # the sink's front_end it was measured through
+        # the newest samples of a source that can't be read again (a radio), kept while a plot asks (see want_back)
+        self._ring = np.empty(0, dtype=np.complex64)
+        self._ring_end = 0      # samples taken in since the start: where the ring ends
+        self._ring_seq = -2
+        self._ring_tune: tuple = ()
+        self._ring_want = 0
+        self._ring_idle = 0
+        self._ring_starts: list[int] = [] # where its contiguous runs begin: samples are not joined across a gap
 
     # --- per tick --- #
     def tick(self, contiguous: bool = True):
@@ -137,6 +146,68 @@ class Source:
         self.external, self._trigger = self._trigger, False
         self.needed_nfft, self._asked = self._asked, 0
         self._streams = {k: s for k, s in self._streams.items() if s.seen >= self.seq - 2}
+        if self._ring_want:
+            self._ring_idle += 1
+            if self._ring_idle > 50: # nobody asked for a while: stop keeping them
+                self._ring_want, self._ring, self._ring_seq = 0, np.empty(0, dtype=np.complex64), -2
+            else:
+                self._ring_take()
+
+    def _peek(self):
+        sink = getattr(self.model, "sink", None)
+        return getattr(sink, "peek", None) if self.index is not None else None
+
+    def _ring_take(self):
+        if self._ring_seq == self.seq:
+            return
+        x = np.asarray(self.samples)
+        tune = (self.fs, self.cf, self.epoch)
+        follows = self.seq == self._ring_seq + 1 and tune == self._ring_tune
+        same = tune == self._ring_tune and self._ring_seq >= 0 # another tuning: what is kept is of other frequencies
+        if not same:
+            self._ring_starts = []
+        if not follows:
+            self._ring_starts.append(self._ring_end)
+        buf = np.concatenate((self._ring, x)) if same else np.array(x, dtype=np.complex64)
+        most = settings.zoom.RING_BYTES // 8
+        self._ring = buf[-most:].copy() if len(buf) > most else buf
+        self._ring_end += len(x)
+        first = self._ring_end - len(self._ring)
+        while len(self._ring_starts) > 1 and self._ring_starts[1] <= first:
+            self._ring_starts.pop(0)
+        self._ring_seq, self._ring_tune = self.seq, tune
+
+    def want_back(self, count: int):
+        """A plot will read up to `count` samples back from a block's end (`back`): a source that can't be read again
+        keeps them from now on, and reads blocks long enough to hold them"""
+        self._ring_idle = 0
+        if self._peek() is None:
+            self._ring_want = max(self._ring_want, int(count), 1)
+            self._ring_take()
+            self.want(min(int(count), settings.zoom.MAX_NFFT))
+
+    def mark(self) -> int | None:
+        """Where the current block ends, to read back from later (`back`), None when nothing is kept"""
+        if self._peek() is not None:
+            return self.index + len(self.samples) # type: ignore
+        return self._ring_end if self._ring_want and self._ring_seq == self.seq else None
+
+    def back(self, count: int, mark: int | None = None) -> np.ndarray:
+        """Up to `count` contiguous samples ending at `mark` (the current block's end): fewer, or none, where no more
+        are there to read"""
+        peek = self._peek()
+        if peek is not None:
+            end = self.index + len(self.samples) if mark is None else mark # type: ignore
+            start = max(0, end - count)
+            return np.asarray(peek(start, end - start), dtype=np.complex64) if end > start else np.empty(0, dtype=np.complex64)
+        if not self._ring_want or self._ring_seq != self.seq:
+            return np.asarray(self.samples)[-count:] if mark is None else np.empty(0, dtype=np.complex64)
+        stop = len(self._ring) - (0 if mark is None else self._ring_end - mark)
+        if stop <= 0:
+            return np.empty(0, dtype=np.complex64)
+        end = self._ring_end - len(self._ring) + stop
+        run = max((s for s in self._ring_starts if s < end), default=end) # where the run the mark is in begins
+        return self._ring[max(0, stop - count, stop - (end - run)):stop]
 
     def trigger(self):
         """An external trigger event (SCPI `*TRG`, the web page's Trigger, the console's `trigger`): the plots that wait

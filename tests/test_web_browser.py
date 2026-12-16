@@ -333,7 +333,8 @@ def test_markers_are_drawn_moved_and_resized_with_the_mouse(page):
         page.evaluate("([id, mid]) => plotOp('marker_del', {id, marker: mid})", [pid, m["id"]])
     page.wait_for_function("(id) => state.plots[id].markers.length === 0", arg=pid)
     select(page, "PSD")            # its draw tool is in the inspector
-    assert page.evaluate("(id) => runtime[id].tool", pid) == "channel"
+    assert page.evaluate("(id) => runtime[id].tool", pid) == "select"
+    page.select_option(f"#tool-{pid}", "channel")
 
     # drag over a signal's left and right bounds: a channel marker appears there (20 kHz tone, 250 kHz span)
     _drag(page, _px(page, pid, 15_000), _px(page, pid, 25_000))
@@ -377,6 +378,75 @@ def test_markers_are_drawn_moved_and_resized_with_the_mouse(page):
     _drag(page, _px(page, pid, 80_000, 0.2), _px(page, pid, 100_000, 0.2))
     page.wait_for_timeout(500)
     assert len(_markers(page, pid)) == 2
+
+def test_a_dragged_band_asks_what_to_do_with_it(page):
+    stop(page)
+    page.click("#btn-reset")
+    page.click("#btn-next")
+    pid = _psd_id(page)
+    page.wait_for_function("(id) => runtime[id].frame && runtime[id].geom && runtime[id].geom[0]", arg=pid)
+    for m in _markers(page, pid):
+        page.evaluate("([id, mid]) => plotOp('marker_del', {id, marker: mid})", [pid, m["id"]])
+    page.wait_for_function("(id) => state.plots[id].markers.length === 0", arg=pid)
+    page.evaluate("(id) => { runtime[id].tool = 'select'; resetZoom(id); }", pid)
+    menu = page.locator(".band-menu")
+
+    _drag(page, _px(page, pid, 15_000), _px(page, pid, 25_000))
+    menu.wait_for()
+    assert _markers(page, pid) == [] # nothing is made until something is picked
+    page.keyboard.press("Escape")
+    menu.wait_for(state="detached")
+
+    _drag(page, _px(page, pid, 15_000), _px(page, pid, 25_000))
+    menu.locator("select").first.select_option("Channel power")
+    page.wait_for_function("(id) => state.plots[id].markers.length === 1", arg=pid)
+    m = _markers(page, pid)[0]
+    assert m["kind"] == "channel" and abs(float(m["freq"]) - 20_000) < 1500 and abs(float(m["bw"]) - 10_000) < 2500, m
+    page.evaluate("([id, mid]) => plotOp('marker_del', {id, marker: mid})", [pid, m["id"]])
+    page.wait_for_function("(id) => state.plots[id].markers.length === 0", arg=pid)
+
+    if page.evaluate("canSelect()"): # the selection is the DSP plots' (rpps)
+        _drag(page, _px(page, pid, -80_000, 0.2), _px(page, pid, -60_000, 0.2))
+        menu.get_by_role("button", name="Select", exact=True).click()
+        page.wait_for_function("() => { const s = selection(); return s && Math.abs(s[0] + 80000) < 2500 && Math.abs(s[1] + 60000) < 2500; }")
+        _drag(page, _px(page, pid, -80_000, 0.8), _px(page, pid, -60_000, 0.8))
+        menu.get_by_role("button", name="Deselect").click()
+        page.wait_for_function("() => selection() === null")
+
+    _drag(page, _px(page, pid, 10_000, 0.2), _px(page, pid, 40_000, 0.2))
+    menu.get_by_role("button", name="Zoom").click()
+    page.wait_for_function("""(id) => { const [a, b] = (state.plots[id].settings.view || '0:0').split(':').map(Number);
+        return Math.abs(a - 10000) < 2500 && Math.abs(b - 40000) < 2500; }""", arg=pid)
+    page.evaluate("(id) => resetZoom(id)", pid)
+    page.wait_for_function("(id) => state.plots[id].settings.view === ''", arg=pid)
+
+
+def test_zoom_reaches_the_server_and_steps_back(page):
+    stop(page)
+    pid = _psd_id(page)
+    select(page, "PSD")
+    page.evaluate("(id) => { resetZoom(id); runtime[id].zoomBack = []; runtime[id].zoomAt = -1e9; }", pid)
+    page.wait_for_function("(id) => state.plots[id].settings.view === '' && runtime[id].geom[0]", arg=pid)
+    page.mouse.move(*_px(page, pid, 20_000))
+    page.mouse.wheel(0, -600)
+    page.wait_for_function("(id) => state.plots[id].settings.view !== ''", arg=pid)
+    first = page.evaluate("(id) => runtime[id].zoom[0]", pid)
+    page.wait_for_timeout(700) # another gesture, another step back
+    page.mouse.wheel(0, -600)
+    page.wait_for_function("([id, w]) => runtime[id].zoom[0][1] - runtime[id].zoom[0][0] < w * 0.6", arg=[pid, first[1] - first[0]])
+    page.keyboard.press("Backspace")
+    page.wait_for_function("([id, z]) => runtime[id].zoom[0] && Math.abs(runtime[id].zoom[0][0] - z[0]) < 1", arg=[pid, first])
+    page.keyboard.press("0")
+    page.wait_for_function("(id) => state.plots[id].settings.view === '' && !runtime[id].zoom[0]", arg=pid)
+
+    a, b = _px(page, pid, 10_000, 0.2), _px(page, pid, 50_000, 0.7)
+    page.keyboard.down("Alt")
+    _drag(page, a, b)
+    page.keyboard.up("Alt")
+    page.wait_for_function("(id) => runtime[id].zoom[0] && runtime[id].yzoom[0]", arg=pid)
+    page.evaluate("(id) => resetZoom(id)", pid)
+    page.wait_for_function("(id) => !runtime[id].yzoom[0] && state.plots[id].settings.view === ''", arg=pid)
+
 
 def test_hover_shows_frequency_and_level_under_the_cursor(page):
     stop(page)
@@ -678,20 +748,21 @@ def test_the_1_to_1_button_shows_the_whole_axis_again(page):
     page.locator(".plot-header button:has-text('1:1')").first.click()
     assert zoomed(page) == [] and not page.locator(".plot-header button:has-text('1:1')").first.is_visible()
 
-def test_the_zoom_goes_when_the_radio_is_retuned(page):
+def test_the_zoom_stays_through_a_retune_that_still_reaches_it(page):
     drawn(page)
     box = page.locator("#panels .plot canvas").first.bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 3)
-    page.mouse.wheel(0, -400)
-    assert zoomed(page)
+    page.mouse.wheel(0, -800)
+    window = zoomed(page)
+    assert window
     page.fill("#in-fs", "200k")
     page.press("#in-fs", "Enter")
     page.click("#btn-start") # the next frame is of the new range
-    deadline = time.monotonic() + 5
-    while zoomed(page) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert zoomed(page) == []
+    page.wait_for_function("Object.values(runtime).some((r) => r.zoomFull[0] && Math.abs(r.zoomFull[0][1] - r.zoomFull[0][0] - 200000) < 1)")
+    kept = zoomed(page)
+    assert kept and all(abs(a - b) < 0.01 for a, b in zip(kept[0], window[0])) # (the server has it to a millihertz)
     page.click("#btn-stop")
+    page.locator(".plot-header button:has-text('1:1')").first.click()
     page.fill("#in-fs", "250k")
     page.press("#in-fs", "Enter")
 

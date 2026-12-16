@@ -10,10 +10,11 @@ from .freq import FreqPlot
 from .settings import SETTING_CMAP, Setting, override, parse_time, time_text
 from .source import RT
 from .triggers import DensityMixin
+from .zoom import ZOOM_SETTINGS, ZoomMixin
 
 
 @plot("Persistence")
-class PST(DensityMixin, FreqPlot):
+class PST(ZoomMixin, DensityMixin, FreqPlot):
     """Persistence histogram of the block's overlapped frames, the chance of a frame passing each frequency / level pixel,
     with the live trace and a max hold over it"""
     TITLE = "Persistence"
@@ -53,7 +54,7 @@ class PST(DensityMixin, FreqPlot):
         Setting("show_max", "Max hold", "check", default=False, help="max hold trace over the histogram", group="Trace"),
         Setting("hold_alpha", "Max hold intensity", "number", default=0.5, min=0.05, max=1.0, step=0.05,
                 help="opacity of the max hold trace, 1 can not be told from the live trace", group="Trace"),
-    ) + DensityMixin.BOX_SETTINGS
+    ) + DensityMixin.BOX_SETTINGS + ZOOM_SETTINGS
 
     def reset(self):
         super().reset()
@@ -66,7 +67,26 @@ class PST(DensityMixin, FreqPlot):
         if key == "show_max":
             self._max = None # restart the hold when toggled
 
-    def _histogram(self, rows, btm, top):
+    def zoomed_rows(self, rows):
+        """(rows to draw, the frequencies they span or None for the whole axis, readout): a zoom window's bins, from a
+        finer FFT when the plot's own has too few of them"""
+        n = rows.shape[-1]
+        bins = self.window_bins(n)
+        if bins is None:
+            return rows, None, []
+        size = self.zoom_nfft(n)
+        got = None if size is None else self.fine_samples(size, settings.zoom.PST_FRAMES, max(1, size // 4))
+        if got is not None:
+            x, size = got
+            freqs, fine = self.fine_rows(x, size, max(1, size // 4))
+            step = self.source.fs / size
+            return fine, (float(freqs[0]), float(freqs[-1] + step)), [self.zoom_readout(size)]
+        i, j = bins
+        fmin, _ = self.source.freq_range()
+        step = self.source.fs / n
+        return rows[:, i:j], (fmin + i * step, fmin + j * step), []
+
+    def _histogram(self, rows, btm, top, span=None):
         """What is lit by this block shows at full brightness and goes dark the moment it stops. Where it was lit
         earlier it shows as a dimmer ghost of the same colours"""
         width = self.x or min(rows.shape[-1], settings.pst.MAX_WIDTH) # (more columns than a plot has pixels only cost)
@@ -78,7 +98,7 @@ class PST(DensityMixin, FreqPlot):
         colour = np.log1p(np.arange(len(rows) + 1, dtype=np.float32) / len(rows) * self.contrast)
         colour *= 1.0 / np.log1p(self.contrast)
         new = np.minimum(colour, 1.0).take(hits)
-        key = (hits.shape, btm, top)
+        key = (hits.shape, btm, top, span)
         if key != self._key or self._seen is None: # axes moved, history no longer lines up
             self._key = key
             self._seen = new.copy()
@@ -143,15 +163,16 @@ class PST(DensityMixin, FreqPlot):
         if not len(raw):
             return None
         self.last = mean_db(raw) # what markers measure
-        rows = self.smooth(raw)
+        nfft = raw.shape[-1]
+        rows, image_x, zoomed = self.zoomed_rows(self.smooth(raw))
         btm, top = self.y_range(rows)
-        data = self._histogram(rows, btm, top)
+        data = self._histogram(rows, btm, top, image_x)
         fmin, fmax = self.source.freq_range()
         frame = Frame([Axis(
             xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(rows, btm, top),
-            image=Image(data[::-1], cmap=self.cmap), # matrix row 0 is the lowest level
-            traces=self.build_traces(raw) + self.box_trace(rows.shape[-1]),
-        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(rows.shape[-1]) + self.density_readout(raw)
-            + self.poi_readout(rows.shape[-1]) + self.gap_readout())
+            image=Image(data[::-1], cmap=self.cmap, x=image_x), # matrix row 0 is the lowest level
+            traces=self.build_traces(raw) + self.box_trace(nfft),
+        )], title=f"{self.TITLE} - {len(rows)} FFTs", readout=self.rbw_readout(nfft) + zoomed + self.density_readout(raw)
+            + self.poi_readout(nfft) + self.gap_readout())
         self.apply_markers(frame)
         return frame

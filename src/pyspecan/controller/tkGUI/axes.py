@@ -450,7 +450,7 @@ class AxesMixin(Host):
         data = self.images[i]
         rows = data.shape[0]
         top, btm = (ax.ymax, ax.ymin) if ax.ymin is not None else (0, rows)
-        extent = (xmin, xmax, btm, top)
+        extent = (*(im.x or (xmin, xmax)), btm, top)
         art = mpl.art("img")
         if art is None:
             art = mpl.imshow(

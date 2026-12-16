@@ -53,7 +53,15 @@ function fmtTime(v, span) {
     return `${+(v / scale).toPrecision(4)} ${name}`;
 }
 // the x formatter of an axis over [xmin, xmax]
-const fmtXOf = (axis, xmin, xmax, full) => axis.xfmt === "freq" ? (full ? fmtHzFull : fmtHz)
+// a frequency axis' labels: more decimals than fmtHz's three where a tenth of the axis needs them, so a deep zoom's don't repeat
+function fmtHzOn(xmin, xmax) {
+    const top = Math.max(Math.abs(xmin), Math.abs(xmax)), unit = SI.find(([scale]) => top >= scale);
+    const [scale, suffix] = unit || [1, ""];
+    const digits = Math.ceil(-Math.log10((xmax - xmin) / 10 / scale));
+    if (!(digits > 3) || !Number.isFinite(digits)) return fmtHz;
+    return (v) => (v / scale).toFixed(Math.min(digits, 9)) + suffix;
+}
+const fmtXOf = (axis, xmin, xmax, full) => axis.xfmt === "freq" ? (full ? fmtHzFull : fmtHzOn(xmin, xmax))
     : axis.xfmt === "time" ? (v) => fmtTime(v, xmax - xmin) : fmtNum;
 // trace point i's x: its own, or one point per bin across the axis' x range, or i without one (see plots.frame.Trace)
 const traceX = (s, i, axis) => (s.x ? s.x[i] : axis.xmin != null && axis.xmax != null ? axis.xmin + (i * (axis.xmax - axis.xmin)) / s.y.length : i);
@@ -206,7 +214,7 @@ function fieldNote(input, text) {
     n.textContent = text;
 }
 
-const newRuntime = (id) => ({id, frame: null, images: {}, tool: "channel", zoom: {}, zoomFull: {}});
+const newRuntime = (id) => ({id, frame: null, images: {}, tool: "select", zoom: {}, yzoom: {}, zoomFull: {}});
 
 function fillSelect(el, options, label = (o) => o) {
     if (el.options.length === options.length && options.every((o, i) => el.options[i].value === o)) return;

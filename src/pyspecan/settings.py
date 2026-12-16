@@ -8,6 +8,17 @@ class web_websocket: # controller.WEB.websocket
     MAX_IN_FLIGHT = 2 # frames sent to a client that it has not acknowledged yet
     STALL = 2.0 # [s] without an ack and the client is treated as not acknowledging at all
 
+class zoom: # plots.zoom
+    MARGIN = 0.15 # of the window's width drawn in detail on each side of it: a small pan needs no new frame
+    OUTSIDE = 4   # the rest of the span gets points / this
+    BINS = 512    # a window with fewer FFT bins than this is transformed again, finer
+    MAX_NFFT = 1 << 20   # the finest FFT a zoom makes
+    MAX_SECONDS = 0.5    # and the longest frame of samples it waits for
+    FRAMES = 4    # frames of it a PSD averages, Persistence draws PST_FRAMES
+    PST_FRAMES = 32
+    ROW_BINS = 2048 # columns of a zoomed spectrogram at most
+    RING_BYTES = 64 << 20 # a radio's newest samples kept for zooming, at most
+
 class web_wire: # controller.WEB.wire
     DELTA_MAX = 0.5 # a d2 is sent while fewer than this share of the values changed, else the q2 is smaller
     LEVEL = 6 # zlib level of a small message

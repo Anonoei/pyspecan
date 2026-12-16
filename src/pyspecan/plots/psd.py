@@ -3,7 +3,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..measure import trigger, units, windows
+from .. import settings
+from ..measure import detector, trigger, units, windows
+from ..measure.dual import mean_db
 from ..measure.flatness import Flatness
 from ..utils import fft
 from .base import About, plot
@@ -13,8 +15,11 @@ from .parse import fmt_hz, limit_points, limit_text, ref_level
 from .reduce import envelope
 from .settings import Setting, parse_time, time_text
 from .source import SWEPT
-from .traces import TRACE_COLORS, WRITE, NoiseMixin, RefMixin, TraceMixin
+from .traces import BLANK, TRACE_COLORS, WRITE, NoiseMixin, RefMixin, TraceMixin
 from .triggers import FREE_RUN, GATED, MASK, TRIGGERS, TriggerMixin
+from .zoom import ZOOM_SETTINGS, ZoomMixin
+
+ZOOM_COLOR = "#4dd0e1" # the trace of a zoom window's own, finer FFT
 
 if TYPE_CHECKING: # mixed into a FreqPlot
     _GateHost = FreqPlot
@@ -145,7 +150,7 @@ class GateMixin(TriggerMixin, _GateHost):
 
 
 @plot("PSD")
-class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
+class PSD(ZoomMixin, GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
     """Power spectral density as an analyzer's traces: each of them clear/write, average, max / min hold, view or
     blank (see TraceMixin), every one sees every frame of the block (the persistence plot is the realtime view).
     Markers and measurements read the marker trace at full resolution, only the drawn traces go through the detector.
@@ -172,7 +177,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         cost=1.0,
     )
     ACTIONS = RefMixin.ACTIONS + NoiseMixin.ACTIONS + ("store flat", "clear flat")
-    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + NoiseMixin.SETTINGS + GateMixin.SETTINGS + TriggerMixin.SETTINGS
+    SETTINGS = FreqPlot.SETTINGS + TraceMixin.SETTINGS + RefMixin.SETTINGS + NoiseMixin.SETTINGS + GateMixin.SETTINGS + TriggerMixin.SETTINGS + ZOOM_SETTINGS
 
     def reset(self):
         super().reset()
@@ -182,6 +187,11 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         self._gate = None
         self._mask = (0, 0, None, None)
         self.reset_trigger()
+        self._folded: tuple | None = None  # the block the traces last took in
+
+    def changed(self, key):
+        super().changed(key)
+        self._rezoomed = key == "view"
 
     def act(self, action):
         if action == "store flat": # the receiver's response, from the marker trace of a quiet (best terminated) input
@@ -224,8 +234,12 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
     def render(self):
         raw = self.spectrum_rows()
         self.fired = bool(len(raw)) and (self.gated or self.trigger_source)
+        block = (self.source.epoch, self.source.seq)
+        again = self.__dict__.pop("_rezoomed", False) and block == self._folded # drawn again for a zoom: averages have it
         if len(raw):
-            self.fold(raw)
+            if not again:
+                self.fold(raw)
+            self._folded = block
         elif not (self.gated or self.trigger_source) or self.last is None:
             if self.trigger_source:
                 fmin, fmax = self.source.freq_range()
@@ -254,6 +268,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         if self.last_shown is not None:
             self.ref_frame(frame, self.last_shown)
         self.apply_markers(frame)
+        self.add_fine(frame, n)
         if self.trigger_source:
             lines, info = self.trigger_overlay()
             frame.axes[0].traces += lines
@@ -265,6 +280,26 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
                 frame.axes.append(g)
         self._frame = frame
         return frame
+
+    def add_fine(self, frame: Frame, n: int):
+        """Zoomed past the FFT's bins: the window again from a longer FFT of the newest samples, a trace of its own over
+        the others (which stay what markers and holds read)"""
+        if self.gated or self.trigger_source or all(self.mode(i) == BLANK for i in range(self.N_TRACES)):
+            return
+        size = self.zoom_nfft(n)
+        if size is None:
+            return
+        got = self.fine_samples(size, settings.zoom.FRAMES, size // 2)
+        if got is None:
+            frame.readout.append(("Zoom RBW", "waiting for more samples"))
+            return
+        x, size = got
+        freqs, rows = self.fine_rows(x, size, size // 2)
+        y = mean_db(rows) # (not through the vbw: it would blur away the bins this is for)
+        points = self.points or len(y) # type: ignore
+        idx, y = detector.reduce(y, points, self.detector) # type: ignore
+        frame.axes[0].traces.append(Trace(y, freqs[0] + idx * (self.source.fs / size), color=ZOOM_COLOR, name="zoom", width=1.0))
+        frame.readout.append(self.zoom_readout(size))
 
     def preview(self, samples, fraction: float):
         """While a long block arrives (a sweep time of a second or more) the trace is painted from the left, as a swept analyzer
@@ -281,7 +316,7 @@ class PSD(GateMixin, NoiseMixin, RefMixin, TraceMixin, FreqPlot):
         row = self.flatten(units.scale_power(power, self.source.fs, win, self.unit, cal, ext), self.source.fs)
         if self.has_factor(): # (corrections per bin: the same after averaging as before)
             row = row + np.asarray(self.factor(self.bin_freqs(n)))
-        rx, ry = self.reduced(row, self.points, self.detector)
+        rx, ry = self.reduced(row, self.points, self.detector) # (whole span, evenly: `fraction` is cut out of it)
         fmin, fmax = self.source.freq_range()
         cut = max(1, int(fraction * len(ry)))
         base = self._frame

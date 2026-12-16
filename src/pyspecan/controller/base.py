@@ -214,7 +214,11 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
         """Change a plot setting, plots linked to it (or every plot, for a global) follow"""
         with self.lock:
             self.plots.set(pid, key, value)
-            if key != "enabled": # pausing a plot must not draw it
+            if key == "view": # a zoom: only the plots that show this window, the others would fold their block in again
+                plot = self.plots.get(pid)
+                sharing = {id(p) for p in self.plots.sharing(pid, plot.setting(key))} # type: ignore[arg-type]
+                self.redraw({i for i, p in self.plots if id(p) in sharing and i in self.plots.visible()})
+            elif key != "enabled": # pausing a plot must not draw it
                 self.redraw()
 
     def save_layout(self) -> str:
@@ -489,12 +493,12 @@ class Controller(StateMixin, CommandMixin, PlaybackMixin, PresetMixin):
             self._markers(pid).set_many(mid, values)
             self.redraw()
 
-    def redraw(self):
-        """Draw the current block again, markers edited while stopped would show nothing until the next block"""
+    def redraw(self, only=None):
+        """Draw the current block again (`only`: these plots), markers edited while stopped would show nothing until the next block"""
         with self.lock:
             if self.playing or self.source.seq == 0: # playing: the next block shows it, nothing read yet: nothing to draw
                 return
-            self.deliver(self.render(), self.get_status())
+            self.deliver(self.render(only), self.get_status())
 
     def reset_plots(self):
         with self.lock:

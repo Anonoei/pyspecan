@@ -96,6 +96,7 @@ class Image:
     span: float | None = None   # scroll: the seconds the `rows` of history span, views label y from 0 (top) to it
     partial: bool = False       # scroll: the newest row of `data` is a stand-in, shown while it is still being made: the next row pushed takes
                                 # its place instead of pushing it down (so a view that misses frames still has one row for each)
+    x: tuple[float, float] | None = None # the part of the axis' x range the image covers (a zoom window), None: all of it
 
 @dataclass
 class Surface:
@@ -220,6 +221,7 @@ def _axis_dict(ax: Axis, digits) -> dict:
         d["image"] = {
             "data": base64.b64encode(data.tobytes()).decode(), "rows_in": data.shape[0], "cols": data.shape[1],
             "cmap": im.cmap, "scroll": im.scroll, "rows": im.rows, "clear": im.clear, "span": im.span, "partial": im.partial,
+            "x": None if im.x is None else [float(v) for v in im.x],
         }
     if ax.levels is not None:
         d["levels"] = levels_dict(ax.levels)

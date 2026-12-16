@@ -431,6 +431,25 @@ Markers go on any spectrum (`+ Marker`, or `marker=<kind>` in a layout):
 | limit | `preset` picks an EMC standard's line (see [EMC limits](#emc-limits)); a line to drag, or a line through `freq:level` points (`1M:-40, 2M:-50`; the same frequency twice is a step), pass / fail with the margin, and a log of every change of verdict (`export <id> limits <file>`) |
 | signals | with RPPS: every signal found, see [DSP plots](dsp.md) |
 
+## Zooming
+
+In the web view, drag over a frequency plot to select a band: a menu offers to zoom to it, measure it (channel power, ACPR,
+occupied bandwidth), add a plot that analyzes it, select it, or tune to it. The wheel or a pinch zooms too, shift-drag pans, alt-drag
+zooms a box, Backspace goes back a zoom and `0` or a double click shows the whole span. While zoomed, the strip above the plot is
+the whole span with the window on it. **Drag draws** in a plot's settings makes a drag draw a marker directly instead.
+
+Plots that are linked zoom together. The window is their `view` setting (`99.5M:100.5M`), which is not saved with a layout.
+
+A PSD, Spectrogram or Persistence plot gets finer as you zoom. Once the window holds fewer than about 500 bins of the plot's FFT,
+it is transformed again with a longer one, and the readout gives its `Zoom RBW`. On a PSD that is a trace of its own (cyan);
+markers, measurements and holds still read the whole span at the plot's own RBW. A spectrogram's history is redrawn too, as far
+back as the samples can be read: all of a file, and on a radio the newest 64 MB kept since the plot was zoomed (`Zoom rows` says
+how many). Resolution costs time, `1 / RBW` seconds a frame at least, so a deep zoom updates more slowly and smears short bursts;
+a frame is at most half a second.
+
+The **selected** band is the `Signal freq` and `Signal BW` of the Analysis settings. The DSP plots analyze it, and Power Meter,
+Zero Span and Cepstrum use it while their own band is blank.
+
 ## Resolution bandwidth
 
 A spectrum plot's **RBW** is `auto` by default: the model's FFT size (`-n`) and the window decide it, and every plot
