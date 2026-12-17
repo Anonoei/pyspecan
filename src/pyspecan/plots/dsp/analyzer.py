@@ -61,7 +61,7 @@ class Selection:
 
 @dataclass
 class Lock:
-    """The selection's symbols. centres: each symbol's instant in the baseband samples (at Fs), syms: frequency / phase /
+    """The selection's symbols. centers: each symbol's instant in the baseband samples (at Fs), syms: frequency / phase /
     gain corrected (unit rms), points: the constellation (unit rms). rpps: its rpps.sync.Lock, for what is measured from
     it (errors, summary, matched filter, reference waveform)"""
     mod: str
@@ -70,7 +70,7 @@ class Lock:
     beta: float
     cfo: float      # Hz
     Fs: float
-    centres: np.ndarray
+    centers: np.ndarray
     syms: NDArray[np.complexfloating]
     points: NDArray[np.complexfloating]
     esn0: float
@@ -82,7 +82,7 @@ class Lock:
         """From an rpps.sync.Lock of x"""
         d = lk.det
         return cls(d.mod, float(d.baud), float(d.sps), float(d.beta), float(d.cfo), Fs,
-                   lk.centres, lk.symbols, lk.points, float(lk.quality.esn0_db), float(lk.quality.evm_pct), lk)
+                   lk.centers, lk.symbols, lk.points, float(lk.quality.esn0_db), float(lk.quality.evm_pct), lk)
 
 @dataclass
 class Shown:

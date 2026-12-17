@@ -6,6 +6,10 @@ is on PyPI.
 
 ## Unreleased
 
+### Upgrading
+
+- Install pysdrlib 0.11.1 or later and, for the DSP plots, rpps 0.12 or later.
+
 ### Added
 
 - Python 3.10, 3.11 and 3.15 are supported. On 3.10 and 3.11 this needs the pysdrlib and rpps releases that support them.

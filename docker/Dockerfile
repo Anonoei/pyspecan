@@ -16,7 +16,7 @@ WORKDIR /data
 # The release installed, with the rpps (the dsp extra) and the pysdrlib it works with (the release workflow passes the
 # tag's version; the default is the current one's). --only-binary: no wheel is an error, not a build without the kernels
 ARG PYSPECAN_VERSION=0.9.0
-RUN pip install --no-cache-dir --only-binary=rpps,pysdrlib "pyspecan[web,dsp]==$PYSPECAN_VERSION" "pysdrlib[remote]>=0.11.0" \
+RUN pip install --no-cache-dir --only-binary=rpps,pysdrlib "pyspecan[web,dsp]==$PYSPECAN_VERSION" "pysdrlib[remote]>=0.11.1" \
     && python -c "import pyspecan, rpps._native"
 USER pyspecan
 EXPOSE 8000
