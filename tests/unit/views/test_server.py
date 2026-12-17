@@ -13,7 +13,7 @@ import pytest
 from pyspecan._internal import main as m
 from pyspecan.utils.notify import notify
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 
 needs_unix = pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="systemd's notify socket is a unix socket")
 

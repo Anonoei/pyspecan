@@ -11,7 +11,7 @@ import re
 
 import pytest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parents[3]
 DOCS = ROOT / "docs"
 GENERATED = {DOCS / "api", DOCS / "reference", DOCS / "llms.txt", DOCS / "llms-full.txt"}
 
@@ -81,20 +81,6 @@ def test_gen_docs(tmp_path):
     assert "## pyspecan.plots" in full and "## pyspecan.controller.WEB.wire" in full
     assert '[plot "PSD"]' in full
     assert len(full) < 240_000, f"llms-full.txt is {len(full)} bytes: about {len(full)//4} tokens"
-
-
-def test_every_environment_variable_is_listed():
-    """pyspecan._env.VARIABLES names what the code reads from the environment"""
-    from pyspecan._env import VARIABLES
-    read = set()
-    for path in (ROOT / "src" / "pyspecan").rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        names = dict(re.findall(r'^([A-Z_]+_ENV) = "(\w+)"', text, re.M))
-        for name in re.findall(r'(?:environ(?:\.get\(|\[)|getenv\()\s*("\w+"|[A-Z_]+_ENV)', text):
-            read.add(name.strip('"') if name.startswith('"') else names[name])
-        read.update(re.findall(r'"(\w+)" in os\.environ', text))
-    assert read, "no variable found: the pattern is wrong"
-    assert read - set(VARIABLES) == set(), "add these to pyspecan/_env.py"
 
 
 def test_every_plot_is_listed():

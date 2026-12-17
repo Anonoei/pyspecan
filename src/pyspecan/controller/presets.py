@@ -1,12 +1,12 @@
 """Named setups ("Save / Recall" and "Preset"): the instrument's state (`save_state`) under a
 name in a folder, and the state the controller started with to go back to"""
 import json
-import os
 import pathlib
 import re
 from typing import TYPE_CHECKING
 
 from .. import settings
+from .._env import get as env_get
 
 if TYPE_CHECKING:
     from .host import Host
@@ -30,10 +30,10 @@ NAME = re.compile(r"^[\w][\w .+-]{0,63}$")
 
 def folder() -> pathlib.Path:
     """Where the presets are kept: $PYSPECAN_PRESETS, else the user's config folder"""
-    env = os.environ.get("PYSPECAN_PRESETS")
+    env = env_get("PYSPECAN_PRESETS")
     if env:
         return pathlib.Path(env).expanduser()
-    base = os.environ.get("XDG_CONFIG_HOME")
+    base = env_get("XDG_CONFIG_HOME")
     return (pathlib.Path(base).expanduser() if base else pathlib.Path.home() / ".config") / "pyspecan" / "presets"
 
 

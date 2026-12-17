@@ -22,7 +22,7 @@ def _shipped() -> bool:
     import rpps.profile
     return bool(rpps.profile.ls())
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 need_rpps = pytest.mark.skipif(not HAVE_RPPS, reason="needs rpps (pyspecan[dsp])")
 need_config = pytest.mark.skipif(not _shipped(), reason="needs rpps' shipped config (RPPS_CONFIG_SHIPPED=0 leaves it out)")
 

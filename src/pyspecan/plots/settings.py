@@ -5,10 +5,10 @@ parsing and validation live here, and every view builds its widgets from the
 same descriptors (html inputs, tk widgets, console commands).
 """
 import importlib.util
-import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from .._env import get as env_get
 from . import colormap
 from .frame import CAMERAS
 from .parse import antenna_text, baud_text, freq_text, quantity
@@ -109,7 +109,7 @@ def by_key(settings, key: str) -> Setting | None:
 def _have_rpps() -> bool:
     """Is the optional DSP library (rpps) installed. Found without importing it, the plots that use it import it
     when they first run. PYSPECAN_NO_RPPS=1 hides it"""
-    if os.environ.get("PYSPECAN_NO_RPPS"):
+    if env_get("PYSPECAN_NO_RPPS"):
         return False
     try:
         return importlib.util.find_spec("rpps") is not None

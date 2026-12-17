@@ -24,7 +24,7 @@ pickers list plots in); marker kinds go in a module of `plots/markers/`; math on
 `pyspecan.measure`. Plots on rpps go in `plots/dsp/` and import rpps inside the call, so pyspecan still imports and
 runs without it. Then:
 
-- `tests/test_plots.py` for what it computes; `tests/test_web_all.py` draws every registered plot and marker kind in a
+- `tests/unit/plots/test_plots.py` for what it computes; `tests/unit/views/test_web_all.py` draws every registered plot and marker kind in a
   real browser.
 - Its `ABOUT.cost` from `python tools/benchmark.py --plots <name>` (the benchmark flags a cost more than twice off).
 

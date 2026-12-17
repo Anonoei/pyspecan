@@ -2,7 +2,7 @@
 import ast
 import pathlib
 
-SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "pyspecan"
+SRC = pathlib.Path(__file__).resolve().parents[3] / "src" / "pyspecan"
 
 PRIVATE = { # still imported across modules: only ever shorter
     "__init__.py: _internal",

@@ -3,7 +3,7 @@ CHANGELOG, not the version being worked on"""
 import pathlib
 import re
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
 def test_the_release_image_installs_this_version():

@@ -2,7 +2,7 @@
 
 Each script in [examples/](https://github.com/Anonoei/pyspecan/tree/main/examples) shows the way pyspecan recommends
 doing one thing, and checks that it worked. Run them from the repository root (`python examples/<name>.py`). They make
-their own signals and need nothing else (dsp.py and bursts.py need rpps, `pip install pyspecan[dsp]`); `tests/test_examples.py`
+their own signals and need nothing else (dsp.py and bursts.py need rpps, `pip install pyspecan[dsp]`); `tests/unit/app/test_examples.py`
 runs them, and the guides show them in full.
 
 | Script | Shows | In |

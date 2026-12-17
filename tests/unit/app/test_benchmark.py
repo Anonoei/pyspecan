@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 
 def test_benchmark_writes_costs_in_psds(tmp_path):
     out = tmp_path / "benchmark.json"

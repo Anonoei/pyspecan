@@ -166,7 +166,7 @@ def test_without_tkinter_help_works_and_the_tk_view_says_what_it_needs():
     code = ("import sys; sys.modules['tkinter'] = None\n"
             "from pyspecan._internal.main import main\n"
             "main()\n")
-    env = dict(os.environ, PYTHONPATH=str(pathlib.Path(__file__).resolve().parent.parent / "src"))
+    env = dict(os.environ, PYTHONPATH=str(pathlib.Path(__file__).resolve().parents[3] / "src"))
     run = lambda *a: subprocess.run([sys.executable, "-c", code, *a], capture_output=True, text=True, env=env, timeout=60)
     helped = run("--help")
     assert helped.returncode == 0 and "--view" in helped.stdout, helped.stderr

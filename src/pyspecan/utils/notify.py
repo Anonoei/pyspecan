@@ -1,12 +1,13 @@
 """Tell systemd how the service is doing (`Type=notify`): the sd_notify protocol, a datagram to $NOTIFY_SOCKET, no library.
 Without systemd (no $NOTIFY_SOCKET) every call does nothing"""
-import os
 import socket
+
+from .._env import get as env_get
 
 
 def notify(state: str) -> bool:
     """Send `state` ("READY=1", "STOPPING=1", "STATUS=text"); False when there is no systemd to tell or it did not take it"""
-    path = os.environ.get("NOTIFY_SOCKET")
+    path = env_get("NOTIFY_SOCKET")
     if not path or path[0] not in "/@":
         return False
     if path[0] == "@": # an abstract socket

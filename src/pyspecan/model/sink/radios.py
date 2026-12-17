@@ -1,10 +1,9 @@
 """Finding radios: the servers known, what is attached here and on them, and the text that lists them for people"""
-import os
-
 import pysdrlib
 from pysdrlib import targets as _targets
 
 from ... import logger, settings
+from ..._env import get as env_get
 
 _log = logger.new("radios")
 
@@ -15,7 +14,7 @@ def parse_servers(value=None) -> list[str]:
     """Known pysdrlib servers as endpoints (pysdrlib's `targets.servers`): 'radiohost, tcp://other:5556' (commas or
     whitespace, or a list); None: $PYSPECAN_SERVERS, else $PYSDRLIB_SERVERS. An entry naming a radio is refused"""
     if value is None:
-        value = os.environ.get(SERVERS_ENV) or None
+        value = env_get(SERVERS_ENV) or None
     return _targets.servers(value)
 
 def remote_target(name):

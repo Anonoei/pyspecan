@@ -9,11 +9,11 @@ plots work is [`pyspecan.plots`](api/plots.md). Read them before adding a plot.
 |---|---|
 | What a package or module is and why (data path, rules, formats) | its docstring: the API pages render it |
 | How to use pyspecan for a task | a guide in `docs/guide/`, embedding a script from `examples/` with `--8<-- "examples/<name>.py"` |
-| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/test_examples.py` |
+| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/unit/app/test_examples.py` |
 | What agents need first | `AGENTS.md`; `llms.txt` / `llms-full.txt` are generated from it and the docstrings |
 | Screenshots | `media/`, made by `python tools/screenshots.py`, shown in README.md and the [gallery](gallery.md) |
 
-Python blocks in README.md and `docs/` run in `tests/test_docs.py` unless they hold `# docs: skip`. `python
+Python blocks in README.md and `docs/` run in `tests/unit/policy/test_docs.py` unless they hold `# docs: skip`. `python
 tools/builder.py -d` builds the site with `--strict`, so a broken snippet path or docstring cross-reference fails the
 build.
 
@@ -23,7 +23,7 @@ build.
 git clone https://github.com/Anonoei/pyspecan && cd pyspecan
 python tools/builder.py -s        # pip install -e ".[dev]"
 python tools/builder.py -t        # pytest
-python -m playwright install chromium   # once: the browser tests (tests/test_web_*.py) skip without it
+python -m playwright install chromium   # once: the browser tests (tests/unit/views/test_web_*.py) skip without it
 ```
 
 `tools/builder.py -h` lists the rest: `-d` docs (API pages and llms files by `tools/gen_docs.py`, then `zensical
@@ -46,7 +46,7 @@ Branch from `dev`, merge back into it; `main` is released.
 | `src/build.spec` | the pyinstaller spec of the standalone executable |
 | `docker/` | the release image, one built from the checkout, compose files ([Docker](guide/docker.md)) |
 | `examples/` | one self-checking script per recommended usage; the guides embed them |
-| `tests/` | the suite: `test_plots.py`, `test_measure.py`, `test_dsp.py`, `test_layout.py`, the views (`test_tk.py`, `test_web_*.py`, `test_controller.py`), `test_examples.py`, `test_docs.py` |
+| `tests/` | the suite, by area in `tests/unit/`: `app`, `controller`, `plots`, `scpi`, `views` (tk, web), and `policy` (tests of the source and docs themselves: encapsulation, settings, environment variables, docs, docker) |
 | `tools/` | `builder.py` (setup, tests, docs, release), `gen_docs.py` (API and reference pages, llms files), `benchmark.py` (cost of each plot; `_bench.py` keeps its baselines), `screenshots.py` (`media/`), `demo.py` (their synthetic capture) |
 | `docs/` | the site: guides, gallery, examples index, this page; `docs/api/` and `docs/llms*.txt` are generated |
 | `media/` | screenshots |
@@ -62,7 +62,7 @@ Branch from `dev`, merge back into it; `main` is released.
 - **A setting**: a `Setting` in the plot's `SETTINGS`; its key must not be a name the class uses (`@plot` refuses it).
 - **A web or console command**: one handler and one row in `COMMANDS` / `SETTINGS` (`controller/commands.py`) or
   `plot_ops()` (`controller/WEB/base.py`); a view that mutates state calls the controller, never the sink or plots.
-- **Measurement math**: `pyspecan.measure`, numpy only, tested in `tests/test_measure.py`.
+- **Measurement math**: `pyspecan.measure`, numpy only, tested in `tests/unit/plots/test_measure.py`.
 - **A command line option**: in the layer it belongs to (`pyspecan.arguments`: model, ui or plots), which is the only
   one that receives it.
 - **A sink**: a `Sink` subclass in `model/sink/` with its `args_*`, registered in `model/model.py`, with a panel in
@@ -83,17 +83,21 @@ ran.
 
 ## Changelog
 
-A change a user can see gets an entry in CHANGELOG.md under the "(Unreleased)" heading, in the change that makes it. It
+A change a user can see gets an entry in CHANGELOG.md under the open `## Unreleased` heading, in the change that makes it. It
 is written for someone upgrading, not for whoever wrote the code.
 
 A release has these sections, in this order, leaving out those with nothing in them:
 
 ```markdown
-## 0.10.0 (Unreleased)
+## Unreleased
 
 ### Highlights
 
 - The few things someone deciding whether to upgrade should know, a line each.
+
+### Upgrading
+
+- What to install or do to move to this release.
 
 ### Breaking
 
@@ -136,15 +140,15 @@ A release has these sections, in this order, leaving out those with nothing in t
 | `deploy-executable.yml` | a GitHub release | the pyinstaller executable for Linux and Windows, attached to the release once the tests passed |
 | `docker-publish.yml` | the release, or by hand | builds `docker/Dockerfile` from PyPI, checks it, pushes it to ghcr.io and Docker Hub |
 
-To release: check CHANGELOG.md's section against [Changelog](#changelog) and give its "(Unreleased)" heading its
-date; `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
+To release: check CHANGELOG.md's section against [Changelog](#changelog) and change its `## Unreleased` heading to
+the version and date (`## 0.10.0 (2027-01-15)`); `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
 `src/pyspecan/__init__.py`, commits, does not tag); merge to `main`; publish a GitHub release tagged exactly `v<version>`.
 
 pysdrlib and rpps release first: CI and `pip install pyspecan[dsp]` take them from PyPI, so the lower bounds in
 `pyproject.toml` (`pysdrlib>=`, `rpps>=`) must name released versions that have everything pyspecan calls.
 
 A release also changes the versions `docker/Dockerfile` installs (pyspecan, and the rpps and pysdrlib it works with), by
-hand: `tests/test_docker.py` fails once the CHANGELOG dates a release the file doesn't install.
+hand: `tests/unit/policy/test_docker.py` fails once the CHANGELOG dates a release the file doesn't install.
 
 The standalone executable builds locally with `pip install ".[tk]" pyinstaller`, then
 `pyinstaller --distpath dist --workpath build src/build.spec` and `./dist/pyspecan`.
@@ -160,8 +164,8 @@ The standalone executable builds locally with `pip install ".[tk]" pyinstaller`,
 - **I/O through pysdrlib:** file formats, radios, servers and TCP IQ are pysdrlib's; fix them there, not here.
 - **No aliases:** a rename or move drops the old name and fixes the callers.
 - **Tuning numbers in `pyspecan/settings.py`:** how much is kept, looked at or waited for, read where used as
-  `settings.<module>.NAME`. Protocol and format constants stay beside their code. `tests/test_settings.py` checks both;
-  `tests/test_encapsulation.py` that no `_private` name is imported from another module.
+  `settings.<module>.NAME`. Protocol and format constants stay beside their code. `tests/unit/policy/test_settings.py` checks both;
+  `tests/unit/policy/test_encapsulation.py` that no `_private` name is imported from another module.
 - **Failures are never silent:** a view shows an error in its status line, and it is printed (the logger is off by
   default).
 - **Docs live with what they describe:** concepts in the package / module docstring, usage in a guide that embeds an

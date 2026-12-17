@@ -1,6 +1,12 @@
 # pyspecan
 <img src="https://raw.githubusercontent.com/Anonoei/pyspecan/main/docs/assets/logo.svg" alt="pyspecan logo" width="96" align="right">
 
+[![PyPI](https://img.shields.io/pypi/v/pyspecan)](https://pypi.org/project/pyspecan/)
+[![Python](https://img.shields.io/badge/python-3.12--3.14-blue)](https://pypi.org/project/pyspecan/)
+[![Tests](https://github.com/Anonoei/pyspecan/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Anonoei/pyspecan/actions/workflows/tests.yml)
+[![Docs](https://img.shields.io/badge/docs-anonoei.github.io%2Fpyspecan-blue)](https://anonoei.github.io/pyspecan/)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](https://github.com/Anonoei/pyspecan/blob/main/LICENSE)
+
 A spectrum and signal analyzer for streaming radios and IQ playback, in your browser, on your desktop or in a terminal.
 
 - **Your radio, here or across the network:** HackRF, RTL-SDR, USRP, bladeRF, or a recording with no hardware at all.

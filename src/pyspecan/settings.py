@@ -1,7 +1,7 @@
 """pyspecan's settings: the tuning numbers, one class a module: how much is kept, looked at or waited for.
 
 Read them where they are used (`settings.<module>.NAME`), never imported by name, so that a change made while running is followed.
-Protocol and format constants stay beside their code (tests/test_settings.py lists them).
+Protocol and format constants stay beside their code (tests/unit/policy/test_settings.py lists them).
 """
 
 class web_websocket: # controller.WEB.websocket

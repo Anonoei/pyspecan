@@ -1,8 +1,8 @@
 """Create a CUI view"""
-import os
 import shutil
 import sys
 
+from ..._env import get as env_get
 from ...utils import args
 from ..base import View as _View
 
@@ -23,7 +23,7 @@ class View(_View):
     def __init__(self, **kwargs):
         self.running = True
         self.tty = sys.stdout.isatty()
-        self.use_color = self.tty and not kwargs.get("no_color") and "NO_COLOR" not in os.environ
+        self.use_color = self.tty and not kwargs.get("no_color") and env_get("NO_COLOR") is None
         self._width = int(kwargs.get("width") or ViewConfig.width)
         self._height = int(kwargs.get("height") or ViewConfig.height)
 

@@ -56,11 +56,12 @@ logs a warning (what it registered before failing stays). Set PYSPECAN_NO_EXTENS
 """
 import argparse
 import logging
-import os
 from importlib import metadata
 from typing import Any
 
 # isort: off
+from .._env import get as env_get
+
 # registration order is the order views list them in (sorting would also let analog's import of scope go first)
 from . import psd, spg, pst, fft, iq, scope, measure, analog, timefreq, sweep, emi, zerospan, pulse, noise, stability, dual, counter, powermeter, lockin, logic, network, tfmaps, peaktrack, cepstrum, iqquality, chanoccupancy, floortrend, modmap, spurs, kurtosis, delay, bearing, loopback, markers
 # isort: on
@@ -88,7 +89,7 @@ def load_extensions() -> list[str]:
     """Import the modules named in the EXTENSION_GROUP entry points, which registers their plots
     and marker kinds. Runs once, returns the names of the entry points that loaded"""
     global _extensions_loaded
-    if _extensions_loaded or os.environ.get("PYSPECAN_NO_EXTENSIONS"):
+    if _extensions_loaded or env_get("PYSPECAN_NO_EXTENSIONS"):
         return []
     _extensions_loaded = True
     loaded = []

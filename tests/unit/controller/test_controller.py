@@ -277,10 +277,9 @@ def test_marker_set_many_is_all_or_nothing():
 def test_frames_say_which_markers_the_mouse_can_edit():
     import json
 
-    from tests.test_plots import _two_tones, feed
-
     from conftest import FakeModel
     from pyspecan.plots import PLOTS, Source
+    from test_plots import _two_tones, feed
     model = FakeModel(nfft=256)
     src = Source(model)
     for name in ("PSD", "Spectrogram"):

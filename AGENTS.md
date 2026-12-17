@@ -21,7 +21,7 @@ python tools/benchmark.py [--plots a,b] # each plot's cost in PSDs
 python tools/screenshots.py           # media/*.png (playwright chromium, a display, pillow)
 ```
 
-The browser tests (`tests/test_web_*.py`) skip without playwright and a chromium (`python -m playwright install
+The browser tests (`tests/unit/views/test_web_*.py`) skip without playwright and a chromium (`python -m playwright install
 chromium`): check they ran.
 
 ## The model in one screen
@@ -63,9 +63,9 @@ Full picture: the `pyspecan` and `pyspecan.plots` docstrings.
 | `src/pyspecan/verify/` | verification: self-checks, checks on readings, the pass / fail / inconclusive rule, reports (`python -m pyspecan selftest`); imports `measure` only |
 | `src/pyspecan/controller/`, `view/` | `base.py` + `state`, `commands` (the command and setting tables), `playback`, `console` (the terminal status line) mixins; `CUI`, `WEB` (`wire.py`: binary frame messages; `static/app-*.js`: the page), `tkGUI` |
 | `src/pyspecan/utils/` | argument helpers, `fft` (the one windowed, centered frame FFT), `units` (`parse_ms`), `notify` (systemd), registries, `vbw` |
-| `examples/` | self-checking scripts; the guides embed them; `tests/test_examples.py` runs them |
+| `examples/` | self-checking scripts; the guides embed them; `tests/unit/app/test_examples.py` runs them |
 | `docs/` | the site: guides (`docs/guide/`), gallery, examples index, contributing; `docs/api/` and `docs/llms*.txt` are generated |
-| `tests/` | the suite, flat; `conftest.py` puts `src/` on the path |
+| `tests/` | the suite, in `unit/<area>/` (policy tests in `unit/policy/`); `conftest.py` puts `src/` on the path |
 | `tools/` | builder, docs generator, benchmark, screenshots (and `demo.py`, their synthetic capture) |
 
 Imports run down the data path: `measure` knows nothing of plots; plots and the model import no view, controller or
@@ -97,7 +97,7 @@ GUI library; only `plots/dsp/` imports rpps, inside the calls (`plots.settings.H
 - **No aliases:** a rename or move drops the old name and fixes the callers.
 - **Failures are never silent:** report them to the view's status and stderr (`Controller.report_error`).
 - **Docs live with what they describe:** concepts in the package / module docstring, usage in a guide that embeds an
-  example script. Python blocks in README.md and `docs/` run in `tests/test_docs.py` (mark untestable ones
+  example script. Python blocks in README.md and `docs/` run in `tests/unit/policy/test_docs.py` (mark untestable ones
   `# docs: skip`).
 - **User-facing changes go in `CHANGELOG.md`** (the site's Changelog page) under Unreleased: a line or two under
   Breaking, Added, Changed or Fixed and its area, no heading per feature (`docs/contributing.md`, Changelog).

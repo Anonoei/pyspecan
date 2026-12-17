@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "pyspecan"
+SRC = pathlib.Path(__file__).resolve().parents[3] / "src" / "pyspecan"
 FILES = sorted(p for p in SRC.rglob("*.py") if p.name != "settings.py")
 FIXED = { # what stays beside its code: protocols, file formats, physics and mathematics
     "controller/WEB/wire.py": "Q_STEP Q_NAN Q_MAX DEFLATED",

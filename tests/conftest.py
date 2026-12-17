@@ -1,7 +1,9 @@
 import pathlib
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "src"))
+TESTS = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS.parent / "src"))
+sys.path += [str(d) for d in sorted((TESTS / "unit").iterdir()) if d.is_dir()] # a test imports helpers from another area's
 
 
 def pytest_configure(config):
