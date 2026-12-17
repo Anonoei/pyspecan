@@ -8,6 +8,7 @@ is on PyPI.
 
 ### Added
 
+- Python 3.10, 3.11 and 3.15 are supported. On 3.10 and 3.11 this needs the pysdrlib and rpps releases that support them.
 - Zooming a PSD, Spectrogram or Persistence plot in the web view raises its resolution: once the window has too few bins it is
   transformed again with a longer FFT of the newest samples (`Zoom RBW` in the readout), and a spectrogram's history is redrawn
   from the samples its rows were made of (a file's, or what is still kept of a radio's). Markers, measurements and holds read

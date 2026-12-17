@@ -134,7 +134,7 @@ A release has these sections, in this order, leaving out those with nothing in t
 
 | Workflow | When | Does |
 |---|---|---|
-| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the suite on Python 3.12-3.14, Ubuntu and Windows; without rpps; ruff; sdist → wheel in a clean venv (with the web assets); `docker/Dockerfile.source`; the docs build. What a push already tested is not run again |
+| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the suite on Python 3.10-3.15, Ubuntu and Windows; without rpps; ruff; sdist → wheel in a clean venv (with the web assets); `docker/Dockerfile.source`; the docs build. What a push already tested is not run again |
 | `deploy-docs.yml` | push to `main` | `python tools/builder.py -d` (Zensical) to GitHub Pages |
 | `python-publish.yml` | a GitHub release | waits for the commit's `tests.yml` run to pass, builds, checks the tag against the version, publishes to PyPI, then calls `docker-publish.yml` |
 | `deploy-executable.yml` | a GitHub release | the pyinstaller executable for Linux and Windows, attached to the release once the tests passed |

@@ -44,7 +44,7 @@ def when(t: float | None) -> str:
     if t is None:
         return ""
     if t > EPOCH_PLAUSIBLE:
-        return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%H:%M:%S.%f")
+        return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M:%S.%f")
     return f"{t:.6f} s"
 
 def fields_text(fields: dict, most: int = 8) -> str:

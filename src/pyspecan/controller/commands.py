@@ -278,7 +278,7 @@ class CommandMixin(Host):
     # --- recording a live radio --- #
     def record_path(self) -> pathlib.Path:
         """A new recording's path when none is given: pyspecan-<UTC time>-<center frequency>.sigmf in record_dir"""
-        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         return self.record_dir / f"pyspecan-{stamp}-{int(self.sink.get_cf())}Hz.sigmf"
 
     def start_record(self, path=None) -> str:
