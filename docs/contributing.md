@@ -142,13 +142,14 @@ A release has these sections, in this order, leaving out those with nothing in t
 
 To release: check CHANGELOG.md's section against [Changelog](#changelog) and change its `## Unreleased` heading to
 the version and date (`## 0.10.0 (2027-01-15)`); `python tools/builder.py -v p` (or `m`, `M`) previews the bump, `-r` makes it (edits `pyproject.toml` and
-`src/pyspecan/__init__.py`, commits, does not tag); merge to `main`; publish a GitHub release tagged exactly `v<version>`.
+`src/pyspecan/__init__.py` and `docker/Dockerfile`, commits, does not tag); merge to `main`; publish a GitHub release tagged exactly `v<version>`.
 
 pysdrlib and rpps release first: CI and `pip install pyspecan[dsp]` take them from PyPI, so the lower bounds in
 `pyproject.toml` (`pysdrlib>=`, `rpps>=`) must name released versions that have everything pyspecan calls.
 
-A release also changes the versions `docker/Dockerfile` installs (pyspecan, and the rpps and pysdrlib it works with), by
-hand: `tests/unit/policy/test_docker.py` fails once the CHANGELOG dates a release the file doesn't install.
+The version bump also writes the pyspecan version `docker/Dockerfile` installs (`[tool.bumpver.file_patterns]`;
+`tests/unit/policy/test_docker.py` checks the two match). The pysdrlib it asks for is in the same file, for a release that
+needs a newer one.
 
 The standalone executable builds locally with `pip install ".[tk]" pyinstaller`, then
 `pyinstaller --distpath dist --workpath build src/build.spec` and `./dist/pyspecan`.

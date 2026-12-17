@@ -102,3 +102,4 @@ push = false
     'version = "{version}"'
 ]
 "src/pyspecan/__init__.py" = ["{version}"]
+"docker/Dockerfile" = ['ARG PYSPECAN_VERSION={version}']
