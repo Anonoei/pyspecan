@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyspecan"
-version = "0.9.0"
+version = "0.9.1"
 description = "A spectrum and signal analyzer for streaming radios and IQ playback, in your browser, on your desktop or in a terminal"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -85,7 +85,7 @@ addopts = "--strict-markers --strict-config --dist=loadfile" # with -n: a file o
 pythonpath = ["src"]
 
 [tool.bumpver]
-current_version = "0.9.0"
+current_version = "0.9.1"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"

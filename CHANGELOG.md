@@ -4,7 +4,13 @@ pyspecan is 0.x: a minor version may rename or remove things, and old names are 
 what breaks under **Breaking**, with what to use instead. Each release is tagged `vX.Y.Z` on GitHub, and the same version
 is on PyPI.
 
-## Unreleased
+## 0.9.1 (2026-12-18)
+
+### Highlights
+
+- Zooming a frequency plot in the web view raises its resolution, and a dragged band asks what to do with it.
+- Linked plots zoom together, with an overview strip and Backspace to go back a zoom.
+- Python 3.10 to 3.15.
 
 ### Upgrading
 
@@ -12,7 +18,7 @@ is on PyPI.
 
 ### Added
 
-- Python 3.10, 3.11 and 3.15 are supported. On 3.10 and 3.11 this needs the pysdrlib and rpps releases that support them.
+- Python 3.10, 3.11 and 3.15 are supported.
 - Zooming a PSD, Spectrogram or Persistence plot in the web view raises its resolution: once the window has too few bins it is
   transformed again with a longer FFT of the newest samples (`Zoom RBW` in the readout), and a spectrogram's history is redrawn
   from the samples its rows were made of (a file's, or what is still kept of a radio's). Markers, measurements and holds read
