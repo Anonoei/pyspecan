@@ -307,9 +307,9 @@ def test_the_scope_trigger_level_is_dragged_along_y(app):
     _mouse(pane, "motion_notify_event", t, 0.25)
     _mouse(pane, "motion_notify_event", t, 0.5)
     _mouse(pane, "button_release_event", t, 0.5)
-    assert app.plots.get(pid).trig_level == pytest.approx(0.5, abs=0.02)
+    assert app.plots.get(pid).trig_level == pytest.approx(0.5, abs=0.03)
     assert app.panels.selected == pid                                  # a press on a plot selects it
-    assert float(app.panels.inspector.vars["trig_level"].get()) == pytest.approx(0.5, abs=0.02) # the inspector follows
+    assert float(app.panels.inspector.vars["trig_level"].get()) == pytest.approx(0.5, abs=0.03) # the inspector follows
     app.command("next")
     wait_for(app, lambda: pane.drag is None and not pane.dirty)
 

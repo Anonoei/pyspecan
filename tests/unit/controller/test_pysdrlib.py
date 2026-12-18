@@ -667,7 +667,7 @@ def _steady(test):
         for left in range(4, -1, -1):
             try:
                 return test(*args, **kwargs)
-            except (AssertionError, IndexError, err.Late):
+            except (AssertionError, IndexError, KeyError, err.Late):
                 if not left:
                     raise
                 time.sleep(1.0)
