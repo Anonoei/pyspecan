@@ -1,4 +1,6 @@
 """Setting values as text and back: frequencies ("1.2M"), lists of them, optional numbers, and a frequency for people to read"""
+import pathlib
+
 from pysdrlib import units
 
 
@@ -22,24 +24,39 @@ def freq_text(value) -> str:
         units.parse_hz(s)
     return s
 
+_root: pathlib.Path | None = None # the web view's --root
+_trusted: set[str] = set()        # tables named before it was set: the command line's and its layout's
+
+def restrict(root: pathlib.Path | None):
+    """From now on a correction table is only read from under `root` (None: from anywhere); those read so far stay allowed"""
+    global _root
+    _root = root
+
+def _load_table(name: str):
+    from ..measure import correction
+    path = pathlib.Path(name).expanduser().resolve()
+    if _root is None:
+        _trusted.add(str(path))
+    elif _root not in path.parents and str(path) not in _trusted:
+        raise ValueError("path is outside the allowed root")
+    correction.load(name)
+
 def antenna_text(value) -> str:
     """coerce for the text setting naming a correction table's CSV file: blank for none, else a file that reads"""
-    from ..measure import correction
     s = str(value).strip()
     if s:
-        correction.load(s)
+        _load_table(s)
     return s
 
 def enr_text(value) -> str:
     """coerce for the noise source's ENR: a number of dB, or a CSV file of 'frequency, dB' points that reads"""
-    from ..measure import correction
     s = str(value).strip()
     if not s:
         raise ValueError("the ENR is a number of dB or a CSV file")
     try:
         return f"{float(s):g}"
     except ValueError:
-        correction.load(s)
+        _load_table(s)
     return s
 
 def freq_list_text(value) -> str:
@@ -62,6 +79,8 @@ def rbw_text(value) -> str:
 def vbw_value(value) -> float | str:
     """coerce for the VBW setting: a bare number is bins of the plot's own spectrum (0: off), with a unit (3k, 500 Hz) it
     is a bandwidth, kept as text and made into bins for each plot's FFT size"""
+    if str(value).strip().lower() == "auto":
+        return "auto" # what the plot's own setting says it stands for
     if isinstance(value, bool):
         raise ValueError(f"a VBW is a number of bins or a bandwidth like 3k, not {value!r}")
     if isinstance(value, (int, float)):

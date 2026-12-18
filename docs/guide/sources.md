@@ -30,12 +30,14 @@ server's requests), and `--log_file <path>` also writes everything to a file. Fr
 ## Files
 
 `-f` names the file and `-F` the sample format, by pysdrlib's names (`cf32`: two float32, a GNU Radio `.cfile`;
-`ci16`: two int16, a gqrx `.cs16`; `cui8`: an RTL-SDR `.cu8`...). Without `-F` a SigMF recording (`x.sigmf-meta`)
+`ci16`: two int16, a gqrx `.cs16`; `cu8`: an RTL-SDR `.cu8`...). Without `-F` a SigMF recording (`x.sigmf-meta`)
 brings its own format, sample rate and center frequency, and other files the format their extension names; a name that
 says nothing is read as `cf32`, and pyspecan says so. `-fs` / `-cf` given win over a recording's.
 
-!!! note "pysdrlib 0.5 renamed the formats"
-    The number is now the bits of one I or Q value. What was `cf64` is `cf32`, and gqrx's `ci32t` is `ci16`.
+!!! note "pysdrlib renamed the formats"
+    0.5 made the number the bits of one I or Q value: what was `cf64` is `cf32`. 0.9 took the common names: what was
+    `ci16t` is `ci16`, and `cui8` is `cu8`. Files with the extensions
+    `.ci16t`, `.cui8` and the like are still read; `.cf64` now means two float64.
 
 Files are seekable: the views step back and forward, jump, and play from any point.
 
@@ -52,33 +54,53 @@ Live uses [pysdrlib](https://github.com/anonoei/pysdrlib) for hardware SDR abstr
 - `--servers radiohost,other:5556` (or the `PYSPECAN_SERVERS` / pysdrlib's `PYSDRLIB_SERVERS` environment variable)
   names known servers. With no `-d` and no radio attached here, it uses the first server that has one. `--list` and
   the radio picker show their radios too.
+- `-d none` starts without a radio, to pick one in the view later (`device <target>` in the console); picking "none"
+  there closes the one in use. With no `-d`, pyspecan also starts without one when it finds none.
+- `--no-local` doesn't look for radios attached to this machine (USB discovery): `--list`, the pickers and a start
+  with no `-d` have only the servers'. Useful where a pysdrlib server on the same machine already lists them.
+- A radio on a server is **only watched** unless you give `--claim` (or press **Take control** in the web view), which takes it and
+  starts it. Without it pyspecan opens the radio, tunes it as asked and releases it for another program to claim.
 - `--list` prints every radio it can use, with the options that pick each one.
+- `--gapless` reads everything the radio delivers each tick (up to half a second of it) instead of showing the newest block and
+  skipping what queued up, so no frame is skipped while the computer keeps up; a loss is counted, and the Persistence plot's `Gaps`
+  readout and the [POI claim](verification.md#a-real-time-claim) use it. A backlog shows as lag.
+- `--allow-tx` lets a plot make the radio transmit (the Network and Loopback plots). It is off unless given; cable the transmitter to
+  the receiver or a load, set the transmit gain, and stay within what you are licensed for.
 - **Radio controls**: the Radio section of the web view (and tkGUI), `radio [key [value]]` in the console, SCPI
-  `[SENSe:]RADio:OPTion "key",value` and `--gain` / `--option KEY=VALUE` at the start list what the radio has, from what
-  pysdrlib says the device can do, so a radio without a control does not show it:
+  `[SENSe:]RADio:OPTion "key",value` list and set what the radio has, and `--gain` / `--option KEY=VALUE` set it at the start: pysdrlib's
+  controls (`pysdrlib.controls`, from what it says the device can do, so a radio without a control does not show it),
+  with pyspecan's channel controls first:
 
     | Key | What |
     |---|---|
     | `channel` | which receive channel is shown, for a radio with several (a USRP B210 has two): `--channel N`; gain, filter, antenna and levels are that channel's |
     | `pair` | `off`, or another channel received together with the shown one, at the same instants (`--pair N`): the Dual Gain and Cross Spectrum plots compare them, the others show the first |
     | `gain_b` | the second channel's gain, like `gain` |
-    | `gain` | the total: `auto` (pysdrlib's `find_gain`: the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |
+    | `gain` | the total: `auto` (the least gain with about the best SNR), `auto-clip` (the highest gain that does not clip), a fraction of the range (0-1) or decibels (`30dB`) |
     | `gain:<STAGE>` | one gain stage, in dB, as the device names it (`LNA`, `VGA`, `IF`...) |
-    | `gain_mode` | `auto`: the receiver sets its own gain (AGC) |
-    | `bandwidth` | the analog filter, the narrowest the radio has that is at least this wide (empty: the sample rate) |
+    | `gain_mode` | `manual`: the gain set; `agc`: the receiver sets its own; `track` and `track-clip`: `auto` and `auto-clip` kept up to date as the signal changes |
+    | `headroom_db` | for the `track` modes: how far under the highest gain that doesn't clip the gain stays, in dB (empty: pysdrlib's, 6 dB where the signal comes and goes; 0 is the highest) |
+    | `bandwidth` | the analog filter, the narrowest the radio has that is at least this wide (empty: the radio's choice for the rate) |
+    | `antenna` | the receive antenna port, or `auto` (the default: at each frequency the port whose antenna is best there, as the radio's chains say); a port chosen stays chosen. The views show it in their antenna picker, with "auto" first |
     | `ppm` | the error of the radio's reference clock, which pysdrlib corrects frequencies and rates by |
     | `clock` | the reference clock source |
-    | `bias_t` | power on the antenna connector for an LNA or LNB; never recalled from a saved state |
+    | `lo_offset` | keep the radio's LO this far below the center (negative: above), for a radio with pysdrlib's DDC: its leakage and DC spike move off the center, and out of the band beyond half the sample rate (`--lo-offset 1.5M`). The radio runs faster, and retunes where it would have panned |
     | `dc` | remove the radio's DC offset (the spike at the center): pysdrlib's `dc_correction`, on by default, `--no-dc-block` starts with it off. Recordings have it removed too: turn it off to keep the raw samples |
-    | `set:<name>` | each of the radio's own settings (dither, test modes...), as the driver lists them |
+    | `spectrum_inversion` | where the radio's chain mirrors the spectrum (a converter with its LO above the signal): put it the right way round (on), in the plots and in recordings, which say so. Done here, like `dc` |
+    | `set:<name>` | each of the radio's own settings (dither, test modes...), as the driver lists them; `set:bias_t` is power on the antenna connector for an LNA or LNB, never recalled from a saved state |
 
   The radio refuses what it cannot do and the view says so; `--option` stops the start for a radio that refuses it.
-  Only who controls a hosted radio can change it, except `dc`, which is done here on what arrives. The controls are
+  Only who controls a hosted radio can change it, except `dc` and `spectrum_inversion`, which are done here on what arrives. The controls are
   in a saved state (`savestate`), so a recall puts the gain stages, filter and reference error back.
-- Record: every sample the radio delivers goes to a SigMF recording (cf32, with its rate, frequency, the radio, and
-  where samples were lost) while it plays, even when the display skips blocks to keep up. Web and tkGUI: "Record";
-  console: `record [path|stop]` (a path ending in a format's extension, `.cs16`, `.cu8`..., records that format
-  instead). Recordings without a path go to `--record_dir` (default: here; the web view's `--root` when given),
+- A gain the radio changes by itself (gain mode `track`) is followed: the views and the levels show the new one.
+- A rate the radio can't keep up with (`caps.max_rate` for the channels streaming: an RTL-SDR over 2.56 MS/s, a B210 with two
+  channels over half its rate) is warned of in the web, tk and console status lines and the log: samples will be lost. The
+  console's `radio` command prints the highest rate to count on, with the radio's own account of itself (clock source, reference
+  and LO locks, temperature, when its transmitter was calibrated), which the web shows beside the radio's name.
+- Record: every sample the radio delivers goes to a SigMF recording (cf32, with its rate, frequency, the radio, how
+  it received: its chain, gains, antenna port, and where samples were lost) while it plays, even when the display skips
+  blocks to keep up. Web and tkGUI: "Record"; console: `record [path|stop]` (a path ending in a format's extension,
+  `.cs16`, `.cu8`..., records the samples in that format, with `<path>.sigmf-meta` beside them). Recordings without a path go to `--record_dir` (default: here; the web view's `--root` when given),
   named `pyspecan-<UTC time>-<center>Hz.sigmf`. The web view never takes a path from the browser.
 - The status line counts samples the radio lost (overflows). A block with samples lost in or before it starts the
   plots' frame streams over, instead of joining samples that do not follow each other.

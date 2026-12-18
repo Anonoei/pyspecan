@@ -1,0 +1,32 @@
+# The analyzer on a radio, from the released wheel, run from this folder:  mkdir data && docker compose up -d
+# then open http://127.0.0.1:8000/.  This checkout in place of the release: compose.source.yaml
+# (named here: else the project is the folder's name)
+name: pyspecan
+
+services:
+  pyspecan:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pyspecan:release
+    # The radio, the center frequency and the sample rate: change them to yours
+    command: ["-v", "web", "--host", "0.0.0.0", "--root", "/data", "--record_dir", "/data",
+              "-s", "live", "-d", "rtl_sdr", "-cf", "100M", "-fs", "2.4M", "--autoplay"]
+    ports:
+      # This machine only: the page asks nobody for a password. For a network, drop the 127.0.0.1:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/data                    # recordings, and files to open: make the folder first, for uid 1000
+      - /dev/bus/usb:/dev/bus/usb
+      - cache:/home/pyspecan/.cache
+    device_cgroup_rules:
+      - "c 189:* rmw"   # every USB device, also one that comes back with a new number
+    # The group the host's udev rules give the radios, by number: pyspecan isn't root. 46 is plugdev on Debian and
+    # Ubuntu; put the host's here if it differs (getent group plugdev)
+    group_add:
+      - "46"
+    init: true
+    restart: unless-stopped
+
+volumes:
+  cache:

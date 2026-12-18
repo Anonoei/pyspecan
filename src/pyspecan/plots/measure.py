@@ -7,8 +7,10 @@ from collections import deque
 
 import numpy as np
 
+from .. import settings
 from ..measure import CCDF as _CCDF
 from ..measure import channel, correlate, units
+from ..measure.peaks import floor_of
 from ..measure.units import POWER_UNIT
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
@@ -123,14 +125,14 @@ class Occupancy(FreqPlot):
     TITLE = "Occupancy"
     CATEGORY = "Measurements"
     ABOUT = About(
-        data="Every overlapped frame's PSD compared to a threshold, counted per bin since the last reset",
+        data="Every overlapped frame's PSD compared to a threshold, counted per bin since the last reset (the Occupancy Map shows the share over time instead)",
         shows='The live spectrum with the threshold as a line to drag, and below it the share of frames '
               'each bin was above it',
         use=('Survey how much a band is used', 'Find intermittent users of a channel'),
-        cost=0.79,
+        cost=0.49,
     )
     MARKERS = False # the % axis is not a level
-    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": 0.0}) + (
+    SETTINGS = override(FreqPlot.SETTINGS, vbw={"default": "auto", "auto": 0.0}) + (
         Setting("threshold", "Threshold", "text", default="auto", coerce=ref_level, hint="auto", reset=True, group="Measurement",
                 help="level a bin must pass to count as occupied ('auto': 10 dB over the median of the first block)"),
         Setting("points", "Points", "int", default=1001, min=0, max=65536, step=100, hint="0 = all bins", group="Display", advanced=True,
@@ -148,21 +150,21 @@ class Occupancy(FreqPlot):
         if not len(rows):
             return None
         if self.thr is None:
-            self.thr = float(np.median(rows) + 10.0) if self.threshold == "auto" else float(self.threshold)
+            self.thr = floor_of(rows) + 10.0 if self.threshold == "auto" else float(self.threshold)
         if self.counts is None or len(self.counts) != rows.shape[-1]:
             self.counts, self.frames = np.zeros(rows.shape[-1]), 0
         self.counts += (rows > self.thr).sum(axis=0)
         self.frames += len(rows)
         pct = 100.0 * self.counts / self.frames
-        self.last = rows[-1]
-        live = self.smooth(self.last)
-        btm, top = self.y_range(self.last)
+        self.last = last = rows[-1]
+        live = self.smooth(last)
+        btm, top = self.y_range(last)
         fmin, fmax = self.source.freq_range()
         lx, ly = self.reduced(live, self.points)
         px, py = self.reduced(pct, self.points)
         u = self.unit
         return Frame([
-            Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(self.last, btm, top), ylabel=u,
+            Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=btm, ymax=top, offscale=self.offscale(last, btm, top), ylabel=u,
                  traces=[Trace(ly, lx, name="live")],
                  markers=[Marker(0.0, self.thr, "threshold", RED, kind="hline", edit="threshold")]),
             Axis(xmin=fmin, xmax=fmax, xfmt="freq", ymin=0.0, ymax=100.0, ylabel="% of frames",
@@ -173,7 +175,6 @@ class Occupancy(FreqPlot):
         ])
 
 TREND_COLORS = (YELLOW, RED, BLUE, GREEN, "#c678dd", "#56b6c2", "#e5a04b", "#a0a0a0")
-TREND_AXES = 3 # most value axes (one per unit), the rest share the last
 
 @plot("Marker Trend")
 class MarkerTrend(PSD):
@@ -238,7 +239,7 @@ class MarkerTrend(PSD):
 
     def trend_axes(self, now: float) -> list[Axis]:
         units_ = list(dict.fromkeys(u for _, _, u in self.trend.values()))
-        groups = units_[:TREND_AXES - 1] + (["/".join(units_[TREND_AXES - 1:])] if len(units_) >= TREND_AXES else [])
+        groups = units_[:settings.measure.TREND_AXES - 1] + (["/".join(units_[settings.measure.TREND_AXES - 1:])] if len(units_) >= settings.measure.TREND_AXES else [])
         def group(u):
             return u if u in groups else groups[-1]
         span = max((now - t[0][0] for t in self.trend.values() if t[0]), default=0.0)
@@ -299,11 +300,9 @@ class Autocorrelation(Plot):
         lags = int(round(span * fs)) if span > 0 else self.source.nfft
         lags = max(2, min(lags, len(x) // 2))
         r = correlate.autocorr(x, lags, self.remove_dc) # type: ignore
-        if self.r is None or len(self.r) != len(r):
-            self.r = r
-        else:
-            self.r = self.decay * self.r + (1 - self.decay) * r # type: ignore
-        r = self.r
+        if self.r is not None and len(self.r) == len(r):
+            r = self.decay * self.r + (1 - self.decay) * r # type: ignore
+        self.r = r
         t = np.arange(len(r)) / fs
         found = correlate.peaks(r, self.count, floor=4 / np.sqrt(len(x))) # type: ignore # noise reads about 1/sqrt(n)
         db = self.scale == "dB" # type: ignore

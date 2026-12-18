@@ -107,6 +107,11 @@ class MarkerSet:
 
     LOG_MAX = 1000
 
+    def overall(self) -> str | None:
+        """The limits together: FAIL when any limit fails now, PASS when there are limits and all pass, None without any"""
+        seen = set(self._verdicts.values())
+        return "FAIL" if "FAIL" in seen else "PASS" if seen else None
+
     def evaluate(self, ctx: Context) -> tuple[list[Marker], list[Band], list[Trace], Table | None, dict]:
         """Markers, bands and lines to draw, the table, and the numbers measured ({"M1 level": (value, unit)}), on the
         plot's latest trace. A limit that changes verdict is logged (`log`)"""

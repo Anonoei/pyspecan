@@ -15,7 +15,7 @@ import socketserver
 import struct
 import threading
 
-from .scpi import Scpi
+from .scpi import Closed, Scpi, read_exact
 
 PMAP_PORT = 111
 PMAP_PROG, PMAP_VERS = 100000, 2
@@ -35,20 +35,8 @@ IO_TIMEOUT = 15
 END = 8 # the flags of a write that ends the message
 REASON_SIZE, REASON_END = 1, 4
 
-class Closed(Exception):
-    pass
-
 class Garbage(Exception):
     """Arguments that do not unpack"""
-
-def read_exact(sock: socket.socket, n: int) -> bytes:
-    out = bytearray()
-    while len(out) < n:
-        chunk = sock.recv(n - len(out))
-        if not chunk:
-            raise Closed()
-        out += chunk
-    return bytes(out)
 
 def read_record(sock: socket.socket) -> bytes:
     """One RPC message of its fragments (record marking: the top bit of a 4 byte length ends the record)"""
@@ -164,10 +152,10 @@ class Vxi11Server:
 
     def _listen(self, host: str, port: int, serve):
         class Handler(socketserver.BaseRequestHandler):
-            def handle(handler):
-                handler.request.settimeout(None)
+            def handle(self):
+                self.request.settimeout(None)
                 try:
-                    serve(handler.request)
+                    serve(self.request)
                 except (Closed, OSError, ValueError, struct.error):
                     pass
         class Server(socketserver.ThreadingTCPServer):

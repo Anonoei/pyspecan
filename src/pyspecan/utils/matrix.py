@@ -5,13 +5,14 @@ import numpy as np
 
 
 @lru_cache(maxsize=16)
-def _col_map(n: int, x: int):
-    """How n PSD bins become x columns, cached because it only depends on the sizes"""
-    if x < n: # several bins share a column: its peak
-        return "max", (np.arange(x, dtype=np.int64) * n // x)
+def _col_map(n: int, x: int) -> tuple[np.ndarray, np.ndarray | None]:
+    """How n PSD bins become x columns, cached because it only depends on the sizes: (the first bin of each column, None)
+    when several bins share a column (it takes their peak), else (the bin below each column, its weight toward the next)"""
+    if x < n:
+        return np.arange(x, dtype=np.int64) * n // x, None
     pos = np.arange(x, dtype=np.float64) * ((n - 1) / max(x - 1, 1))
     i0 = np.minimum(pos.astype(np.int64), max(n - 2, 0))
-    return "lerp", (i0, (pos - i0).astype(np.float32))
+    return i0, (pos - i0).astype(np.float32)
 
 def columns(psds: np.ndarray, x: int) -> np.ndarray:
     """(n bins, k frames) -> (x columns, k) with exactly one value per column per frame.
@@ -23,10 +24,9 @@ def columns(psds: np.ndarray, x: int) -> np.ndarray:
     n = psds.shape[0]
     if x == n:
         return psds
-    kind, arg = _col_map(n, x)
-    if kind == "max":
-        return np.maximum.reduceat(psds, arg, axis=0)
-    i0, w = arg
+    i0, w = _col_map(n, x)
+    if w is None:
+        return np.maximum.reduceat(psds, i0, axis=0)
     w = w[:, None]
     return psds[i0] * (1 - w) + psds[np.minimum(i0 + 1, n - 1)] * w
 

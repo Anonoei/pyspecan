@@ -66,6 +66,7 @@ class Weighting:
             if self._det is None:
                 self._det, self._out = v.copy(), v.copy() # the first row is what it saw so far
             else:
+                assert self._out is not None # set with _det
                 if self.kind == "quasi-peak":
                     up = v > self._det
                     self._det = np.where(up, self._det + (v - self._det) * self._charge, self._det * self._discharge)
@@ -74,4 +75,5 @@ class Weighting:
                     src = v
                 self._out = self._out + (src - self._out) * self._meter
             self.n += 1
+        assert self._out is not None # at least one row came in
         return lin_to_db(self._out ** 2)

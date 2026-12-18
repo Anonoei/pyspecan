@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
+from .. import settings
 from . import colormap
 from .export import trace_x
 from .frame import Axis, Frame, fmt_time
@@ -15,7 +16,6 @@ from .parse import fmt_hz
 
 W, H = 760, 280
 LEFT, RIGHT, TOP, BOTTOM = 62, 12, 10, 40
-MAX_POINTS = 1500
 
 STYLE = """body{font:14px/1.45 system-ui,sans-serif;max-width:820px;margin:2em auto;padding:0 1em;color:#1b1f23}
 h1{font-size:1.6em;margin-bottom:.1em}h2{font-size:1.15em;margin:1.8em 0 .3em;border-bottom:1px solid #ccc;padding-bottom:.2em}
@@ -116,7 +116,7 @@ def axis_svg(ax: Axis) -> str:
     for t, x, y in zip(ax.traces, xs, ys, strict=True):
         if len(y) == 0:
             continue
-        step = max(1, len(y) // MAX_POINTS)
+        step = max(1, len(y) // settings.report.MAX_POINTS)
         x, y = x[::step], y[::step]
         ok = np.isfinite(x) & np.isfinite(y)
         if not ok.any():

@@ -2,7 +2,7 @@
 # `python tools/builder.py -d` writes docs/api/ and the llms files (tools/gen_docs.py), then builds into site/.
 [project]
 site_name = "pyspecan"
-site_description = "A spectrum analyzer library: web, tk and console views over files, radios and TCP IQ streams"
+site_description = "A spectrum and signal analyzer for streaming radios and IQ playback, in your browser, on your desktop or in a terminal"
 site_url = "https://anonoei.github.io/pyspecan/"
 repo_url = "https://github.com/Anonoei/pyspecan"
 repo_name = "Anonoei/pyspecan"
@@ -11,23 +11,31 @@ site_dir = "site"
 nav = [
   { "Home" = "index.md" },
   { "Guides" = [
+    "guide/when.md",
     "guide/sources.md",
     "guide/server.md",
+    "guide/docker.md",
     "guide/layouts.md",
     "guide/plots.md",
     "guide/dsp.md",
+    "guide/verification.md",
+    "guide/performance.md",
     "guide/library.md",
     "guide/extending.md",
-    "guide/performance.md",
   ] },
-  { "Gallery" = "gallery.md" },
   { "Examples" = "examples.md" },
+  { "Gallery" = "gallery.md" },
+  { "Reference" = [
+    "reference/cli.md",
+    "reference/environment.md",
+  ] },
   { "API" = [
     "api/index.md",
     "api/pyspecan.md",
     "api/model.md",
     "api/plots.md",
     "api/measure.md",
+    "api/verify.md",
     "api/controller.md",
     "api/view.md",
     "api/backend.md",
@@ -39,13 +47,16 @@ nav = [
 
 [project.theme]
 language = "en"
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
 features = [
   "content.code.copy",
   "navigation.footer",
   "navigation.indexes",
   "navigation.instant",
   "navigation.path",
-  "navigation.sections",
+  "navigation.tabs",           # Guides, API, ... across the top: the sidebar lists one section's pages
+  "navigation.tabs.sticky",
   "navigation.top",
   "navigation.tracking",
   "search.highlight",

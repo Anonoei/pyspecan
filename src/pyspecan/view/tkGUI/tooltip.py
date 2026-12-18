@@ -1,5 +1,6 @@
 """A tooltip: a small borderless window of text beside a widget or a menu entry"""
 import tkinter as tk
+from collections.abc import Callable
 
 
 class Tooltip:
@@ -37,7 +38,7 @@ class Tooltip:
         if self.win is not None:
             self.win.withdraw()
 
-    def attach(self, widget, text):
+    def attach(self, widget, text: str | Callable[[], str]):
         def enter(_e):
             t = text() if callable(text) else text
             self.show(t, widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height() + 4)

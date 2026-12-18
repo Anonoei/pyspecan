@@ -55,13 +55,15 @@ body, html {
     display: flex;
     flex-direction: row;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     padding: 2px 6px;
     border-bottom: 1px solid var(--border);
 }
-.pyspecan .toolbar .file-only { display: flex; align-items: center; gap: 8px; }
+.pyspecan .toolbar button, .pyspecan .toolbar a.button { white-space: nowrap; }
+.pyspecan .toolbar .file-only { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; }
 .pyspecan .toolbar .right { margin-left: auto; }
-.pyspecan #sld-samp { width: 20em; padding: 0; }
+.pyspecan #sld-samp { flex: 1 1 8em; min-width: 6em; max-width: 20em; padding: 0; }
 
 .status {
     width: 10px;
@@ -91,13 +93,22 @@ body, html {
 .pyspecan .controls details.section .section-body { display: block; }
 .pyspecan .controls #globals { display: flex; flex-direction: column; gap: 3px; }
 .control-group {
+    --val-w: 7.5em;
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 6px;
+    gap: 1px 6px;
     margin-bottom: 2px;
 }
-.control-group input:not([type=checkbox]), .control-group select { width: 7em; }
+.control-group > label, .control-group > .opt-name { flex: 1 1 0; min-width: 0; }
+.control-group input:not([type=checkbox]), .control-group select { width: var(--val-w); box-sizing: border-box; min-width: 0; }
+/* a value with its Auto key: the two fill the width one value has, so every value column ends where the others do */
+.control-group.has-auto input:not([type=checkbox]) { width: calc(var(--val-w) - 3.4em - 6px); }
+.control-group > .auto-btn { width: 3.4em; padding: 1px 0; box-sizing: border-box; }
+.control-group > .opt-doc { flex: 1 0 100%; }
+.control-group > input[type=checkbox] { margin: 0 4px 0 0; }
+.control-group > button:only-child { flex: 1 1 100%; }
 .pyspecan div.body div.panels {
     flex: 1;
     min-width: 0;
@@ -169,7 +180,7 @@ body, html {
 .pyspecan details.section.advanced { border-style: dashed; margin-bottom: 2px; }
 .pyspecan details.section.advanced > summary { font-weight: normal; color: var(--text-muted); }
 .pyspecan .control-group.linked label::after { content: " 🔗"; font-size: 0.75em; }
-.pyspecan select.link-menu { width: 9em; }
+.pyspecan select.link-menu { width: var(--val-w, 8.5em); }
 .pyspecan .link-chip { font-size: 0.75rem; padding: 0 6px; border-radius: 8px; background: var(--border-muted); }
 .pyspecan .canvas-box { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .pyspecan canvas { position: absolute; top: 0; left: 0; }
@@ -185,7 +196,7 @@ dialog {
     font-family: 'Arial', sans-serif;
 }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
-dialog input, dialog button { background: hsl(0 0% 4%); color: inherit; border: 1px solid hsl(0 0% 28%); border-radius: 3px; padding: 3px 6px; font: inherit; }
+dialog input, dialog button, dialog select { background: hsl(0 0% 4%); color: inherit; border: 1px solid hsl(0 0% 28%); border-radius: 3px; padding: 3px 6px; font: inherit; }
 dialog .control-group input { flex: 1; width: auto; }
 dialog ul { list-style: none; margin: 8px 0; padding: 0; max-height: 50vh; overflow-y: auto; border: 1px solid hsl(0 0% 18%); }
 dialog li { padding: 3px 8px; cursor: pointer; }
@@ -204,8 +215,15 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .mk-row { display: flex; flex-direction: column; gap: 1px; padding: 2px 0; border-top: 1px solid var(--border-muted); }
 .pyspecan .mk-title { display: flex; align-items: center; gap: 6px; }
 .pyspecan .mk-title .icon { margin-left: auto; }
+.pyspecan .mk-actions { display: flex; flex-wrap: wrap; gap: 3px; margin: 1px 0 2px; }
+.pyspecan .mk-actions button { padding: 0 6px; font-size: 0.78rem; }
+.pyspecan .mk-field { min-height: 1.6em; }
+.pyspecan .mk-field > span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.pyspecan .mk-field input[type=checkbox] { margin-right: 4px; }
+.pyspecan .mk-row > details.limit-points { margin-top: 2px; }
+.pyspecan .mk-row { padding: 4px 0; }
 .pyspecan .mk-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.pyspecan .mk-row input[type=text], .pyspecan .mk-row input[type=number], .pyspecan .mk-row select { width: 7em; padding: 1px 4px; }
+.pyspecan .mk-row input[type=text], .pyspecan .mk-row input[type=number], .pyspecan .mk-row select { width: 8.5em; box-sizing: border-box; padding: 1px 4px; }
 .pyspecan .canvas-box { min-height: 40px; }
 .pyspecan .mk-panel { max-height: 40%; overflow: auto; flex: 0 1 auto; }
 .pyspecan .mk-panel > :not([hidden]) { border-top: 1px solid var(--border-muted); }
@@ -252,13 +270,15 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .tab-add { padding: 0 6px; margin-bottom: 2px; }
 
 /* the inspector: the selected plot's settings, markers, link, export */
+.pyspecan .inspector .control-group { --val-w: 8.5em; }
 .pyspecan .inspector { width: 18em; flex-shrink: 0; border-left: 1px solid var(--border); overflow-y: auto; padding: 3px 5px; }
 .pyspecan .inspector-body { display: flex; flex-direction: column; gap: 3px; }
 .pyspecan .inspector .insp-head { font-size: 1rem; padding: 2px 0; }
 .pyspecan .inspector .hint { margin: 1em 0.5em; line-height: 1.4; }
 .pyspecan .inspector .small { font-size: 0.8rem; }
 .pyspecan .inspector .section-body > button { margin: 0 4px 4px 0; }
-.pyspecan .inspector select.export-menu { width: auto; }
+.pyspecan .inspector select.export-menu { display: block; margin-left: auto; width: 8.5em; box-sizing: border-box; }
+.pyspecan .inspector-body > .control-group { padding-right: 6px; }
 
 /* the one popup menu: a plot's ⋯ */
 .pyspecan .popup-menu {
@@ -270,7 +290,7 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .popup-menu .menu-item { display: block; width: 100%; text-align: left; border: none; border-radius: 0; background: none; padding: 1px 12px 1px 18px; }
 .pyspecan .popup-menu .menu-item:hover, .pyspecan .popup-menu .menu-item:focus { background: var(--bg-light); outline: none; }
 .pyspecan .panel-toggle[aria-expanded="true"] { background: var(--border-muted); border-color: var(--highlight); }
-.pyspecan .controls .control-group input:not([type=checkbox]), .pyspecan .controls .control-group select { width: 6.5em; }
+.pyspecan .controls .control-group { --val-w: 7.5em; }
 
 /* --- touch: bigger targets (also a tablet with the full layout) --- */
 .pyspecan .mobile-only { display: none; }
@@ -285,12 +305,12 @@ dialog .dlg-actions { text-align: right; }
 }
 
 /* --- a phone, or a narrow window: one plot fills the screen, the panels slide up from the bottom --- */
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (max-width: 900px) {
     .pyspecan .mobile-only { display: inline-block; }
     .pyspecan .plotbar { display: flex; }
     .pyspecan .plotbar[hidden] { display: none; }
     .pyspecan { font-size: 1rem; padding-bottom: env(safe-area-inset-bottom); }
-    .pyspecan div.toolbar { flex-wrap: wrap; gap: 6px; padding: 4px 8px; }
+    .pyspecan div.toolbar { gap: 6px; padding: 4px 8px; }
     .pyspecan .toolbar h3, .pyspecan #btn-reset, .pyspecan #btn-report, .pyspecan #btn-trigger,
     .pyspecan #btn-layout-save, .pyspecan #btn-layout-load { display: none; }
     .pyspecan .toolbar #btn-start, .pyspecan .toolbar #btn-stop { min-width: 4.5rem; }
@@ -334,6 +354,7 @@ dialog .dlg-actions { text-align: right; }
     .pyspecan .sheet-backdrop { display: none; position: fixed; inset: 0; z-index: 35; background: rgb(0 0 0 / 55%); }
     .pyspecan.sheet-open .sheet-backdrop { display: block; }
     .pyspecan .control-group { margin-bottom: 8px; }
+    .pyspecan .control-group.has-auto input:not([type=checkbox]) { width: calc(55% - 3.4em - 6px); }
     .pyspecan .control-group input:not([type=checkbox]), .pyspecan .control-group select,
     .pyspecan .controls .control-group input:not([type=checkbox]), .pyspecan .controls .control-group select { width: 55%; box-sizing: border-box; }
     .pyspecan .mk-row input[type=text], .pyspecan .mk-row input[type=number], .pyspecan .mk-row select { width: 55%; box-sizing: border-box; }
@@ -353,9 +374,63 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan #meter-level.hot { accent-color: var(--danger, #e5534b); }
 .pyspecan .overload { color: var(--danger, #e5534b); font-weight: 600; font-size: 0.85rem; padding: 2px 0 4px; }
 .pyspecan .overload-badge { color: #fff; background: var(--danger, #e5534b); border-color: transparent; font-weight: 600; }
-.pyspecan .opt-slider { flex: 1; min-width: 50px; }
-.pyspecan .opt-help { padding: 0 6px; min-width: 0; font-size: 0.75rem; }
-.pyspecan .opt-doc { font-size: 0.78rem; padding: 0 2px 4px; }
+/* the radio's controls: groups of rows, name on the left, every control in one column on the right */
+.pyspecan .opt-group { margin: 0 0 6px; }
+.pyspecan .opt-group > h4 { margin: 8px 0 3px; padding-bottom: 1px; border-bottom: 1px solid var(--border-muted); font-size: 0.72rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.pyspecan .opt-row { display: grid; grid-template-columns: minmax(0, 1fr) 7em; align-items: center; column-gap: 8px; row-gap: 1px; padding: 1px 0; }
+.pyspecan .opt-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.pyspecan .opt-name label { overflow-wrap: break-word; line-height: 1.2; }
+.pyspecan .opt-input { grid-column: 2; width: 100%; min-width: 0; box-sizing: border-box; }
+.pyspecan .opt-input[type=checkbox] { width: auto; justify-self: end; margin-right: 4px; }
+.pyspecan .opt-slider { grid-column: 1 / -1; width: 100%; box-sizing: border-box; margin: 0 0 3px; }
+.pyspecan .opt-help { flex: none; margin-left: auto; padding: 0; min-height: 0; min-width: 1.3em; height: 1.3em; border-radius: 50%; font-size: 0.7rem; line-height: 1; color: var(--text-muted); }
+.pyspecan .opt-doc { grid-column: 1 / -1; font-size: 0.78rem; padding: 1px 2px 4px; }
+.pyspecan .btn-row { display: flex; gap: 4px; margin-bottom: 3px; }
+.pyspecan .btn-row > button { flex: 1; min-width: 0; }
+.pyspecan #lbl-radio, .pyspecan #lbl-radio-live { word-break: normal; overflow-wrap: break-word; }
+@media (pointer: coarse) { .pyspecan .opt-row { grid-template-columns: minmax(0, 1fr) 9em; } .pyspecan .opt-help { min-width: 1.8em; height: 1.8em; } }
+
+/* a radio controlled elsewhere: said once, with the way out */
+.pyspecan .banner { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; padding: 4px 6px; border: 1px solid var(--border-muted); border-left: 3px solid var(--warning, #d29922);
+    border-radius: 4px; font-size: 0.8rem; }
+.pyspecan .banner > span { flex: 1; }
+/* the radio's state in one row, a problem in color */
+.pyspecan .health { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 4px; }
+.pyspecan .chip { padding: 0 7px; border: 1px solid var(--border-muted); border-radius: 9px; font-size: 0.74rem; line-height: 1.5; color: var(--text-muted); white-space: nowrap; }
+.pyspecan .chip.ok { color: var(--ok, #3fb950); border-color: currentColor; }
+.pyspecan .chip.warn { color: var(--warning, #d29922); border-color: currentColor; }
+.pyspecan .chip.bad { color: #fff; background: var(--danger, #e5534b); border-color: transparent; font-weight: 600; }
+/* how the gain is set: one of a few, pressed */
+.pyspecan .seg { display: flex; margin: 0 0 4px; }
+.pyspecan .seg-btn { flex: 1; min-width: 0; padding: 1px 2px; border-radius: 0; font-size: 0.74rem; white-space: nowrap; margin-left: -1px; }
+.pyspecan .seg-btn:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.pyspecan .seg-btn:last-child { border-radius: 0 4px 4px 0; }
+.pyspecan .seg-btn[aria-pressed="true"] { background: var(--border-muted); border-color: var(--highlight); font-weight: 600; }
+.pyspecan .opt-row.fixed .opt-name { opacity: 0.55; }
+.pyspecan .na > label, .pyspecan .na .opt-name { opacity: 0.5; }
+.pyspecan .drop-tail { cursor: copy; }
+.pyspecan .panel-heading { margin: 8px 0 2px; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.pyspecan .controls details.section.advanced { margin: 3px 0 2px; }
+/* a value that was refused */
+.pyspecan input.invalid, .pyspecan select.invalid { border-color: var(--danger, #e5534b); outline: 1px solid var(--danger, #e5534b); }
+.pyspecan .field-error { margin: -1px 0 3px; font-size: 0.76rem; color: var(--danger, #e5534b); overflow-wrap: anywhere; }
+
+/* the measurement bar */
+.pyspecan .measbar { display: flex; gap: 2px 10px; padding: 2px 8px; overflow-x: auto; white-space: nowrap; border-bottom: 1px solid var(--border-muted); font-size: 0.8rem; }
+.pyspecan .measbar[hidden] { display: none; }
+.pyspecan .meas { display: inline-flex; gap: 5px; align-items: baseline; padding: 0 4px; border: none; background: none; min-height: 0; }
+.pyspecan .meas:hover { background: var(--bg-light); }
+.pyspecan .meas-name { color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.pyspecan .meas-value { font-variant-numeric: tabular-nums; }
+/* Setup: the chain of blocks */
+dialog.setup { width: min(62rem, 96vw); max-width: none; }
+.chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 8px 0; }
+.chain-block { border: 1px solid var(--border-muted); background: var(--bg-light); display: flex; flex-direction: column; align-items: flex-start; gap: 1px; flex: 1 1 0; min-width: 8rem; padding: 6px 10px; text-align: left; border-radius: 6px; }
+.chain-block b { margin-bottom: 2px; }
+.chain-block span { font-size: 0.78rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.chain-arrow { align-self: center; color: var(--text-muted); }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (max-width: 900px) { .chain { flex-direction: column; } .chain-block { flex: none; } .chain-arrow { transform: rotate(90deg); align-self: flex-start; margin-left: 1.5rem; } }
 
 /* nothing to look at yet: a card says how to get a source */
 .pyspecan div.body { position: relative; }
@@ -365,9 +440,64 @@ dialog .dlg-actions { text-align: right; }
 .pyspecan .welcome button { margin: 2px 6px 2px 0; }
 table.keys td { padding: 2px 10px 2px 0; }
 kbd { border: 1px solid var(--border-muted); border-radius: 3px; padding: 0 5px; font-size: 0.85em; }
-@media (max-width: 760px) { .pyspecan .desktop-only { display: none; } }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (max-width: 900px) { .pyspecan .desktop-only { display: none; } }
 
 /* unit keys over a field that takes a quantity */
 .unit-bar { position: fixed; z-index: 30; display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border-muted); border-radius: 6px; background: var(--bg-raised, #161616); box-shadow: 0 2px 8px #0008; }
 .unit-bar[hidden] { display: none; }
 .unit-bar button { min-width: 38px; padding: 4px 8px; }
+
+.pyspecan .auto-btn { padding: 1px 0; min-height: 0; font-size: 0.72rem; }
+.pyspecan .auto-btn.on { background: var(--accent, #3a7); color: #fff; }
+.pyspecan .meas-man { font-size: 0.62rem; text-transform: uppercase; color: var(--text-muted); border: 1px solid var(--border, #888); border-radius: 3px; padding: 0 3px; }
+.pyspecan .ro-warn { color: var(--danger, #e55); font-weight: 600; }
+.pyspecan .btn-col { display: flex; flex-direction: column; gap: 4px; }
+.pyspecan .btn-col button { text-align: left; }
+.pyspecan .field-note { flex-basis: 100%; grid-column: 1 / -1; font-size: 0.72rem; color: var(--warn, #c90); }
+.pyspecan .control-group:has(> .field-note) { flex-wrap: wrap; }
+.pyspecan .trace-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
+.pyspecan .trace-table th { font-size: 0.7rem; font-weight: 500; color: var(--text-muted); text-align: left; }
+.pyspecan .trace-table td { padding: 1px 2px; white-space: nowrap; }
+.pyspecan .trace-table td:nth-child(4), .pyspecan .trace-table th:nth-child(4) { text-align: center; }
+.pyspecan .trace-table td:last-child { width: 1.8em; }
+.pyspecan .trace-table .control-group { margin: 0; }
+.pyspecan .trace-table select { width: 100%; min-width: 6.5em; }
+.pyspecan .trace-table td:nth-child(4), .pyspecan .trace-table td:nth-child(5), .pyspecan .trace-table th:nth-child(4) { width: 1%; }
+.pyspecan .trace-swatch { display: inline-block; width: 12px; height: 4px; border-radius: 2px; vertical-align: middle; }
+.chain-edit { display: flex; flex-direction: column; align-self: stretch; gap: 1px; margin-top: 4px; font-size: 0.8rem; }
+.chain-edit input, .chain-edit select { width: 100%; min-width: 0; box-sizing: border-box; }
+.chain-block b[role=button] { cursor: pointer; text-decoration: underline dotted; }
+
+/* a phone on its side: the bars give their height to the plot */
+@media (pointer: coarse) and (max-height: 500px) {
+    .pyspecan input, .pyspecan select, .pyspecan button, .pyspecan a.button { min-height: 2rem; }
+    .pyspecan div.toolbar { padding: 2px 8px; }
+    .pyspecan .toolbar .file-only { flex-basis: 8rem; order: 0; }
+    .pyspecan #lbl-time { display: none; } /* (the slider still shows where in the file it is) */
+    .pyspecan .tabbar-row { padding-top: 2px; }
+    .pyspecan .tabbar-row .panel-toggle, .pyspecan .tabbar-row .tab-add { margin-bottom: 2px; }
+    .pyspecan .tab { padding: 2px 12px; }
+    .pyspecan .plotbar { padding: 2px 6px; }
+    .pyspecan .measbar, .pyspecan .plot .readout { display: none; }
+}
+
+/* an upright phone: the run and add buttons fit one row */
+@media (max-width: 480px) {
+    .pyspecan div.toolbar { gap: 4px; padding: 4px 6px; }
+    .pyspecan .toolbar button { padding: 2px 8px; }
+    .pyspecan .toolbar #btn-start, .pyspecan .toolbar #btn-stop { min-width: 0; }
+    .pyspecan .toolbar .add-word { display: none; }
+    .pyspecan .toolbar #btn-add-plot { min-width: 2.4rem; }
+}
+@media (max-width: 360px) {
+    .pyspecan div.toolbar { gap: 2px; padding: 4px; }
+    .pyspecan .toolbar button { padding: 2px 4px; font-size: 0.9rem; }
+    .pyspecan .toolbar button.icon, .pyspecan .toolbar #btn-add-plot, .pyspecan .toolbar #btn-more { min-width: 2rem; }
+}
+
+/* what to do with a band selected on a plot */
+.pyspecan .band-menu { position: fixed; z-index: 40; background: var(--bg-light); border: 1px solid var(--border-muted); border-radius: 6px; padding: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.5); max-width: calc(100vw - 8px); }
+.pyspecan .band-menu-title { font-size: 0.75rem; color: var(--text-muted); margin: 0 2px 5px; font-variant-numeric: tabular-nums; white-space: pre; }
+.pyspecan .band-menu-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.pyspecan .band-menu-row select { width: auto; }
+@media (pointer: coarse) { .pyspecan .band-menu-row > * { min-height: 40px; } }

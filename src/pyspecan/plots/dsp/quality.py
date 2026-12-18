@@ -72,7 +72,7 @@ class ErrorVectorSpectrum(DSPPlot):
              'pulse), its spectrum averaged',
         shows="The error's spectrum under the signal's, and the error to signal ratio in band",
         use=('Find interference or spurs hidden under the signal', 'See filter edges or a tilt causing errors'),
-        cost=10,
+        cost=6.3,
     )
     SETTINGS = DSPPlot.SETTINGS + (SETTING_DECAY.with_(default=0.7),)
 

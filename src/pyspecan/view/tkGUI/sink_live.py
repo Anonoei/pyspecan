@@ -73,26 +73,59 @@ class SinkLive(Sink):
         return row
 
     def set_options(self, options):
-        """Rebuild the rows of the radio's controls other than gain, from [{key, label, kind, choices, unit}]: (variable, widget) by key"""
+        """Rebuild the rows of the radio's controls other than gain, from [{key, label, kind, choices, unit, group, advanced}] (in the
+        order to show them): a frame per group, the advanced ones folded under a toggle. (variable, widget) by key"""
         for w in self.cl_fr_options.winfo_children():
             w.destroy()
         self.cl_option_vars, self.cl_option_widgets = {}, {}
-        for i, o in enumerate(options):
-            unit = f" ({o['unit']})" if o.get("unit") and o["kind"] == "number" else ""
-            ttk.Label(self.cl_fr_options, text=f"{o['label']}{unit}:").grid(row=i,column=0, sticky=tk.W)
-            if o["kind"] == "bool":
-                var = tk.BooleanVar(self.cl_fr_options)
-                widget = ttk.Checkbutton(self.cl_fr_options, variable=var)
-            elif o["kind"] == "choice":
-                var = tk.StringVar(self.cl_fr_options)
-                widget = ttk.Combobox(self.cl_fr_options, textvariable=var, values=o["choices"], state="readonly", width=12)
-            else:
-                var = tk.StringVar(self.cl_fr_options)
-                widget = ttk.Entry(self.cl_fr_options, textvariable=var, width=10)
-            widget.grid(row=i,column=1, sticky=tk.E)
-            self.cl_option_vars[o["key"]] = var
-            self.cl_option_widgets[o["key"]] = widget
+        basic = [o for o in options if not o.get("advanced")]
+        advanced = [o for o in options if o.get("advanced")]
+        row = self._option_rows(self.cl_fr_options, basic, 0)
+        if advanced:
+            holder = ttk.Frame(self.cl_fr_options)
+            holder.columnconfigure(0, weight=1)
+            shown = tk.BooleanVar(self.cl_fr_options, value=False)
+            def fold():
+                holder.grid() if shown.get() else holder.grid_remove()
+            ttk.Checkbutton(self.cl_fr_options, text="Expert", variable=shown, command=fold, style="Toolbutton").grid(row=row, column=0, columnspan=2, sticky=tk.W, pady=(4, 0))
+            holder.grid(row=row + 1, column=0, columnspan=2, sticky=tk.EW)
+            self._option_rows(holder, advanced, 0)
+            holder.grid_remove()
         return self.cl_option_vars, self.cl_option_widgets
+
+    def _option_rows(self, parent, options, row):
+        """The options in a frame for each group (just rows when there is one group): the next free row"""
+        groups: dict[str, list] = {}
+        for o in options:
+            groups.setdefault(o.get("group", ""), []).append(o)
+        for name, members in groups.items():
+            if len(groups) > 1:
+                frame = ttk.LabelFrame(parent, text=name)
+                frame.columnconfigure(1, weight=1)
+                frame.grid(row=row, column=0, columnspan=2, sticky=tk.EW, pady=(3, 0))
+                row += 1
+                at = 0
+            else:
+                frame, at = parent, row
+            for o in members:
+                unit = f" ({o['unit']})" if o.get("unit") and o["kind"] == "number" else ""
+                ttk.Label(frame, text=f"{o['label']}{unit}:").grid(row=at, column=0, sticky=tk.W)
+                if o["kind"] == "bool":
+                    var = tk.BooleanVar(frame)
+                    widget = ttk.Checkbutton(frame, variable=var)
+                elif o["kind"] == "choice":
+                    var = tk.StringVar(frame)
+                    widget = ttk.Combobox(frame, textvariable=var, values=o["choices"], state="readonly", width=12)
+                else:
+                    var = tk.StringVar(frame)
+                    widget = ttk.Entry(frame, textvariable=var, width=10)
+                widget.grid(row=at, column=1, sticky=tk.E)
+                self.cl_option_vars[o["key"]] = var
+                self.cl_option_widgets[o["key"]] = widget
+                at += 1
+            if len(groups) == 1:
+                row = at
+        return row
 
     def set_antennas(self, labels, selected):
         """The antenna choices (hidden when the radio has none to choose from), `selected`: the label in use"""

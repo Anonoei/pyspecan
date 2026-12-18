@@ -8,6 +8,7 @@ from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace
 from .freq import FreqPlot
 from .parse import fmt_hz
 from .settings import Setting
+from .zoom import ZoomMixin
 
 
 class HoldMixin:
@@ -114,6 +115,12 @@ class TraceMixin:
             out["t1_mode"] = AVERAGE # an average then was of the live trace
         return super().migrate(out) # type: ignore
 
+    def restart_trace(self, i: int):
+        """Start trace `i` (from 0) over: a hold or an average begins again with the next row"""
+        if not 0 <= i < self.N_TRACES:
+            raise ValueError(f"trace is 1 to {self.N_TRACES}")
+        self._traces[i] = _TraceState()
+
     def reset_traces(self):
         self._traces = [_TraceState() for _ in range(self.N_TRACES)]
 
@@ -216,8 +223,14 @@ class TraceMixin:
         frequency of each group's center as x, so it lines up with the markers (which use bin frequencies)"""
         for t in traces:
             if t.x is None:
-                t.x, t.y = self.reduced(t.y, self.points, self.detector) # type: ignore
+                t.x, t.y = self.reduce_drawn(t.y) # type: ignore
         return traces
+
+    def reduce_drawn(self, y: np.ndarray) -> tuple[np.ndarray | None, np.ndarray]:
+        """`y` as it is drawn: through the detector, a zoomed plot's points spent on its window"""
+        if isinstance(self, ZoomMixin):
+            return self.reduced_view(y, self.points, self.detector) # type: ignore
+        return self.reduced(y, self.points, self.detector) # type: ignore
 
     def avg_readout(self) -> list[tuple[str, str]]:
         """How far along the average traces are: "Avg" for one, "T2 avg" ... for several"""
@@ -272,13 +285,13 @@ class RefMixin:
                 frame.readout.append(("Trace math", "store a reference first"))
             return
         ax = frame.axes[0]
-        xr, yr = self.reduced(rf, self.points, self.detector) # type: ignore
+        xr, yr = self.reduce_drawn(rf) # type: ignore
         xr = self.bin_freqs(len(live)) if xr is None else xr # type: ignore
         keep = yr > FLOOR + 1
         if self.ref_show: # type: ignore
             ax.traces.insert(0, Trace(yr[keep], xr[keep], color=REF_COLOR, name="ref", width=1.0))
         if self.math == "live - ref": # type: ignore
-            _, yl = self.reduced(live, self.points, self.detector) # type: ignore
+            _, yl = self.reduce_drawn(live) # type: ignore
             d = (yl - yr)[keep]
             lim = max(3.0, float(np.ceil(np.max(np.abs(d)) * 1.2))) if len(d) else 3.0
             frame.axes.append(Axis(xmin=ax.xmin, xmax=ax.xmax, xfmt="freq", ymin=-lim, ymax=lim, ylabel="live - ref (dB)",

@@ -1,17 +1,18 @@
 """Time domain plots"""
 import numpy as np
+from numpy.typing import NDArray
 
 from ..utils import ComplexPMF
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, IMAGE, LINE, RED, SCATTER, THREE_D, YELLOW, Axis, Frame, Image, Trace
 from .reduce import accumulate, density, log_image
-from .settings import SETTING_CMAP, Setting
+from .settings import SETTING_CAMERA, SETTING_CMAP, Setting
 
 SETTING_COUNT = Setting("count", "Samples", "int", default=0, min=0, step=256, hint="0 = fft size", help="samples to plot, 0 for one FFT worth", group="Timebase")
 
 class TimePlot(Plot):
     """Plots of the raw samples"""
-    def block(self) -> np.ndarray:
+    def block(self) -> NDArray[np.complex64]:
         """The most recent `count` samples of the block"""
         samps = self.source.samples
         n = self.count or self.source.nfft
@@ -49,12 +50,12 @@ class IQ3D(TimePlot):
     CATEGORY = "Time domain"
     ABOUT = About(
         data='The latest samples',
-        shows='The IQ trajectory along time in 3D with its I and Q projections. Drag to turn it',
+        shows='The IQ trajectory along time in 3D with its I and Q projections. Pick a camera or drag to turn it',
         use=('See phase rotate over time', 'Show a modulation as a helix'),
         cost=0.01,
     )
     FEATURES = frozenset({LINE, THREE_D})
-    SETTINGS = (SETTING_COUNT,)
+    SETTINGS = (SETTING_COUNT, SETTING_CAMERA)
 
     def reset(self):
         self.amp_max = 0.0
@@ -68,7 +69,7 @@ class IQ3D(TimePlot):
         r = np.full(len(samps), self.amp_max)
         return Frame([Axis(
             xmin=0, xmax=1, ymin=-self.amp_max, ymax=self.amp_max, zmin=-self.amp_max, zmax=self.amp_max,
-            projection="3d", aspect=(3, 1, 1),
+            projection="3d", aspect=(3, 1, 1), camera=self.camera, # type: ignore
             traces=[
                 Trace(samps.real, x, z=-r, color=RED, alpha=0.5, width=1, name="i"),
                 Trace(r, x, z=samps.imag, color=BLUE, alpha=0.5, width=1, name="q"),

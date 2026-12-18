@@ -54,6 +54,7 @@ class PeakTable(MarkerKind):
             at = at or (f, lvl)
             rows.append([f"P{k} {fmt_hz(f)}", ctx.level_text(lvl)])
             marks.append(Marker(f, lvl, f"{mid}.{k}", self.COLOR))
+        assert at is not None # found is not empty
         return Result(rows, marks, at=at, values=[ctx.level_value(at[1]), ("freq", at[0], "Hz")])
 
 @marker_kind("harmonics")
@@ -137,6 +138,8 @@ class Limit(MarkerKind):
     line through them instead (the same frequency twice makes a step), tested between its first and last point. The
     margin is the least distance to the line, and the log (`MarkerSet.log`) keeps every change of verdict"""
     COLOR = RED
+    ACTIONS = ("from trace",)
+    SEGMENTS = 24 # the points of a line made from the trace
     PARAMS = (
         Setting("level", "Level", "number", default=-50.0, step=1, help="the limit, in the plot's unit"),
         Setting("side", "Kind", "select", default="upper", options=("upper", "lower"), help="upper: the trace must stay under it"),
@@ -147,8 +150,22 @@ class Limit(MarkerKind):
         Setting("preset", "Standard", "select", default="", options=("", *limits.LIMITS),
                 help="an EMC standard's limit line (CISPR 32, FCC 15): replaces Level and Points, in the unit it names (dBuV or dBuV/m)"),
         Setting("offset", "Offset", "number", default=0.0, step=1,
-                help="dB added to a standard's line: a negative number is a margin under it (6 dB, say)"),
+                help="dB added to a standard's line, or to a line made from the trace (from trace): a negative number is a margin under "
+                     "it (6 dB, say), a positive one over the trace"),
     )
+
+    def act(self, ctx, mid, p, action):
+        """from trace: a line of points along the trace (the highest level of each part for an upper limit, the lowest for a lower),
+        moved by Offset: the limit to hold the signal as it is now, with a margin"""
+        if action != "from trace":
+            return super().act(ctx, mid, p, action)
+        parts = [part for part in np.array_split(np.arange(ctx.n), self.SEGMENTS) if len(part)]
+        pick = np.max if p["side"] == "upper" else np.min
+        away = np.ceil if p["side"] == "upper" else np.floor # to the 0.1 dB written, never to the trace's side
+        pts = [(float(ctx.freqs[part[0]]), float(ctx.freqs[part[-1]]), float(away((pick(ctx.trace[part]) + float(p.get("offset", 0.0))) * 10) / 10)) for part in parts]
+        # a flat piece per part, so the line holds the whole of the part and not only its middle
+        text = ", ".join(f"{a:.0f}:{lvl:.1f}, {b:.0f}:{lvl:.1f}" for a, b, lvl in pts)
+        p["points"], p["preset"], p["freq"], p["span"] = text, "", "", ""
 
     def evaluate(self, ctx, mid, p):
         lo, hi = ctx.edges
@@ -165,8 +182,9 @@ class Limit(MarkerKind):
                 return Result([[p["preset"], f"needs the unit {unit}, this plot is in {ctx.unit}"]])
             note = f"{p['preset']}, {det}"
         sel = (ctx.freqs >= lo) & (ctx.freqs <= hi)
+        curve = None # the limit's (freqs, levels) when it is a line of points
         if pts:
-            fx, fy = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
+            fx, fy = curve = np.array([a for a, _ in pts]), np.array([b for _, b in pts])
             sel &= (ctx.freqs >= fx[0]) & (ctx.freqs <= fx[-1])
             line, traces = [], [Trace(fy, fx, color=self.COLOR, name=f"{mid} limit")]
         else:
@@ -174,7 +192,7 @@ class Limit(MarkerKind):
         if not sel.any():
             return Result([["-", "outside span"]], line, bands, traces=traces)
         tr, freqs = ctx.trace[sel], ctx.freqs[sel]
-        limit = np.interp(freqs, fx, fy) if pts else p["level"]
+        limit = np.interp(freqs, *curve) if curve is not None else p["level"]
         gap = (limit - tr) if p["side"] == "upper" else (tr - limit) # above zero: inside the limit
         k = int(np.argmin(gap))
         margin, f, worst = float(gap[k]), float(freqs[k]), float(tr[k])

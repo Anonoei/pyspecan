@@ -10,15 +10,15 @@ and pushed in from the right, so every sample is shown at a fixed drawing cost.
 from dataclasses import replace
 
 import numpy as np
+from numpy.typing import NDArray
 
-from ..measure import trigger
+from .. import settings
+from ..measure import scopemeas, settling, trigger
 from .base import About, Plot, plot
 from .frame import BLUE, GREEN, RED, YELLOW, Axis, Frame, Marker, Trace, fmt_time
 from .parse import fmt_hz, freq_text, hz
-from .reduce import COLS, envelope
+from .reduce import envelope
 from .settings import Setting, parse_time, time_text
-
-MAX_SPAN = 1 << 22  # most samples one screen holds, bounds the carried history
 
 CHANNELS = ("I/Q", "I", "Q", "Mag", "Phase")
 MODES = ("auto", "normal", "single", "roll")
@@ -30,7 +30,7 @@ def _per_div(value) -> str:
         raise ValueError("per division must be positive")
     return s
 
-def components(x: np.ndarray, channel: str) -> list[tuple[str, np.ndarray, str]]:
+def components(x: NDArray[np.complexfloating], channel: str) -> list[tuple[str, np.ndarray, str]]:
     """(name, values, color) of what `channel` shows"""
     if channel == "I/Q":
         return [("i", x.real, YELLOW), ("q", x.imag, BLUE)]
@@ -72,6 +72,8 @@ class Scope(Plot):
         Setting("trig_level", "Trig level", "number", default=0.0, step=0.05, help="scope trigger level", group="Trigger"),
         Setting("trig_pos", "Pre-trigger %", "number", default=10.0, min=0, max=100, step=5, group="Trigger"),
         Setting("holdoff", "Holdoff", "text", default="", coerce=time_text, hint="0", group="Trigger", advanced=True),
+        Setting("measure", "Measure", "check", default=False, group="Timebase",
+                help="read the newest sweep as a scope's automatic measurements do: levels, frequency, duty, rise and fall"),
         Setting("overlay", "Overlay", "int", default=8, min=1, max=64, hint="sweeps per refresh", group="Timebase", advanced=True),
     )
 
@@ -96,7 +98,7 @@ class Scope(Plot):
         fs = self.source.fs or 1.0
         td = parse_time(self.time_div)
         n = int(round(td * 10 * fs)) if td > 0 else self.source.nfft
-        n = min(max(n, 2), MAX_SPAN)
+        n = min(max(n, 2), settings.scope.MAX_SPAN)
         pre = min(int(round(n * self.trig_pos / 100)), n - 1)
         return fs, n, pre, int(round(parse_time(self.holdoff) * fs))
 
@@ -163,13 +165,15 @@ class Scope(Plot):
         else:
             state = "triggered"
 
-        traces, shown = [], []
+        traces, shown, newest = [], [], []
         for age, t in enumerate(trigs[::-1]): # newest first, drawn last
             i0 = int(np.ceil(t - pre))
             x = (np.arange(i0, i0 + n) - t) / fs
             alpha = 1.0 if age == 0 else max(0.08, 0.5 * (1 - age / len(trigs)))
             for name, y, color in components(buf[i0:i0 + n], self.channel):
                 shown.append(y)
+                if age == 0:
+                    newest.append((name, y))
                 xs, ys = envelope(x, y)
                 traces.insert(0, Trace(ys, xs, color=color, name=f"{name}{age}", alpha=alpha, width=1.5 if age == 0 else 1.0))
         ymin, ymax = self._y_range(shown)
@@ -182,12 +186,29 @@ class Scope(Plot):
         self.last = self._frame(Axis(
             xmin=-pre/fs, xmax=post/fs, ymin=ymin, ymax=ymax, xfmt="time", xlabel="Time",
             traces=traces, markers=markers,
-        ), [("Trig", state), *span, ("Sweeps", str(len(trigs)))])
+        ), [("Trig", state), *span, ("Sweeps", str(len(trigs))), *(self._measure(newest, fs) if self.measure else [])]) # type: ignore
         return replace(self.last) # a copy, as above
+
+    @staticmethod
+    def _measure(waves, fs: float) -> list[tuple[str, str]]:
+        """A scope's automatic measurements of each shown waveform, in the plot's own units (full scale for I and Q)"""
+        out = []
+        for name, y in waves:
+            try:
+                m = scopemeas.measure(y, fs)
+            except ValueError:
+                continue
+            tag = name.upper()
+            out.append((f"{tag} levels", f"pp {m.pp:.4g}, rms {m.rms:.4g}, mean {m.mean:.4g}, max {m.maximum:.4g}, min {m.minimum:.4g}"))
+            if m.period is not None:
+                out.append((f"{tag} timing", f"{fmt_hz(m.frequency)}, period {fmt_time(m.period)}" + ("" if m.duty is None else f", duty {100 * m.duty:.1f}%"))) # type: ignore
+            if m.rise is not None:
+                out.append((f"{tag} edges", f"rise {fmt_time(m.rise)}, fall {fmt_time(m.fall)}, overshoot {100 * (m.overshoot or 0):.1f}%")) # type: ignore
+        return out
 
     def _roll(self, new):
         fs, n, _, _ = self.geometry()
-        spc = n / COLS # samples per column
+        spc = n / settings.reduce.COLS # samples per column
         if spc <= 1: # fine timebase: the last screen as it is
             if new is not None:
                 self.buf = np.concatenate((self.buf, new))[-n:]
@@ -200,23 +221,23 @@ class Scope(Plot):
                 data = np.concatenate((self.pending, new)) if len(self.pending) else new
                 ncols = int(len(data) / spc)
                 if ncols:
-                    first = max(0, ncols - COLS) # columns that would scroll straight off are not computed
+                    first = max(0, ncols - settings.reduce.COLS) # columns that would scroll straight off are not computed
                     edges = (np.arange(first, ncols + 1) * spc).astype(np.int64)
                     starts = edges[:-1] - edges[0]
                     for name, y, _ in components(data[edges[0]:edges[-1]], self.channel):
                         mn, mx = np.minimum.reduceat(y, starts), np.maximum.reduceat(y, starts)
                         env = self.env.get(name)
                         if env is None:
-                            env = self.env[name] = np.zeros((2, COLS), dtype=np.float64)
-                        k = min(ncols, COLS)
+                            env = self.env[name] = np.zeros((2, settings.reduce.COLS), dtype=np.float64)
+                        k = min(ncols, settings.reduce.COLS)
                         env[:, :-k] = env[:, k:].copy()
                         env[0, -k:], env[1, -k:] = mn[-k:], mx[-k:]
-                    self.filled = min(COLS, self.filled + ncols)
+                    self.filled = min(settings.reduce.COLS, self.filled + ncols)
                     self.pending = data[edges[-1]:].copy()
                 else:
                     self.pending = data.copy()
             f = self.filled
-            x = (np.arange(COLS - f, COLS) - (COLS - 1)) * spc / fs
+            x = (np.arange(settings.reduce.COLS - f, settings.reduce.COLS) - (settings.reduce.COLS - 1)) * spc / fs
             traces, shown = [], []
             for name, _, color in components(np.zeros(1, np.complex64), self.channel):
                 env = self.env.get(name)
@@ -239,8 +260,8 @@ class FreqVsTime(Plot):
         data='The latest samples through an FM discriminator (the phase step between samples), optionally'
              ' smoothed',
         shows='Instantaneous frequency offset against time; mean, deviation and RMS',
-        use=('See FSK symbols and frequency hops', 'Measure chirps and how a synthesizer settles'),
-        cost=0.06,
+        use=('See FSK symbols and frequency hops', 'Measure chirps and how a synthesizer settles (settling time to a tolerance)'),
+        cost=0.08,
     )
     SETTINGS = (
         Setting("count", "Samples", "int", default=4096, min=2, step=256, help="samples to plot", group="Timebase"),
@@ -248,7 +269,47 @@ class FreqVsTime(Plot):
                 group="Display"),
         Setting("fspan", "Freq span", "text", default="", coerce=freq_text, hint="sample rate",
                 help="height of the frequency axis, centered on the tuned frequency", group="Display"),
+        Setting("settle_tol", "Settle within", "text", default="", coerce=freq_text, hint="off", group="Settling",
+                help="settling time: how long after the frequency leaves its starting value it takes to stay within this of "
+                     "its final one (the mean of the last tenth of the samples), like 1k; blank is off"),
+        Setting("settle_phase", "Settle phase (deg)", "number", default=0.0, min=0.0, max=360.0, step=0.5, group="Settling",
+                help="phase settling: how long it takes the phase to stay within this many degrees of a line through "
+                     "its last tenth (the final frequency); 0 is off"),
     )
+
+    def settle(self, samps, f: np.ndarray, fs: float) -> tuple[list, list[tuple[str, str]], list[float]]:
+        """Settling time of the frequency (and phase), where it is measured: (markers, readout, the levels to keep in view)"""
+        marks: list[Marker] = []
+        out: list[tuple[str, str]] = []
+        keep: list[float] = []
+        step = None
+        tol = hz(self.settle_tol, 0.0) # type: ignore
+        if tol > 0:
+            r = settling.frequency(f, fs, tol)
+            if r is None:
+                out.append(("Settling", f"no step bigger than {fmt_hz(tol)} to time"))
+            else:
+                step = r.start
+                marks += [Marker(0.0, r.final + tol, "", RED, kind="hline"), Marker(0.0, r.final - tol, "", RED, kind="hline"),
+                          Marker(r.start / fs, 0.0, "step", YELLOW, kind="vline")]
+                keep += [r.final + tol, r.final - tol, r.initial]
+                if r.time is None:
+                    out.append(("Settling", f"never within {fmt_hz(tol)} of {fmt_hz(r.final)}"))
+                else:
+                    marks.append(Marker(r.settled / fs, 0.0, "settled", GREEN, kind="vline")) # type: ignore
+                    out.append(("Settling", f"{fmt_time(r.time)} to within {fmt_hz(tol)} of {fmt_hz(r.final)}"))
+                if r.overshoot > 0:
+                    out.append(("Overshoot", fmt_hz(r.overshoot)))
+        deg = float(self.settle_phase) # type: ignore
+        if deg > 0:
+            got = settling.phase(samps, fs, deg, step)
+            if got is None:
+                out.append(("Phase settling", "too few samples"))
+            elif got[0] is None:
+                out.append(("Phase settling", f"never within {deg:g} deg (worst {got[1]:.1f} deg)"))
+            else:
+                out.append(("Phase settling", f"{fmt_time(got[0])} to within {deg:g} deg (worst {got[1]:.1f} deg)"))
+        return marks, out, keep
 
     def render(self):
         samps = self.source.samples[-self.count:]
@@ -261,10 +322,11 @@ class FreqVsTime(Plot):
         t = np.arange(len(f)) / fs
         x, y = envelope(t, f) # a long trace as a min / max envelope
         span = hz(self.fspan, fs) or fs
+        marks, settled, _ = self.settle(samps, f, fs)
         return Frame([Axis(
             xmin=0.0, xmax=len(samps) / fs, xfmt="time", ymin=-span / 2, ymax=span / 2, yfmt="freq",
-            xlabel="Time", ylabel="Offset", traces=[Trace(y, x, color=GREEN, name="freq")],
+            xlabel="Time", ylabel="Offset", traces=[Trace(y, x, color=GREEN, name="freq")], markers=marks,
         )], title=self.TITLE, readout=[
             ("Mean", fmt_hz(float(f.mean()))), ("Deviation", fmt_hz(float(f.max() - f.min()) / 2)),
             ("RMS", fmt_hz(float(f.std()))),
-        ])
+        ] + settled)

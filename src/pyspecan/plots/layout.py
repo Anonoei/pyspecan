@@ -26,6 +26,7 @@ import pathlib
 import shlex
 from dataclasses import dataclass, field
 
+from .. import settings
 from . import tree
 from .base import PLOTS
 from .settings import ANALYSIS_SETTINGS, GLOBAL_SETTINGS, HAVE_RPPS, by_key
@@ -90,11 +91,11 @@ def _marker(text: str) -> dict:
 
 def parse_plot(text: str) -> PlotSpec:
     """One --plot value: the plot name, then key=value settings. `link=` and `marker=` are reserved"""
-    name, settings, link, markers = [], {}, None, []
+    name, values, link, markers = [], {}, None, []
     for tok in shlex.split(text):
         key, sep, value = tok.partition("=")
         if not sep:
-            if settings or link or markers:
+            if values or link or markers:
                 raise ValueError(f"{text!r}: the plot name has to come before its settings")
             name.append(tok)
         elif key == "link":
@@ -102,20 +103,19 @@ def parse_plot(text: str) -> PlotSpec:
         elif key == "marker":
             markers.append(_marker(value))
         else:
-            settings[key] = value
+            values[key] = value
     if not name:
         raise ValueError(f"{text!r}: no plot name")
-    return PlotSpec(resolve_type(" ".join(name)), settings, link or None, markers)
+    return PlotSpec(resolve_type(" ".join(name)), values, link or None, markers)
 
-TAB_NAME_MAX = 40
 
 def tab_name(name) -> str:
     """A tab's name, stripped: not empty, at most TAB_NAME_MAX characters"""
     name = str(name).strip()
     if not name:
         raise ValueError("a tab needs a name")
-    if len(name) > TAB_NAME_MAX:
-        raise ValueError(f"a tab's name is at most {TAB_NAME_MAX} characters")
+    if len(name) > settings.layout.TAB_NAME_MAX:
+        raise ValueError(f"a tab's name is at most {settings.layout.TAB_NAME_MAX} characters")
     return name
 
 def parse_inline(items: list, globals: dict | None = None) -> LayoutSpec:

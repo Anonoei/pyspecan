@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 
 from fastapi import WebSocket
 
-MAX_IN_FLIGHT = 2 # frames sent to a client that it has not acknowledged yet
-STALL = 2.0        # [s] without an ack and the client is treated as not acknowledging at all
+from ... import settings
+
 
 @dataclass
 class Client:
@@ -21,6 +21,7 @@ class Client:
     last_ack: float = field(default_factory=time.monotonic)
     last_seq: int = -1            # the last frame sent to it
     visible: bool = True
+    joined: bool = True           # has its first, whole state queued: until then it gets no broadcast
     queue: asyncio.Queue = field(default_factory=asyncio.Queue) # (message, future of the write or None)
     task: asyncio.Task | None = None
 
@@ -41,13 +42,15 @@ class WebSocketManager:
         self.loop: asyncio.AbstractEventLoop | None = None
         self._ids = itertools.count()
         self.published = 0                   # frames published so far, also ones nobody got
+        self.states = 0                      # other messages published so far (states, errors)
 
-    async def connect(self, websocket: WebSocket) -> int:
+    async def connect(self, websocket: WebSocket, joining: bool = False) -> int:
+        """Take a socket in. `joining`: it gets no broadcast before `join` has sent it the state"""
         await websocket.accept()
         self.loop = asyncio.get_running_loop()
         c = getattr(websocket, "client", None)
         peer = f"{c.host}:{c.port}" if c is not None else "?"
-        client = Client(next(self._ids), websocket, peer)
+        client = Client(next(self._ids), websocket, peer, joined=not joining)
         client.task = asyncio.create_task(self._sender(client))
         self.clients[client.id] = client
         headers = getattr(websocket, "headers", None)
@@ -94,7 +97,7 @@ class WebSocketManager:
     @staticmethod
     def _takes_frames(client: "Client") -> bool:
         """The client shows frames and has not too many in flight (or stopped acknowledging: it is sent to again)"""
-        return client.visible and (client.in_flight < MAX_IN_FLIGHT or time.monotonic() - client.last_ack >= STALL)
+        return client.joined and client.visible and (client.in_flight < settings.web_websocket.MAX_IN_FLIGHT or time.monotonic() - client.last_ack >= settings.web_websocket.STALL)
 
     def ready(self) -> bool:
         """Some client would take a frame now: when none does, nothing is worth encoding"""
@@ -103,6 +106,10 @@ class WebSocketManager:
     def lean_useful(self) -> bool:
         """Some client that would take a frame got the one before it: only that one can use the lean variant"""
         return any(self._takes_frames(c) and c.last_seq == self.published for c in self.clients.values())
+
+    def full_needed(self) -> bool:
+        """Some client that would take a frame missed the one before it: it needs the full variant"""
+        return any(self._takes_frames(c) and c.last_seq != self.published for c in self.clients.values())
 
     async def _sender(self, client: "Client"):
         """Writes a client's messages in order: a client slow to take them delays only itself"""
@@ -141,28 +148,41 @@ class WebSocketManager:
         for client in list(self.clients.values()):
             await client.queue.join()
 
-    async def broadcast(self, data: str | bytes, frame=False, seq=0, lean: bytes | None = None):
+    async def broadcast(self, data: str | bytes | None, frame=False, seq=0, lean: bytes | None = None):
         """Queue `data` for the clients; a frame only for those that show frames and are not behind"""
         for client in list(self.clients.values()):
+            if not client.joined:
+                continue
             out = data
             if frame:
                 if not client.visible:
                     continue
-                if client.in_flight >= MAX_IN_FLIGHT:
-                    if time.monotonic() - client.last_ack < STALL:
+                if client.in_flight >= settings.web_websocket.MAX_IN_FLIGHT:
+                    if time.monotonic() - client.last_ack < settings.web_websocket.STALL:
                         continue # still busy, this frame is skipped
                     self.log.debug("client %s stopped acknowledging frames, sending again", client.id)
                     client.in_flight = 0 # it stopped acknowledging, don't starve it
-                client.in_flight += 1
                 out = lean if lean is not None and client.last_seq == seq - 1 else data
+                if out is None:
+                    continue # it needs a full frame and this one has none: the next does
+                client.in_flight += 1
                 client.last_seq = seq
             client.queue.put_nowait((out, None))
 
-    def publish(self, message: dict | str | bytes, frame=False, lean: bytes | None = None):
+    async def join(self, client_id: int, state: bytes):
+        """Send a new client its whole state; what is published from here on follows it"""
+        client = self.clients.get(client_id)
+        if client is not None:
+            client.queue.put_nowait((state, None))
+            client.joined = True
+
+    def publish(self, message: dict | str | bytes | None, frame=False, lean: bytes | None = None):
         """Thread-safe broadcast, for use outside the event loop. The message is encoded here, once.
         `frame` messages are flow controlled, `lean` is the variant for clients that got the previous frame"""
         if frame:
             self.published += 1 # counts every published frame, also ones nobody gets
+        else:
+            self.states += 1
         seq = self.published if frame else 0
         if self.loop is None or not self.clients:
             return

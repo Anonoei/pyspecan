@@ -5,7 +5,7 @@ screen is decided by its controller (`pyspecan.controller`), which draws the plo
 
 | Package | Frontend | Needs |
 |---|---|---|
-| `view.WEB` | a FastAPI app served by uvicorn; the page (`static/app.js`) draws frames on canvases, 3D included | `pyspecan[web]` |
+| `view.WEB` | a FastAPI app served by uvicorn; the page (`static/app-*.js`) draws frames on canvases, 3D included | `pyspecan[web]` |
 | `view.tkGUI` | a tk window with matplotlib figures, one panel per sink | `pyspecan[tk]` |
 | `view.CUI` | the terminal: braille traces, half-block images (`view.CUI.draw`) | nothing |
 """

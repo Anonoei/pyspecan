@@ -1,5 +1,5 @@
 """Text the views share: what a number or a file is called wherever it is shown (the JS page has its own copies, see
-`app.js`, for what it draws itself)"""
+`app-*.js`, for what it draws itself)"""
 
 def fmt_log10(v: float) -> str:
     """A y value holding log10 of the quantity as the quantity: -3 -> 1e-3"""

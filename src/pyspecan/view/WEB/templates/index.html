@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#0a0a0a">
     <title>pyspecan</title>
+    <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
     <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -15,6 +16,8 @@
         <button id="btn-start" title="play: read and draw block after block">Start</button>
         <button id="btn-stop" title="pause where it is">Stop</button>
         <button id="btn-more" class="mobile-only" title="reset, report, trigger, save and load a layout" aria-haspopup="menu">⋮</button>
+        <button id="btn-presets" title="save the setup under a name, recall one, or go back to how pyspecan started (Preset)" aria-haspopup="menu">Presets ▾</button>
+        <button id="btn-setup" title="the signal chain: what comes in, how it is received, captured, triggered, analysed and shown (o)">Setup</button>
         <button id="btn-reset" title="stop, go back to the start and clear the plots' history (holds, averages, spectrograms)">Reset</button>
         <button id="btn-report" title="download the plots as an HTML report: drawings, readouts, tables and limit logs">Report</button>
         <button id="btn-trigger" title="an external trigger event: a plot waiting for one (Trigger: external) shows the next block">Trigger</button>
@@ -24,11 +27,11 @@
             <input type="range" id="sld-samp" min="0" max="1" value="0" title="where in the file: drag to jump">
             <span id="lbl-time" class="muted" title="where in the file / its length"></span>
         </span>
-        <button id="btn-overload" class="overload-badge" title="the input is too strong: click to find the highest gain that does not clip" hidden>⚠ Overload</button>
+        <button id="btn-overload" class="overload-badge" title="the input is too strong: click to set auto gain (the least with about the best SNR, below clipping)" hidden>⚠ Overload</button>
         <span id="lbl-message" class="warning"></span>
         <span class="right">
             <span class="add-menu">
-                <button id="btn-add-plot" title="add a plot, grouped by what it shows" aria-haspopup="menu">+ Add plot ▾</button>
+                <button id="btn-add-plot" title="add a plot, grouped by what it shows" aria-haspopup="menu" aria-label="add a plot">+<span class="add-word"> Add plot ▾</span></button>
                 <div id="add-menu" class="add-menu-panel" role="menu" hidden>
                     <div id="add-menu-list" class="add-menu-list"></div>
                     <div id="add-menu-info" class="add-menu-info"></div>
@@ -48,55 +51,95 @@
     </div>
 
     <div id="plotbar" class="plotbar mobile-only" role="tablist" aria-label="plots of the tab" hidden></div>
+    <div id="measbar" class="measbar" role="status" aria-label="what is being measured: click one to change it" hidden></div>
 
     <div class="body">
         <div class="controls" id="controls">
-            <details class="section" open>
+            <details class="section" id="sec-source" data-key="source" open>
                 <summary>Source</summary>
                 <div class="section-body">
                     <div class="radio-only" hidden>
-                        <div class="control-group"><label for="sel-radio">Radio</label><select id="sel-radio" title="the radios this machine and the server have"></select></div>
+                        <div class="control-group"><label for="sel-radio">Radio</label><select id="sel-radio" title="the radios attached to the pyspecan server, and those of the pysdrlib servers it knows"></select></div>
                         <div class="path muted" id="lbl-radio"></div>
-                        <div class="control-group" id="grp-antenna" hidden><label for="sel-antenna">Antenna</label><select id="sel-antenna" title="the radio's receive antenna ports, and what is fitted on each"></select></div>
-                        <div class="control-group"><button id="btn-claim">Claim</button><button id="btn-reconnect" title="connect to the radio again">Reconnect</button></div>
-                        <div class="control-group"><button id="btn-record" title="write every sample the radio delivers to a SigMF recording on the machine running pyspecan">Record</button>
-                            <button id="btn-savebuffer" title="write the last seconds kept (--keep) to a SigMF file: catch an event after it happened" hidden>Save last</button></div>
-                        <div class="control-group"><label for="in-note">Note</label><input id="in-note" data-set="record_note" placeholder="what the next recording is" spellcheck="false"></div>
-                        <div class="path muted" id="lbl-radio-live"></div>
+                        <div class="banner" id="banner-watch" role="status" hidden>
+                            <span>Controlled by another client. You can watch; tuning is locked.</span>
+                            <button id="btn-take" title="take the radio: the other client keeps watching">Take control</button>
+                        </div>
+                        <div class="btn-row"><button id="btn-claim" title="give the radio up for others to take" hidden>Release</button><button id="btn-reconnect" title="connect to the radio again">Reconnect</button></div>
                     </div>
                     <div class="control-group file-only" hidden><label>File</label><button id="btn-open">Open…</button></div>
                     <div class="path muted file-only" id="lbl-path" hidden></div>
                     <div class="control-group file-only" hidden><label for="sel-fmt">Format</label><select id="sel-fmt" data-set="fmt"></select></div>
-                    <div class="control-group"><label for="in-fs">Sample rate</label><input id="in-fs" data-set="fs"></div>
                     <div class="stream-only" hidden>
                         <div class="path muted" id="lbl-stream"></div>
                         <div class="control-group"><button id="btn-measured" title="set the sample rate to the rate samples arrive at: only right for a sender paced in real time">Use measured rate</button></div>
                     </div>
-                    <div class="control-group"><label for="in-cf">Center freq</label><input id="in-cf" data-set="cf"></div>
                 </div>
             </details>
-            <details class="section radio-only" id="sec-radio" hidden open>
+            <details class="section" id="sec-tuning" data-key="tuning" open>
+                <summary>Tuning</summary>
+                <div class="section-body">
+                    <div class="control-group"><label for="in-cf">Center freq</label><input id="in-cf" data-set="cf"></div>
+                    <div class="control-group"><button id="btn-autotune" title="tune to the strongest signal the selected plot shows, and let its reference level follow (t)">Auto tune</button></div>
+                    <div class="control-group radio-only" hidden><label for="sel-band" title="jump to a band, a frequency used lately, or one saved here">Band</label><select id="sel-band"></select></div>
+                    <div class="control-group"><label for="in-fs">Sample rate</label><input id="in-fs" data-set="fs"></div>
+                    <div class="control-group" id="grp-antenna" hidden><label for="sel-antenna">Antenna</label><select id="sel-antenna" title="the radio's receive antenna ports, and what is fitted on each"></select></div>
+                    <div id="tuning-basic" class="radio-only" hidden></div>
+                    <details class="section advanced" data-key="tuning-adv" id="tuning-adv" hidden><summary>Expert</summary><div class="section-body" id="tuning-adv-body"></div></details>
+                </div>
+            </details>
+            <details class="section radio-only" id="sec-radio" data-key="radio" hidden open>
                 <summary>Radio</summary>
                 <div class="section-body">
+                    <div class="health" id="health" role="status" aria-label="the radio's state"></div>
                     <div class="control-group" title="the strongest sample of the last block, in dB below full scale: keep it under -3 dBFS and the input is not clipping">
                         <label for="meter-level">Input level</label>
                         <meter id="meter-level" min="-80" max="0" low="-40" high="-6" optimum="-20" value="-80"></meter>
                         <span id="lbl-meter" class="muted"></span>
                     </div>
                     <div id="lbl-overload" class="overload" role="alert" hidden></div>
-                    <div class="control-group"><button id="btn-autogain" title="the highest gain that does not clip what is there now (pysdrlib's find_gain)">Auto gain</button></div>
-                    <div id="radio-options"></div>
+                    <section class="opt-group">
+                        <h4>Gain</h4>
+                        <div class="seg" id="seg-gain" role="group" aria-label="how the gain is set" hidden></div>
+                        <div class="btn-row"><button id="btn-autogain" title="find the least gain with about the best SNR for what is there now, below clipping (once)">Auto</button><button id="btn-autoclip" title="find the highest gain that doesn't clip (once)">Auto, no clip</button></div>
+                        <div id="gain-basic"></div>
+                    </section>
+                    <div id="radio-basic"></div>
+                    <details class="section advanced" data-key="radio-adv" id="radio-adv" hidden><summary>Expert</summary><div class="section-body" id="radio-adv-body"></div></details>
                 </div>
             </details>
-            <details class="section" open>
+            <details class="section radio-only" data-key="recording" hidden>
+                <summary>Recording</summary>
+                <div class="section-body">
+                    <div class="btn-row"><button id="btn-record" title="write every sample the radio delivers to a SigMF recording on the machine running pyspecan">Record</button>
+                        <button id="btn-savebuffer" title="write the last seconds kept (--keep) to a SigMF file: catch an event after it happened" hidden>Save last</button></div>
+                    <div class="control-group"><label for="in-note">Note</label><input id="in-note" data-set="record_note" placeholder="about this recording" spellcheck="false"></div>
+                    <div class="path muted" id="lbl-radio-live"></div>
+                </div>
+            </details>
+            <details class="section" id="sec-acq" data-key="acquisition" open>
                 <summary>Acquisition</summary>
                 <div class="section-body">
                     <div class="control-group"><label for="in-nfft">FFT size (2^n)</label><input id="in-nfft" type="number" min="2" max="20" step="1" data-set="nfft_exp"></div>
-                    <div class="control-group"><span class="muted">Block size (samples)</span><span id="lbl-block"></span></div>
-                    <div class="control-group"><label for="in-sweep">Sweep time (ms)</label><input id="in-sweep" type="number" min="0" step="10" data-set="sweep"></div>
-                    <div class="control-group"><label for="in-overlap">RT overlap</label><input id="in-overlap" type="number" min="0" max="0.99" step="0.05" data-set="overlap"></div>
-                    <div class="control-group"><label for="in-show">Show time (ms)</label><input id="in-show" type="number" min="0" step="10" data-set="show"></div>
+                    <div class="control-group has-auto"><label for="in-sweep" title="a number is milliseconds; 0.1s, 20ms and 500us take a unit">Sweep time</label><input id="in-sweep" data-set="sweep" placeholder="ms"><button type="button" class="auto-btn" id="btn-sweep-auto" title="auto: the block holds a few frames of the FFT size, whatever the rate and size">Auto</button></div>
+                    <div class="control-group"><button id="btn-autocouple" title="sweep time, and the selected plot's RBW, VBW and reference level, back to auto (Auto couple)">Auto couple</button></div>
+                    <div class="path muted" id="lbl-derived" title="what the FFT size and the sample rate give: the width of a bin, and how long a block of samples lasts"></div>
+                    <details class="section advanced" data-key="acq-adv" id="acq-adv"><summary>Expert</summary>
+                        <div class="section-body">
+                            <div class="control-group"><span class="muted">Block size (samples)</span><span id="lbl-block"></span></div>
+                            <div class="control-group"><label for="in-overlap">RT overlap</label><input id="in-overlap" type="number" min="0" max="0.99" step="0.05" data-set="overlap"></div>
+                            <div class="control-group"><label for="in-show" title="a number is milliseconds; 0.1s, 20ms and 500us take a unit">Show time</label><input id="in-show" data-set="show" placeholder="ms"></div>
+                        </div>
+                    </details>
                 </div>
+            </details>
+            <details class="section" id="sec-measure" data-key="measure" open hidden>
+                <summary id="measure-title">Measure</summary>
+                <div class="section-body" id="measure-body"></div>
+            </details>
+            <details class="section" id="sec-trigger" data-key="trigger" open hidden>
+                <summary id="trigger-title">Trigger</summary>
+                <div class="section-body" id="trigger-body"></div>
             </details>
             <div id="globals"></div>
         </div>
@@ -122,12 +165,24 @@
             <tr><td><kbd>n</kbd> <kbd>p</kbd></td><td>next / previous block (a file)</td></tr>
             <tr><td><kbd>r</kbd></td><td>reset: back to the start, clear the plots' history</td></tr>
             <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>select the previous / next plot</td></tr>
-            <tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></td><td>zoom the selected plot in / out / whole axis (also: wheel, pinch, shift-drag to pan)</td></tr>
+            <tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></td><td>zoom the selected plot in / out / whole axis (also: wheel, pinch, shift-drag to pan, alt-drag a box)</td></tr>
+            <tr><td><kbd>Backspace</kbd></td><td>back to the previous zoom</td></tr>
             <tr><td><kbd>m</kbd></td><td>a peak marker on the selected plot</td></tr>
             <tr><td><kbd>g</kbd></td><td>auto gain (a radio)</td></tr>
             <tr><td><kbd>s</kbd> <kbd>i</kbd></td><td>show / hide Source and Inspector</td></tr>
+            <tr><td><kbd>t</kbd></td><td>Auto tune: tune to the strongest signal shown</td></tr>
+            <tr><td><kbd>o</kbd></td><td>Setup: the signal chain, and where to change each part</td></tr>
             <tr><td><kbd>?</kbd></td><td>this list</td></tr>
         </table>
+        <div class="dialog-buttons"><button>Close</button></div>
+    </form>
+</dialog>
+
+<dialog id="dlg-setup" class="setup">
+    <form method="dialog">
+        <h3>Setup</h3>
+        <p class="muted small">The signal from input to display. Click a block's name to go to its settings.</p>
+        <div id="setup-chain" class="chain"></div>
         <div class="dialog-buttons"><button>Close</button></div>
     </form>
 </dialog>
@@ -141,6 +196,11 @@
         <div class="dlg-actions"><button value="cancel">Cancel</button></div>
     </form>
 </dialog>
-<script src="/static/app.js"></script>
+<script src="/static/app-core.js"></script>
+<script src="/static/app-source.js"></script>
+<script src="/static/app-layout.js"></script>
+<script src="/static/app-panels.js"></script>
+<script src="/static/app-draw.js"></script>
+<script src="/static/app-main.js"></script>
 </body>
 </html>

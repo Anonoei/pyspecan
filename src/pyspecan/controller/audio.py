@@ -35,7 +35,7 @@ class SpeakerOutput:
 
     def __init__(self, rate: int, device=None):
         try:
-            import sounddevice
+            import sounddevice  # pyright: ignore[reportMissingImports] -- optional: the audio extra
         except ImportError:
             raise ValueError("speaker output needs the sounddevice package: pip install \"pyspecan[audio]\" "
                              "(or listen to a WAV file: listen am 100M 10k out.wav)") from None

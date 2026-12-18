@@ -2,12 +2,18 @@
 import pathlib
 import shutil
 import textwrap
+from typing import TYPE_CHECKING
 
 from ...plots import PLOTS, layout, tree
 from ...view.CUI.draw import draw_frame
 
+if TYPE_CHECKING:
+    from .host import Host
+else:
+    Host = object
 
-class PlotCommands:
+
+class PlotCommands(Host):
     """Commands of the CUI controller that change the plots"""
     def cmd_plots(self, args):
         print("  global  " + "  ".join(f"{k}={v}" for k, v in self.plots.globals.items()))
@@ -53,6 +59,83 @@ class PlotCommands:
         path = pathlib.Path(" ".join(args)).expanduser()
         path.write_text(self.save_state() + "\n")
         print(f"  saved {path}")
+
+    def cmd_register(self, args):
+        """register [list | save <n> | load <n> | del <n>]: the numbered registers (1 to 10)"""
+        what = args[0] if args else "list"
+        if what in ("save", "load", "del"):
+            self._need(args, 2, f"register {what} <n>")
+        if what == "save":
+            print(f"  saved register {self.save_register(args[1])}")
+        elif what == "load":
+            try:
+                self.recall_register(args[1])
+            finally:
+                self.frames.clear()
+                self.scrollers.clear()
+            self.cmd_plots([])
+        elif what == "del":
+            self.delete_register(args[1])
+            print(f"  cleared register {args[1]}")
+        elif what == "list":
+            print("  " + (", ".join(map(str, self.registers())) or "all empty") + "  (register save <n>)")
+        else:
+            raise ValueError("register [list | save <n> | load <n> | del <n>]")
+
+    def cmd_traces(self, args):
+        """traces [plot [n restart]]: a plot's traces: mode, color and the one markers read; `traces p1 2 restart` starts one over"""
+        pid = args[0] if args else next(iter(self.plots.visible()), None)
+        if pid is None:
+            raise ValueError("no plot")
+        plot = self.plots.get(pid)
+        if not hasattr(plot, "restart_trace"):
+            raise ValueError(f"{plot.NAME} has no traces")
+        if len(args) == 3 and args[2] == "restart":
+            self.restart_trace(pid, int(args[1]) - 1)
+        info = self.get_state()["plots"][pid]
+        settings = info["settings"]
+        for n, color in enumerate(info["trace_colors"], 1):
+            mark = "*" if str(settings["marker_trace"]) == str(n) else " "
+            print(f"  {mark} trace {n}  {settings[f't{n}_mode']:<14} {color}")
+        print("  (* the trace markers read)")
+
+    def cmd_autocouple(self, args):
+        """autocouple [plot]: sweep time, RBW, VBW and reference level back to auto"""
+        print("  " + self.auto_couple(args[0] if args else None))
+
+    def cmd_autotune(self, args):
+        """autotune [plot]: tune to the strongest signal shown"""
+        print("  " + self.auto_tune(args[0] if args else None))
+
+    def cmd_preset(self, args):
+        """preset [list | save <name> | load <name> | del <name> | default]"""
+        what, name = (args[0] if args else "list"), " ".join(args[1:])
+        if what in ("save", "load", "del"):
+            self._need(args, 2, f"preset {what} <name>")
+        if what == "save":
+            print(f"  saved preset {self.save_preset(name)}")
+        elif what == "load":
+            try:
+                self.recall_preset(name)
+            finally:
+                self.frames.clear()
+                self.scrollers.clear()
+            self.cmd_plots([])
+        elif what == "del":
+            self.delete_preset(name)
+            print(f"  deleted preset {name}")
+        elif what == "default":
+            try:
+                self.preset_default()
+            finally:
+                self.frames.clear()
+                self.scrollers.clear()
+            self.cmd_plots([])
+        elif what == "list":
+            print("  factory: " + ", ".join(self.factory_presets()))
+            print("  yours:   " + (", ".join(self.presets()) or "none (preset save <name>)"))
+        else:
+            raise ValueError("preset [list | save <name> | load <name> | del <name> | default]")
 
     def cmd_recall(self, args):
         self._need(args, 1, "recall <file>")
@@ -232,7 +315,7 @@ class PlotCommands:
         print(f"  {self.listen(args[0], freq, bw, args[3] if len(args) > 3 else None)}")
 
     def cmd_trigrec(self, args):
-        from ..plots.settings import parse_time
+        from ...plots.settings import parse_time
         self._need(args, 1, "trigrec <directory>|off [before] [after]")
         pre = parse_time(args[1]) if len(args) > 1 else 0.0
         post = parse_time(args[2]) if len(args) > 2 else 1.0

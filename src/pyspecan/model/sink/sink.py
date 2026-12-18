@@ -81,16 +81,29 @@ class Sink:
         self._samples = samples
         self._samples_b = second
 
+    def next(self, count: int) -> bool:
+        """Read the next block of `count` samples, False when there is none"""
+        raise NotImplementedError()
+
     def show(self, ind=0):
         raise NotImplementedError()
 
     def close(self):
         """Let go of the source (a device); nothing to do by default"""
 
-    def sweep(self, freqs, count: int, offset: float = 0.0):
+    def sweep(self, freqs, count: int, offset: float = 0.0, aside: bool = False):
         """A radio retuned to each of `freqs` for `count` samples: [(frequency, samples)]. offset: tune this far above each and
         shift the samples back, so the radio's DC spike is `offset` Hz off the middle of the spectrum, not on it"""
         raise NotImplementedError(f"{type(self).__name__} is not a radio")
+
+    def tune_range(self) -> tuple[float, float] | None:
+        """The lowest and highest frequency a radio tunes, None when not known or not a radio"""
+        return None
+
+    def front_end(self) -> tuple:
+        """What shapes the band the samples arrive through (a radio, its channel and filter; a file): a response measured
+        through one (the flatness correction) is not taken out of another"""
+        return ()
 
     def status(self) -> dict | None:
         """What the views show about the source of live samples (None: a file)"""
@@ -108,15 +121,16 @@ class Sink:
         """The part of status() that changes block to block, cheap enough for every frame (None: a file)"""
         return None
 
-    def level_calibration(self) -> dict | None:
+    def level_calibration(self, channel: int | None = None) -> dict | None:
         """What pysdrlib knows of the levels at the antenna: {"offset": dB to add to dBFS for dBm there (None: not known),
         "accuracy": its standard error in dB (None: not known), "max_input_dbm": the strongest input the unit should be
-        given (None: not said)}, or None when it knows nothing (a source without a device, or an uncalibrated one)"""
+        given (None: not said)}, or None when it knows nothing (a source without a device, or an uncalibrated one).
+        channel: another one than the channel shown"""
         dev = getattr(self, "dev", None)
         if dev is None:
             return None
         try:
-            ctx = dev.get_rx_context(self.channel)
+            ctx = dev.get_rx_context(self.channel if channel is None else channel)
             offset, accuracy = ctx.antenna_level_offset, ctx.level_accuracy
             top = dev.caps.station.get("max_input_dbm")
         except Exception: # a device that can't say is one that has nothing to say
@@ -127,6 +141,14 @@ class Sink:
 
     def take_retuned(self) -> bool:
         """Did the source change its tuning by itself"""
+        return False
+
+    def take_controls_news(self) -> bool:
+        """Did somebody else set a control of the source since last asked"""
+        return False
+
+    def take_changed(self) -> bool:
+        """Did the source change a setting the views show by itself, not its tuning (a radio's antenna port)"""
         return False
 
     def ready(self) -> bool:

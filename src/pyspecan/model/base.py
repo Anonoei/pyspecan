@@ -101,8 +101,19 @@ class Model:
         """[ms] of samples in one block, after limits"""
         fs = self.sink.get_fs()
         return self.get_block_size() / fs * 1000 if fs else self._sweep_time
+    AUTO_FRAMES = 8 # auto sweep time: the block holds this many frames of the FFT size (before the block's limits)
+
+    @property
+    def sweep_auto(self) -> bool:
+        """The sweep time follows the FFT size, sample rate and overlap (auto) rather than a time set by hand"""
+        return getattr(self, "_sweep_auto", False)
+
     def set_sweep_time(self, ts):
         self.log.debug("set_sweep_time(%s)", ts)
+        if isinstance(ts, str) and ts.strip().lower() == "auto":
+            self._sweep_auto = True
+            return
+        self._sweep_auto = False
         ts = float(ts)
         if ts < 0:
             raise ValueError("sweep time must not be negative")
@@ -110,6 +121,9 @@ class Model:
 
     def get_sweep_samples(self):
         """Samples the requested sweep time covers, before limits"""
+        if self.sweep_auto:
+            nfft = max(self._nfft, self.floor_nfft)
+            return nfft + (self.AUTO_FRAMES - 1) * max(1, int(nfft * (1 - self._overlap)))
         return int(self.sink.get_fs() * (self._sweep_time/1000))
 
     def get_block_size(self):

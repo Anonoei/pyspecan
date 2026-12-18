@@ -4,17 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyspecan"
-version = "0.8.1"
-description = "A spectrum analyzer library"
+version = "0.9.1"
+description = "A spectrum and signal analyzer for streaming radios and IQ playback, in your browser, on your desktop or in a terminal"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 authors = [
     {name = "Anonoei", email="to+dev@an0.us"}
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
     "Intended Audience :: End Users/Desktop",
     "Natural Language :: English",
 
@@ -22,20 +24,26 @@ classifiers = [
 
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 
     "Operating System :: OS Independent",
 ]
-keywords = ["anonoei", "sdr", "speca", "specan"]
-dependencies = ["numpy>=2.0", "pysdrlib>=0.8.0"]
+keywords = ["sdr", "spectrum-analyzer", "signal-analysis", "specan", "hackrf", "rtl-sdr", "usrp", "scpi"]
+dependencies = ["numpy>=2.0", "pysdrlib>=0.11.1,<1"]
 
 [project.optional-dependencies]
 tk = ["matplotlib"]
 audio = ["sounddevice"] # listening to a demodulated signal through the speakers (pyspecan.controller.audio)
 web = ["fastapi", "uvicorn", "jinja2", "websockets"]
-dsp = ["rpps>=0.10.1"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
-test = ["pytest", "httpx", "pysdrlib[remote]", "playwright", "pyvisa-py"]
-docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0"]
-dev = ["pyspecan[tk,web,dsp,test,docs]", "twine", "build", "bumpver"]
+dsp = ["rpps>=0.12,<1"] # the DSP plots: signal search, analog demod, constellation and quality, channel, waveform ID, hopping, bursts, framing, profiles, decode (pyspecan.plots.dsp)
+test = ["pytest", "pytest-xdist", "httpx", "pysdrlib[remote]", "playwright", "pyvisa-py", "tomli>=1.1; python_version < '3.11'"] # tomli: the docs generator's tests
+docs = ["pyspecan[tk,web]", "zensical>=0.1.3; python_version >= '3.11'", "mkdocstrings-python>=2.0"] # (zensical needs 3.11; tk, web: the command line page is made from their parsers)
+dev = ["pyspecan[tk,web,dsp,test,docs]", "twine", "build", "bumpver", "ruff==0.17.6"] # ruff: the version tests.yml lints with
 
 [project.scripts]
 pyspecan-cui = "pyspecan._internal.main:main_cui"
@@ -52,10 +60,11 @@ Source = "https://github.com/anonoei/pyspecan"
 
 [tool.setuptools.package-data]
 "pyspecan.view.WEB" = ["static/*", "templates/*"]
+"pyspecan.view.tkGUI" = ["icon.png"]
 
 [tool.ruff]
 line-length = 140
-src = ["src", "tests", "tools", "examples"]
+src = ["src", "tests", "tests/unit/*", "tools", "examples"]
 
 [tool.ruff.lint]
 # syntax and runtime errors (E4, E7, E9), pyflakes (F), import order (I): the classic set, the rest is style
@@ -65,17 +74,18 @@ ignore = ["E701", "E702", "E731", "E741"] # one line ifs, a; b, small lambdas an
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"] # re-exports
 "tools/*.py" = ["E402"]  # sys.path set up before the imports
-"tests/*.py" = ["E402"]
+"tests/**/*.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["pyspecan"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers --strict-config --dist=loadfile" # with -n: a file on one worker (the browser tests share a page and a server, and run in order)
 pythonpath = ["src"]
 
 [tool.bumpver]
-current_version = "0.8.1"
+current_version = "0.9.1"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
@@ -92,3 +102,4 @@ push = false
     'version = "{version}"'
 ]
 "src/pyspecan/__init__.py" = ["{version}"]
+"docker/Dockerfile" = ['ARG PYSPECAN_VERSION={version}']

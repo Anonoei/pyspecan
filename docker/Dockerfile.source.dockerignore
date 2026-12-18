@@ -1,0 +1,8 @@
+# Only what docker/Dockerfile.source builds from, relative to the repository's root: captures, builds and everything else stay out of the build context
+*
+!LICENSE
+!README.md
+!pyproject.toml
+!src
+**/__pycache__
+**/*.egg-info

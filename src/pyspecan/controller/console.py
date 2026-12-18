@@ -11,7 +11,8 @@ from collections import deque
 from pysdrlib import units
 from pysdrlib.status import Status
 
-WINDOW = 2.0 # [s] the frame rate is averaged over
+from .. import settings
+
 
 class ConsoleLine:
     def __init__(self, ctrl, show=None, stream=None):
@@ -30,7 +31,7 @@ class ConsoleLine:
         """A block was shown"""
         now = time.monotonic()
         self._frames.append(now)
-        while self._frames and now - self._frames[0] > WINDOW:
+        while self._frames and now - self._frames[0] > settings.console.WINDOW:
             self._frames.popleft()
         self._status.update()
 
@@ -40,7 +41,7 @@ class ConsoleLine:
 
     def fps(self) -> float:
         now = time.monotonic()
-        recent = [t for t in tuple(self._frames) if now - t <= WINDOW]
+        recent = [t for t in tuple(self._frames) if now - t <= settings.console.WINDOW]
         return (len(recent) - 1) / (recent[-1] - recent[0]) if len(recent) > 1 and recent[-1] > recent[0] else 0.0
 
     def line(self) -> str:

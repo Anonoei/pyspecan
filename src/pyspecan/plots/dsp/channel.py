@@ -2,6 +2,8 @@
 cyclostationary features (cyclic spectrum)"""
 import numpy as np
 
+from ... import settings
+from ...utils import fft
 from ..base import About, plot
 from ..frame import (
     BLUE,
@@ -35,13 +37,13 @@ class NetworkAnalyzer(ResponseMixin, DSPPlot):
     ABOUT = About(
         data='The analysed signal (the Analysis settings, or a box clicked on the signals marker) shifted'
              ' to 0 Hz, filtered and decimated; its symbol rate, roll-off, timing and carrier recovered '
-             '(rpps); the received waveform over the ideal one, their cross spectra averaged',
+             '(rpps); the received waveform over the ideal one, their cross spectra averaged: a passive measurement on live traffic (the Network plot is the active one, with a stimulus)',
         shows="Magnitude, phase deviation and group delay of the link across the signal's band",
         use=(
             "Measure a channel's or filter's response on live traffic, no stimulus",
             'Find ripple, tilt and group delay distortion',
         ),
-        cost=10,
+        cost=6.6,
     )
     FEATURES = frozenset({LINE})
     SETTINGS = DSPPlot.SETTINGS + (
@@ -58,11 +60,11 @@ class NetworkAnalyzer(ResponseMixin, DSPPlot):
         return [Axis(ylabel="Magnitude (dB)"), Axis(ylabel="Phase (deg)"), Axis(ylabel="Group delay")]
 
     def compute(self, sel, lk):
-        f, band = self.accumulate(lk)
+        f, band, sxr, srr = self.accumulate(lk)
         edge = (1 + lk.beta) * lk.baud / 2
         if band.sum() < 4:
             return self.empty([Axis(ylabel="Magnitude (dB)"), Axis(ylabel="Phase (deg)"), Axis(ylabel="Group delay")], sel, "too narrow")
-        H = self.sxr[band] / self.srr[band]
+        H = sxr[band] / srr[band]
         fb = f[band]
         mid = np.abs(fb) <= lk.baud / 4
         mag = 20 * np.log10(np.abs(H) + 1e-30)
@@ -113,7 +115,7 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
              "(rpps); the link's frequency response, tapered and inverse transformed",
         shows="The link's impulse response: the main path at 0, each echo by its delay and level",
         use=('Find multipath echoes and their delays', "Check a cable's or antenna's reflections"),
-        cost=12,
+        cost=7.6,
     )
     SETTINGS = DSPPlot.SETTINGS + (
         Setting("resolution", "Points / symbol rate", "int", default=32, min=4, max=256, group="Display",
@@ -133,12 +135,12 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
 
     def compute(self, sel, lk):
         win, width, floor = self.TAPERS[self.taper] # type: ignore
-        f, band = self.accumulate(lk)
+        f, band, sxr, srr = self.accumulate(lk)
         nfft = len(f)
         idx = np.flatnonzero(band)
         H = np.zeros(nfft, complex)
-        H[idx] = self.sxr[idx] / self.srr[idx] * win(len(idx) + 2)[1:-1] # type: ignore
-        h = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(H)))
+        H[idx] = sxr[idx] / srr[idx] * win(len(idx) + 2)[1:-1]
+        h = np.fft.fftshift(fft.ifft(np.fft.ifftshift(H)))
         main = int(np.argmax(np.abs(h)))
         h = np.roll(h, nfft // 2 - main) # the main path at 0
         db = 20 * np.log10(np.abs(h) / max(float(np.abs(h).max()), 1e-30) + 1e-12)
@@ -157,7 +159,6 @@ class ImpulseResponse(ResponseMixin, DSPPlot):
         )], title=self.TITLE, readout=readout)
 
 
-GRID_ROWS, GRID_COLS = 96, 192 # the coherence image
 
 def cyclic_run(x: np.ndarray, Fs: float, nch: int) -> dict:
     """What one block of baseband gives (on a Job's thread): the correlation's peak per cycle frequency, the coherence
@@ -167,11 +168,11 @@ def cyclic_run(x: np.ndarray, Fs: float, nch: int) -> dict:
     a, prof = alpha_profile(x, Fs, nch)
     prof = prof / max(float(prof.max()), 1e-30)
     ff, aa, cc = coherence(x, Fs, nch)
-    grid = np.zeros((GRID_ROWS, GRID_COLS))
-    i = np.clip(((ff / Fs + 0.5) * GRID_ROWS).astype(int), 0, GRID_ROWS - 1)
-    j = np.clip(((aa / Fs + 1) / 2 * GRID_COLS).astype(int), 0, GRID_COLS - 1)
+    grid = np.zeros((settings.dsp_channel.GRID_ROWS, settings.dsp_channel.GRID_COLS))
+    i = np.clip(((ff / Fs + 0.5) * settings.dsp_channel.GRID_ROWS).astype(int), 0, settings.dsp_channel.GRID_ROWS - 1)
+    j = np.clip(((aa / Fs + 1) / 2 * settings.dsp_channel.GRID_COLS).astype(int), 0, settings.dsp_channel.GRID_COLS - 1)
     np.maximum.at(grid, (i, j), cc)
-    grid[:, np.abs((np.arange(GRID_COLS) + 0.5) / GRID_COLS * 2 - 1) * Fs <= Fs / nch] = 0 # alpha = 0 is the power spectrum
+    grid[:, np.abs((np.arange(settings.dsp_channel.GRID_COLS) + 0.5) / settings.dsp_channel.GRID_COLS * 2 - 1) * Fs <= Fs / nch] = 0 # alpha = 0 is the power spectrum
     try:
         feat, why = features(x, Fs), ""
     except ValueError as e: # samples that are not all finite (a file holding NaN or inf)
@@ -196,7 +197,7 @@ class CyclicSpectrum(DSPPlot):
             'Tell modulation families apart by their carrier lines (x^2, x^4, x^8)',
             'Detect a signal under noise or another signal',
         ),
-        cost=18,
+        cost=35,
     )
     FEATURES = frozenset({LINE, IMAGE})
     SETTINGS = DSPPlot.SETTINGS + (
@@ -244,7 +245,8 @@ class CyclicSpectrum(DSPPlot):
                 self.prof = self.prof * self.decay + out["prof"] * (1 - self.decay) # type: ignore
                 self.coh = np.maximum(self.coh * self.decay, out["grid"]) # type: ignore
         readout = [*self.sel_readout(sel), *self.job.readout()]
-        if self.last is None:
+        prof, coh = self.prof, self.coh # set with last
+        if self.last is None or prof is None or coh is None:
             return Frame([Axis(xfmt="freq", ylabel="|SCF|")], title=self.TITLE, readout=readout)
         a, feat = self.last["a"], self.last["feat"]
         marks = []
@@ -261,10 +263,10 @@ class CyclicSpectrum(DSPPlot):
                 from rpps.analysis.spectrum.cyclic import ORDER_NAMES
                 readout.append(("Carrier", f"x^{feat.order} line, {ORDER_NAMES.get(feat.order, '')}, CFO {fmt_hz(feat.cfo)}"))
             readout.append(("Envelope", f"{feat.envelope:.2f} (1 constant, 2 Gaussian)"))
-        img = np.rint(self.coh / max(float(self.coh.max()), 1e-12) * 255).astype(np.uint8)[::-1] # type: ignore
+        img = np.rint(coh / max(float(coh.max()), 1e-12) * 255).astype(np.uint8)[::-1]
         return Frame([
             Axis(xmin=float(-Fs), xmax=float(Fs), xfmt="freq", ymin=0.0, ymax=1.05, xlabel="Cycle frequency", ylabel="|SCF| (rel)",
-                 traces=[Trace(self.prof, a, color=YELLOW, name="profile")], markers=marks),
+                 traces=[Trace(prof, a, color=YELLOW, name="profile")], markers=marks),
             Axis(xmin=float(-Fs), xmax=float(Fs), xfmt="freq", ymin=float(-Fs / 2), ymax=float(Fs / 2), yfmt="freq",
                  xlabel="Cycle frequency", ylabel="Frequency", image=Image(img, cmap=self.cmap)),
         ], title=self.TITLE, readout=readout)
